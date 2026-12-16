@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#007960">
+<link rel="icon" href="../icon-192.png">
+<title>RouterBox S3 · USB</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --bg:#f3f6f7; --paper:#fff; --ink:#13272b; --muted:#50676f; --line:#dce6e8;
+  --green:#007960; --tint:#e5f7f1; --warn:#75400b; --amber:#fff4dc;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --bg:#0e1c20; --paper:#162a30; --ink:#edf8f6; --muted:#b6c8cb; --line:#32464c;
+    --green:#6de7c9; --tint:#153e39; --warn:#ffdb9e; --amber:#44301e;
+  }
+}
+* {box-sizing:border-box}
+[hidden],html[lang=ru] [lang=en],html[lang=en] [lang=ru] {display:none}
+body {margin:0; background:var(--bg); color:var(--ink); font:16px/1.48 system-ui,sans-serif}
+header,main,footer {width:min(calc(100% - 28px),640px); margin:auto}
+header,footer,.brand,nav {display:flex; align-items:center; justify-content:space-between; gap:9px}
+header,footer {padding:20px 0}
+.brand {font-size:19px; letter-spacing:-.5px}
+.brand img {border-radius:10px}
+nav {gap:2px; padding:3px; border:1px solid var(--line); border-radius:10px}
+button,input,label {cursor:pointer}
+button {font:inherit; font-weight:600; border:none; border-radius:8px; background:transparent; color:inherit}
+nav button {font-size:13px; padding:7px 10px}
+nav [aria-pressed=true] {background:var(--paper); color:var(--green); box-shadow:0 1px 4px #152d3620}
+main {background:var(--paper); border:1px solid var(--line); border-radius:20px; padding:clamp(17px,4vw,32px)}
+h1 {font-size:clamp(24px,5vw,32px); letter-spacing:-.03em; margin:.25em 0}
+p {margin:0}
+.version {display:inline-block; font-size:14px; font-weight:600; color:var(--green); background:var(--tint); padding:4px 9px; border-radius:8px}
+.device,small,footer {color:var(--muted); font-size:14px}
+.device span {white-space:nowrap}
+ol {padding-left:1.4em; margin:20px 0}
+li {padding-left:.3em; margin-bottom:.6em}
+li::marker {font-weight:700; color:var(--green)}
+aside {margin-top:20px; background:var(--amber); color:var(--warn); padding:15px; border-radius:13px; font-size:15px}
+label {display:flex; align-items:flex-start; gap:10px; margin:20px 0; font-weight:550}
+input {accent-color:var(--green); width:20px; height:20px; flex:none; margin:2px 0}
+#connect {width:100%; background:#007960; color:white; border-radius:11px; padding:14px 10px}
+#connect:disabled {opacity:.45; cursor:default}
+#connect:hover:enabled {background:#00624d}
+small {display:block; margin-top:14px}
+footer {flex-wrap:wrap}
+a {color:var(--green); text-underline-offset:3px}
+:focus-visible {outline:3px solid #1bba9a; outline-offset:3px}
+</style>
+</head>
+<body>
+<header>
+  <strong class="brand"><img src="../icon-192.png" alt="" width="36" height="36">RouterBox S3</strong>
+  <nav aria-label="Язык / Language">
+    <button data-lang="ru" aria-pressed="true">RU</button>
+    <button data-lang="en" aria-pressed="false">EN</button>
+  </nav>
+</header>
+<main>
+  <span class="version">v@VERSION@</span>
+  <h1><span lang="ru">Установка через USB</span><span lang="en">Install over USB</span></h1>
+  <p class="device">Waveshare ESP32-S3-ETH / <span>ESP32-S3-POE-ETH(-M)</span><br>W5500 · 16 MB flash · 8 MB octal PSRAM</p>
+  <aside lang="ru"><strong>Сначала сохраните настройки и рабочую прошивку.</strong> Установщик заменит загрузчик, таблицу разделов и прошивку, сбросит выбор слота OTA. Возможна потеря настроек. Пункт <b>Erase device</b> удалит все данные.</aside>
+  <aside lang="en"><strong>Back up your settings and working firmware first.</strong> Installation replaces the bootloader, partition table and firmware, and resets the OTA slot selection. You may lose settings. Choosing <b>Erase device</b> wipes all data.</aside>
+  <ol lang="ru">
+    <li>Проверьте модель и объём памяти. Браузер распознаёт чип, но не модель платы.</li>
+    <li>Отключите модем и закройте программы, которые используют порт. Подключите плату к компьютеру кабелем USB с передачей данных.</li>
+    <li>Удерживайте BOOT, нажмите и отпустите RESET, затем отпустите BOOT. Выберите порт платы в браузере.</li>
+  </ol>
+  <ol lang="en">
+    <li>Check the model and memory sizes. The browser detects the chip but cannot identify the board.</li>
+    <li>Disconnect the modem and close other apps using the serial port. Connect the board to your computer with a USB data cable.</li>
+    <li>Hold BOOT, press and release RESET, then release BOOT. Select the board’s port in your browser.</li>
+  </ol>
+  <div id="setup" hidden>
+    <label>
+      <input id="backup" type="checkbox" autocomplete="off">
+      <span lang="ru">Модель и объём памяти подходят. Резервная копия готова или плата пустая.</span>
+      <span lang="en">The board and memory match. I have a backup or the board is blank.</span>
+    </label>
+    <esp-web-install-button manifest="./@FOLDER@/manifest.json" inert>
+      <button id="connect" slot="activate" disabled>
+        <span lang="ru">Выбрать порт</span><span lang="en">Select port</span>
+      </button>
+    </esp-web-install-button>
+    <small lang="ru">Диалог установки откроется на английском. Не отключайте питание до конца записи. После установки при необходимости нажмите RESET.</small>
+    <small lang="en">Leave the board powered until writing finishes. Press RESET afterwards if needed.</small>
+  </div>
+  <small id="unsupported" role="status">
+    <span lang="ru">Для установки нужен Web Serial. Откройте страницу по HTTPS или на localhost в Chrome или Edge на компьютере. Включите JavaScript.</span>
+    <span lang="en">Installation requires Web Serial. Use desktop Chrome or Edge over HTTPS or localhost with JavaScript enabled.</span>
+  </small>
+  <small id="failed" role="alert" hidden>
+    <span lang="ru">Не удалось загрузить установщик. Обновите страницу или распакуйте архив сайта целиком.</span>
+    <span lang="en">The installer failed to load. Reload the page or extract the entire website archive.</span>
+  </small>
+</main>
+<footer>
+  <a href="../"><span lang="ru">Демо панели</span><span lang="en">Dashboard demo</span></a>
+  <a href="./@FOLDER@/SHA256SUMS" download>SHA-256</a>
+  <a href="./esp-web-tools/LICENSE.txt">ESP Web Tools @TOOLS@</a>
+</footer>
+<script type="module">
+const languageButtons = document.querySelectorAll('nav button');
+function language(value) {
+  document.documentElement.lang = value;
+  for (const button of languageButtons) {
+    button.setAttribute('aria-pressed', button.dataset.lang === value);
+  }
+}
+for (const button of languageButtons) {
+  button.onclick = () => language(button.dataset.lang);
+}
+language(navigator.language.startsWith('ru') ? 'ru' : 'en');
+
+if (window.isSecureContext && navigator.serial) {
+  document.querySelector('#unsupported').hidden = true;
+  try {
+    await import('./esp-web-tools/install-button.js');
+    const backup = document.querySelector('#backup');
+    const connect = document.querySelector('#connect');
+    const installer = document.querySelector('esp-web-install-button');
+    function sync() {
+      installer.inert = connect.disabled = !backup.checked;
+    }
+    backup.onchange = sync;
+    window.addEventListener('pageshow', () => {
+      backup.checked = false;
+      sync();
+    });
+    document.querySelector('#setup').hidden = false;
+  } catch {
+    document.querySelector('#failed').hidden = false;
+  }
+}
+</script>
+</body>
+</html>

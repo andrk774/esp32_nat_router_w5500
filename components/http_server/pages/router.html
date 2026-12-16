@@ -4,10 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
-<title>ESP32 Router</title>
+<title>RouterBox S3</title>
 <link rel="icon" href="data:,">
+<link rel="manifest" href="./router.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
 <style>
-:root{--bg:#f3f6f7;--ink:#13272b;--grey:#586e76;--line:#e1e8e9;--green:#007960;--mint:#e5f7f1;--purple:#6554da;--red:#b23835;--gap:14px;--pad:17px;--bottom:calc(68px + env(safe-area-inset-bottom))}
+:root{--bg:#f3f6f7;--paper:white;--ink:#13272b;--grey:#586e76;--line:#e1e8e9;--border:#c9d6d8;--green:#007960;--mint:#e5f7f1;--purple:#6554da;--red:#b23835;--gap:14px;--pad:17px;--bottom:calc(68px + env(safe-area-inset-bottom))}
+:root.dark{color-scheme:dark;--bg:#0d191e;--paper:#16272c;--ink:#eaf7f5;--grey:#a8bec4;--line:#2b4146;--border:#425c60;--green:#54debd;--mint:#183e38;--purple:#b2a4ff;--red:#ffaaa4}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 a,button{color:inherit;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -22,15 +25,15 @@ button,a{transition:background-color .15s,color .15s}
 .row{justify-content:space-between}
 .wrapline{flex-wrap:wrap}
 .i{width:20px;height:20px;flex:none;vertical-align:middle;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;stroke:currentColor;fill:none}
-header,nav{background:#fff}
+header,nav{background:var(--paper)}
 header{border-bottom:1px solid var(--line)}
 header>.wrap{height:61px}
 .brand{font-size:19px;letter-spacing:-.7px;font-weight:700;gap:8px;white-space:nowrap}
 .brand .i,.iconbox{height:34px;width:34px;border-radius:11px;background:var(--mint);color:var(--green);justify-content:center;flex:none}
-.brand .i{color:white;background:var(--green);padding:6px;stroke-width:1.9}
+.brand .i{color:white;background:#007960;padding:6px;stroke-width:1.9}
 .lang{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:2px;display:flex}
 .lang button{font-weight:600;font-size:12px;color:var(--grey);width:36px;height:28px;border-radius:7px}
-.lang button[aria-pressed=true]{background:white;color:var(--green);box-shadow:0 1px 3px #162d2c20}
+.lang button[aria-pressed=true]{background:var(--paper);color:var(--green);box-shadow:0 1px 3px #162d2c20}
 nav{position:fixed;bottom:0;left:0;right:0;height:var(--bottom);padding-bottom:env(safe-area-inset-bottom);display:flex;box-shadow:0 -2px 16px #1d33330a;border-top:1px solid var(--line);z-index:5}
 nav a{flex:1;justify-content:center;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--grey);position:relative}
 nav a[aria-current],nav a:hover,.plain:hover,.link{color:var(--green)}
@@ -44,12 +47,12 @@ h2{font-size:18px}
 h3{font-size:16px}
 small,.small,dt,.axis{font-size:13px;color:var(--grey)}
 .plain{width:36px;height:36px;border-radius:50%;color:var(--grey);display:grid;place-items:center;flex:none}
-.plain:hover{background:#e7f1ee}
+.plain:hover{background:var(--mint)}
 #last{gap:3px}
 .grid,.stack,.pair{display:grid;gap:var(--gap)}
 .stack{align-content:start}
 .pair{grid-template-columns:1fr 1fr}
-.card,dialog{background:#fff;border:1px solid var(--line);padding:var(--pad);border-radius:18px;box-shadow:0 2px 5px #0e2e2d03}
+.card,dialog{background:var(--paper);border:1px solid var(--line);padding:var(--pad);border-radius:18px;box-shadow:0 2px 5px #0e2e2d03}
 .wide{grid-column:1/-1}
 .hero{position:relative;overflow:hidden;border:0;background:radial-gradient(ellipse at 90% 45%,#147d6e 0%,transparent 54%),linear-gradient(115deg,#102f33,#054f45);color:white;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:10px;isolation:isolate}
 .hero>svg{position:absolute;right:-4%;top:0;width:49%;height:100%;z-index:-1}
@@ -69,12 +72,12 @@ dd{margin:0;font-weight:600}
 .wifiFoot,.actions,.rule{border-top:1px solid var(--line);padding-top:12px}
 .wifiFoot:hover,.entry:hover,.quick:hover{color:var(--green)}
 .badge{display:inline-block;border-radius:7px;font-size:13px;background:var(--mint);color:var(--green);font-weight:600;min-width:26px;text-align:center;padding:2px 7px}
-.btn{display:inline-flex;justify-content:center;min-height:42px;border:1px solid #d7e2e3;background:#fff;border-radius:11px;padding:9px 13px;font-weight:600;line-height:1.25}
-.btn:hover{background:#f4f9f8}
-.primary{background:var(--green);border-color:var(--green);color:white}
+.btn{display:inline-flex;justify-content:center;min-height:42px;border:1px solid var(--border);background:var(--paper);border-radius:11px;padding:9px 13px;font-weight:600;line-height:1.25}
+.btn:hover{background:var(--bg)}
+.primary{background:#007960;border-color:#007960;color:white}
 .primary:hover{background:#006550}
 .soft{color:var(--green);border-color:transparent;background:var(--mint)}
-.soft:hover{background:#d3f2e8}
+.soft:hover{border-color:var(--green);background:var(--mint)}
 .link{font-weight:600;font-size:14px}
 .link:hover{text-decoration:underline}
 .btn .i,.link .i{width:18px;height:18px}
@@ -122,18 +125,21 @@ dd{margin:0;font-weight:600}
 form,fieldset{margin:0;padding:0;border:0}
 label{display:grid;gap:6px;font-weight:550}
 label small{font-weight:400}
-input,textarea,select{width:100%;border:1px solid #c9d6d8;color:var(--ink);background:#fff;border-radius:9px;padding:10px 11px;font-weight:400;font-size:16px;min-height:44px}
+input,textarea,select{width:100%;border:1px solid var(--border);color:var(--ink);background:var(--paper);border-radius:9px;padding:10px 11px;font-weight:400;font-size:16px;min-height:44px}
 textarea{resize:vertical}
-input:disabled{background:#f1f5f5}
+input:disabled{background:var(--bg)}
 input[type=checkbox]{flex:none;appearance:none;width:42px;height:25px;min-height:0;border-radius:20px;background:#abbcbe;cursor:pointer;padding:3px;margin:0;border:none}
 input[type=checkbox]::after{content:"";display:block;width:19px;height:19px;background:white;border-radius:50%;box-shadow:0 1px 3px #1232;transition:transform .15s}
-input[type=checkbox]:checked{background:var(--green)}
+input[type=checkbox]:checked{background:#008169}
+input[type=checkbox]:disabled{opacity:.5;cursor:default}
 input[type=checkbox]:checked::after{transform:translateX(17px)}
 .notice{font-size:14px;background:#fff5de;color:#785108;padding:12px 15px;border-radius:11px}
-.notice.ok{background:var(--mint);color:#00634d}
+.notice.ok{background:var(--mint);color:var(--green)}
 .danger,.error{color:var(--red)}
 .error{background:#fff0ee}
-#connection,#trial{margin-bottom:var(--gap)}
+.dark .notice:not(.ok){background:#42371f;color:#ffdc90}
+.dark .error:not(.ok){background:#48292a;color:var(--red)}
+main>.notice{margin-bottom:var(--gap)}
 #toast{position:fixed;z-index:7;bottom:calc(18px + var(--bottom));left:50%;transform:translateX(-50%);border-radius:12px;background:#183738;color:white;box-shadow:0 5px 18px #182e2e24;max-width:92%;width:max-content;padding:13px 20px}
 .checks>.row{align-items:baseline;gap:18px;padding:10px 0;border-bottom:1px solid var(--line)}
 .checks>:last-child{border:none;padding-bottom:0}
@@ -144,14 +150,66 @@ dialog::backdrop{background:#13272b80}
 body:has(dialog[open]){overflow:hidden}
 #qr img{width:min(100%,280px);display:block;margin:auto}
 #qr{text-align:center}
+#wizard .steps{display:flex;gap:8px}
+#wizard .steps span{height:5px;background:var(--line);flex:1;border-radius:9px}
+#wizard .steps span:first-child,#wizard .steps.done span{background:var(--green)}
+#wizard .stack{gap:15px}
+#wizard .actions{justify-content:space-between}
+#wizard .actions button{flex:initial}
+#wizard .lang{gap:1px}
 .days{display:flex;justify-content:space-between;gap:4px}
 .days label{position:relative;flex:1;text-align:center;cursor:pointer}
 .days input{position:absolute;opacity:0;width:100%;height:100%}
 .days span{border-radius:9px;padding:9px 0;background:var(--bg);color:var(--grey)}
-.days :checked+span{background:var(--green);color:white}
+.days :checked+span{background:#007960;color:white}
 .days :focus-visible+span{outline:3px solid #39bb9d}
 footer{margin-top:24px}
 footer .link{font-size:13px}
+.dark #theme .i:first-child,html:not(.dark) #theme .i:last-child{display:none}
+.demo a[href^="/"],.demo .private{display:none!important}
+#demo{background:var(--mint);color:var(--green);font-size:13px;padding:9px 0}
+#demo .link{text-decoration:underline;font-size:inherit}
+#setupTrial{position:sticky;top:4px;z-index:4;box-shadow:0 2px 7px #10232a15}
+#setupTrial p{flex:1 1 240px}
+#trialRemaining{white-space:nowrap}
+.table{border-spacing:0;border-collapse:collapse;width:100%;text-align:right}
+.table th,.table td{font-weight:500;padding:10px 2px;border-bottom:1px solid var(--line)}
+.table tr:last-child td{border-bottom:0;padding-bottom:0}
+.table th{font-size:13px;color:var(--grey);padding-top:0}
+.table :is(th,td):first-child{text-align:left;padding-left:0}
+.table .i{width:16px;height:16px}
+.table small{display:block}
+#quality,#usage{gap:18px}
+#quality .badge{font-size:12px;margin-left:8px}
+#mobile{display:flex;flex-direction:column;gap:12px}
+.meter{display:flex;height:9px;border-radius:5px;background:var(--line);overflow:hidden}
+.meter span{background:var(--green)}
+.meter.warn span{background:#de902c}
+#daily{display:flex;gap:2px;height:106px;align-items:stretch;border-bottom:1px solid var(--line)}
+#daily button{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding:0 1px}
+#daily button:is(:hover,:focus-visible,[aria-pressed=true]){background:var(--mint)}
+#daily button span{width:100%;display:block}
+#daily button span:first-child{background:var(--purple);border-radius:4px 4px 0 0}
+#daily button span:last-child{background:var(--green)}
+#dailyRange{margin-top:5px}
+#dailyDetail{font-size:13px}
+.timeline{display:grid;gap:10px;max-height:290px;overflow:auto}
+.timeline strong,.timeline small{display:block}
+.timeline .row+.row{padding-top:10px;border-top:1px solid var(--line)}
+.timeline .row>:last-child{text-align:right}
+@media(max-width:599px){
+ header .flex{gap:4px}
+ .table{font-size:13px}
+ .table th{font-size:12px}
+ #quality .badge{display:block;width:fit-content;margin:3px 0}
+ #quality table{table-layout:fixed}
+ #quality th:first-child{width:29%}
+ #quality th:last-child{width:31%}
+ #quality th:nth-child(3){width:17%}
+ #daily{gap:0}
+ #setupTrial{gap:5px}
+ #setupTrial .btn{width:100%}
+}
 @media(max-width:380px){
  :root{--pad:14px}
  .metric{font-size:20px}.brand{font-size:17px}.hero dl{gap:10px}.hero dd{font-size:13px}.hero>svg{right:-6%;top:-9%}
@@ -159,6 +217,11 @@ footer .link{font-size:13px}
  .btn{padding:9px}
  .wifi .iconbox,#updatedLabel{display:none}
  .entry .usage{grid-column:2/-1}
+ .brand{gap:5px;font-size:16px}
+ .brand .i{width:29px;height:29px}
+ header .plain{width:30px}
+ .lang button{width:30px}
+ #quality .table th{font-size:11px}
 }
 @media(min-width:600px){
  :root{--pad:22px;--gap:18px}
@@ -178,10 +241,11 @@ footer .link{font-size:13px}
  .entry .iconbox{grid-row:span 2}
 }
 @media(min-width:880px){
+ #usage{grid-template-columns:1fr 1.2fr;gap:26px}
  :root{--bottom:0px;--pad:24px;--gap:20px}
  .wrap{width:min(1160px,100% - 72px)}
  header>.wrap{height:74px}
- header .flex{gap:17px}
+ header .flex{gap:8px}
  .brand{font-size:21px;gap:10px}
  .brand .i,.iconbox{width:39px;height:39px}
  .brand .i{padding:7px}
@@ -204,7 +268,7 @@ footer .link{font-size:13px}
  .wifiFoot{font-size:13px}
  .wifiInfo small{font-size:14px}
  .wifiFoot{padding-top:17px}
- .resources{display:flex;flex-direction:column;gap:0}
+ .resources{display:flex;flex-direction:column;gap:8px}
  .resource{flex:1}
  .resource+.resource{border-top:1px solid var(--line)}
  .resource .metric{font-size:29px}
@@ -232,7 +296,7 @@ footer .link{font-size:13px}
 <body>
 <header>
   <div class="wrap row">
-    <a class="brand" href="#overview"><i data-icon="brand"></i>ESP32 Router</a>
+    <a class="brand" href="#overview"><i data-icon="brand"></i>RouterBox S3</a>
     <nav>
       <a href="#overview"><i data-icon="grid"></i><span data-en="Overview">Обзор</span></a>
       <a href="#clients"><i data-icon="clients"></i><span data-en="Clients">Клиенты</span></a>
@@ -241,10 +305,17 @@ footer .link{font-size:13px}
     </nav>
     <div class="flex">
       <div class="lang"><button lang="ru">RU</button><button lang="en">EN</button></div>
+      <button class="plain" id="theme" data-title="Тёмная тема|Dark theme"><i data-icon="moon"></i><i data-icon="sun"></i></button>
       <a class="plain" href="/?logout=1" data-title="Выйти|Sign out"><i data-icon="exit"></i></a>
     </div>
   </div>
 </header>
+<div id="demo" hidden>
+  <div class="row wrapline wrap">
+    <span data-en="Simulator · Sample data only. Keep real credentials private.">Симулятор · Данные для примера. Не вводите настоящие пароли.</span>
+    <a class="link" href="./install/" data-en="Install firmware">Установить прошивку</a>
+  </div>
+</div>
 <main class="wrap">
   <noscript>Включите JavaScript в браузере. Please enable JavaScript.</noscript>
   <div class="row heading">
@@ -259,6 +330,13 @@ footer .link{font-size:13px}
     <span></span><a class="link" href="/" data-en="Open admin page">Открыть панель управления</a>
   </div>
   <div id="trial" class="notice" role="status" hidden></div>
+  <div id="setupTrial" class="notice row wrapline" hidden>
+    <p><b data-en="Keep these settings?">Оставить эти настройки?</b>
+      <span data-en="The previous settings will be restored in">Предыдущие настройки вернутся через</span> <b id="trialRemaining"></b></p>
+    <button class="btn primary" id="confirm" disabled data-en="Confirm settings">Подтвердить настройки</button>
+  </div>
+  <p id="reverted" role="status" class="notice" hidden data-en="The router restored the previous settings.">Роутер вернул предыдущие настройки.</p>
+  <p id="mobileWarning" role="status" class="notice" hidden></p>
   <section class="grid" data-page="overview">
     <div class="card hero">
       <!-- Router illustration. Local coordinates for each visible face. -->
@@ -365,6 +443,57 @@ footer .link{font-size:13px}
         <div class="spark" id="ramPlot"></div>
       </div>
       <div class="row small wide"><span data-en="Free memory">Свободно памяти</span><b id="free">—</b></div>
+      <div class="row small wide" id="thermal" hidden><span data-en="Chip temperature">Температура чипа</span><b id="temperature">—</b></div>
+    </div>
+    <div class="card stack" id="quality" hidden>
+      <div class="row wrapline">
+        <h2 data-en="Link quality">Качество связи</h2>
+        <a href="#network" class="link flex"><span id="smartState"></span><i data-icon="right"></i></a>
+      </div>
+      <table class="table">
+        <thead><tr>
+          <th data-en="Link">Канал</th><th data-en="Latency">Задержка</th>
+          <th data-en="Loss">Потери</th><th data-en="Stability">Стабильность</th>
+        </tr></thead>
+        <tbody id="links"></tbody>
+      </table>
+      <small data-en="TCP latency and ICMP packet loss to the gateway cover up to 12 samples each. Stability covers one minute.">Задержка TCP и потери пакетов ICMP до шлюза рассчитаны по последним 12 замерам. Стабильность показана за минуту.</small>
+    </div>
+    <div class="card" id="mobile" hidden>
+      <h2 class="flex"><i data-icon="signal"></i><span data-en="Mobile data">Мобильный трафик</span></h2>
+      <div class="small" data-en="This month, in both directions">За месяц в обе стороны</div>
+      <div class="row"><b class="metric" id="mobileUsed"></b><b id="mobilePercent" class="small"></b></div>
+      <div class="meter" hidden><span></span></div>
+      <div id="mobilePlan" class="small"></div>
+    </div>
+    <div id="usage" class="card stack wide" hidden>
+      <div class="stack">
+        <h2 data-en="Data usage">Расход трафика</h2>
+        <table class="table">
+          <thead><tr>
+            <th data-en="Period">Период</th>
+            <th class="rx"><i data-icon="down"></i><span data-en="In">Входящий</span></th>
+            <th class="tx"><i data-icon="up"></i><span data-en="Out">Исходящий</span></th>
+          </tr></thead>
+          <tbody>
+            <tr><td data-en="Today">Сегодня</td><td id="dayRx"></td><td id="dayTx"></td></tr>
+            <tr><td data-en="Since Monday">С понедельника</td><td id="weekRx"></td><td id="weekTx"></td></tr>
+            <tr><td data-en="This month">За месяц</td><td id="monthRx"></td><td id="monthTx"></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="stack">
+        <div class="row wrapline">
+          <h3 data-en="Daily traffic">По дням</h3>
+          <div id="dailyDetail" class="flex wrapline" aria-live="polite">
+            <b></b><span class="rx"></span><span class="tx"></span>
+          </div>
+        </div>
+        <div id="dailyChart">
+          <div id="daily"></div><div class="axis" id="dailyRange"></div>
+        </div>
+        <small id="noDaily"></small>
+      </div>
     </div>
     <div class="card wide">
       <div class="row">
@@ -399,7 +528,7 @@ footer .link{font-size:13px}
               <option value="ppp">USB · PPP</option><option value="rndis">USB · RNDIS</option><option value="ecm">USB · CDC-ECM</option>
             </select>
           </label>
-          <fieldset id="ethPane">
+          <fieldset id="ethPane" class="stack">
             <label><span data-en="Automatic failover">Автоматическое резервирование</span>
               <select name="backup">
                 <option value="off" data-en="Off">Выключено</option>
@@ -407,13 +536,17 @@ footer .link{font-size:13px}
               </select>
               <small data-en="If Ethernet fails, the router uses the modem until the primary link recovers.">Если Ethernet недоступен, роутер переключится на модем до восстановления основного канала.</small>
             </label>
+            <div class="stack" id="smartBox" hidden>
+              <label class="row"><span data-en="Smart link selection">Умный выбор канала</span><input name="smart" type="checkbox"></label>
+              <small data-en="Compare both links and switch when the backup consistently performs better. Prefer Ethernet if quality is similar.">Роутер сравнивает оба канала и переключается на резерв, если качество на нём стабильно выше. При близких результатах приоритет у Ethernet.</small>
+            </div>
           </fieldset>
           <fieldset id="wifiPane" class="stack">
             <label><span data-en="Upstream Wi-Fi name (SSID)">Имя внешней сети Wi-Fi (SSID)</span>
               <input name="wifiSsid" maxlength="32" required data-bytes="32" spellcheck="false" autocapitalize="off">
             </label>
             <label class="row"><span data-en="Open network">Сеть без пароля</span><input name="wifiOpen" type="checkbox"></label>
-            <label><span data-en="Wi-Fi password">Пароль Wi-Fi</span>
+            <label class="private"><span data-en="Wi-Fi password">Пароль Wi-Fi</span>
               <input type="password" name="wifiPassword" autocomplete="new-password" maxlength="63" data-bytes="63">
               <small data-en="8–63 bytes. Leave blank to keep the saved password.">8–63 байта. Оставьте поле пустым, чтобы сохранить прежний пароль.</small>
             </label>
@@ -426,6 +559,10 @@ footer .link{font-size:13px}
             <small data-en="Use the APN from your carrier. Allowed characters are A–Z, a–z, digits, periods and hyphens.">Укажите APN оператора. Допустимы латинские буквы, цифры, точки и дефисы.</small>
           </label>
           <label class="row"><span data-en="Auto-restart modem on failure">Автоперезапуск модема при сбое</span><input name="watchdog" type="checkbox"></label>
+          <label id="capBox" hidden><span data-en="Monthly mobile data allowance, MiB">Месячный лимит мобильного трафика, МиБ</span>
+            <input type="number" name="mobileLimit" min="0" max="2147483647" inputmode="numeric">
+            <small data-en="Warn at 80% and 100%. Internet stays on. Set 0 to disable warnings.">Предупреждения появятся при расходе 80% и 100%. Интернет останется доступным. Укажите 0, чтобы отключить уведомления.</small>
+          </label>
         </div>
         <div class="card stack">
           <h2 class="flex"><i data-icon="clock"></i><span data-en="Router clock">Время роутера</span></h2>
@@ -433,17 +570,34 @@ footer .link{font-size:13px}
             <input name="tz" maxlength="63" data-bytes="63" placeholder="MSK-3" spellcheck="false" pattern="[ -~]*">
             <small data-en="Schedules and quotas follow router time. For example, MSK-3 means UTC+3.">Расписание и лимиты зависят от времени роутера. Например, MSK-3 означает UTC+3.</small>
           </label>
+          <div id="scheduleBox" class="stack" hidden>
+            <label><span data-en="Daily restart time">Время ежедневной перезагрузки</span>
+              <input name="rebootTime" type="time">
+              <small data-en="Uses the router clock after time sync. Leave blank to disable.">По времени роутера после синхронизации. Оставьте поле пустым, чтобы отключить перезагрузку.</small>
+            </label>
+            <button type="button" class="link" id="clearRestart" data-en="Clear restart time">Сбросить время перезагрузки</button>
+          </div>
+        </div>
+        <div class="card stack" id="channels" hidden>
+          <div class="row wrapline">
+            <h2 class="flex"><i data-icon="signal"></i><span data-en="Wi-Fi channels">Каналы Wi-Fi</span></h2>
+            <button type="button" class="btn soft" id="scan"><i data-icon="refresh"></i><span data-en="Scan">Сканировать</span></button>
+          </div>
+          <small data-en="Find a quieter channel for your 2.4 GHz network. With a Wi-Fi uplink, the router follows that network’s channel.">Проверьте загруженность каналов 2,4 ГГц. При подключении к интернету по Wi-Fi роутер использует канал внешней сети.</small>
+          <p id="scanStatus" class="notice ok" role="status" hidden></p>
+          <a class="link" href="/config" id="chooseChannel" hidden data-en="Set access point channel">Настроить канал точки доступа</a>
+          <div class="timeline" id="networks" hidden></div>
         </div>
       </div>
       <div class="stack">
         <div class="card stack">
           <h2 class="flex"><i data-icon="wifi"></i><span data-en="Guest Wi-Fi">Гостевой Wi-Fi</span></h2>
           <label class="row"><span data-en="Start guest mode after saving">Включить гостевой режим после сохранения</span><input name="guest" type="checkbox"></label>
-          <p class="small" data-en="Guest Wi-Fi replaces your home network for one device. It has no access to the LAN or admin panel. Home Wi-Fi returns when the timer expires or the router restarts.">Гостевой Wi-Fi временно заменит домашнюю сеть. Подключиться сможет одно устройство без доступа к локальной сети и панели управления. Домашняя сеть вернётся по таймеру или после перезагрузки.</p>
+          <p class="small" data-en="Guest Wi-Fi replaces your home network for one device. It has no access to the LAN or admin panel. Home Wi-Fi returns when the timer expires or the router restarts. Save other changes separately.">Гостевой Wi-Fi временно заменит домашнюю сеть. Подключиться сможет одно устройство без доступа к локальной сети и панели управления. Домашняя сеть вернётся по таймеру или после перезагрузки. Сохраните другие изменения отдельно.</p>
           <label><span data-en="Guest network name (SSID)">Имя гостевой сети (SSID)</span>
             <input name="guestSsid" maxlength="32" data-bytes="32" spellcheck="false" autocapitalize="off">
           </label>
-          <label><span data-en="Guest password">Пароль гостевой сети</span>
+          <label class="private"><span data-en="Guest password">Пароль гостевой сети</span>
             <input type="password" name="guestPassword" autocomplete="new-password" maxlength="63" data-bytes="63">
             <small data-en="8–63 bytes. Leave blank to keep the saved password.">8–63 байта. Пустое поле сохраняет прежний пароль.</small>
           </label>
@@ -460,12 +614,26 @@ footer .link{font-size:13px}
             <small data-en="One domain per line, up to 1024 bytes. The filter covers subdomains and applies to queries sent to the router’s DNS server.">По одному домену в строке, до 1024 байт. Фильтр охватывает поддомены и действует на запросы к DNS-серверу роутера.</small>
           </label>
         </div>
+        <div class="card stack" id="telegram" hidden>
+          <h2 class="flex"><i data-icon="bell"></i><span data-en="Telegram alerts">Уведомления в Telegram</span></h2>
+          <label class="row"><span data-en="Send router alerts">Отправлять уведомления</span><input name="telegramEnabled" type="checkbox"></label>
+          <p id="telegramStatus" class="small"></p>
+          <fieldset class="stack private" id="telegramFields">
+            <label><span data-en="Bot token">Токен бота</span>
+              <input name="telegramToken" type="password" autocomplete="new-password" minlength="10" maxlength="120" pattern="[0-9]+:[A-Za-z0-9_\-]+" spellcheck="false">
+            </label>
+            <label><span data-en="Chat ID">ID чата</span>
+              <input name="telegramChat" type="password" autocomplete="new-password" pattern="-?[0-9]{1,20}" maxlength="21" spellcheck="false">
+            </label>
+            <small id="keepTelegram" data-en="Leave the fields empty to keep the saved values.">Оставьте поля пустыми, чтобы сохранить прежние значения.</small>
+          </fieldset>
+        </div>
       </div>
       <div class="card wide row wrapline">
-        <p class="small" data-en="Saving restarts the router and briefly disconnects Wi-Fi clients.">После сохранения роутер перезагрузится, соединение с Wi-Fi прервётся.</p>
+        <p class="small" id="saving"></p>
         <div class="flex wrapline">
           <button type="button" id="undo" class="btn" data-en="Discard">Отменить</button>
-          <button class="btn primary" data-en="Save and reboot">Сохранить и перезагрузить</button>
+          <button class="btn primary" id="save"></button>
         </div>
       </div>
     </fieldset>
@@ -503,21 +671,90 @@ footer .link{font-size:13px}
         <div class="row"><dt data-en="OTA trial">Проверка OTA</dt><dd id="ota">—</dd></div>
         <div class="row"><dt data-en="Time zone">Часовой пояс</dt><dd id="zone">—</dd></div>
         <div class="row"><dt data-en="Time sync">Синхронизация времени</dt><dd id="clock">—</dd></div>
+        <div class="row" id="restartRow"><dt data-en="Daily restart">Перезагрузка по расписанию</dt><dd id="restartAt">—</dd></div>
       </dl>
+      <div id="updateBox" class="stack" hidden>
+        <button id="updates" class="btn soft" disabled><i data-icon="down"></i><span data-en="Check for updates">Проверить обновления</span></button>
+        <p id="updateStatus" class="small" role="status" hidden></p>
+        <a class="link" id="release" hidden target="_blank" rel="noopener noreferrer" data-en="Open release on GitHub">Открыть релиз на GitHub</a>
+      </div>
       <a class="link" href="/config" data-en="Firmware update and backup">Обновление прошивки и резервная копия</a>
+    </div>
+    <div class="card stack" id="log" hidden>
+      <h2 class="flex"><i data-icon="clock"></i><span data-en="Outages and link changes">Журнал сбоев и переключений</span></h2>
+      <div id="outages" class="timeline"></div>
+      <small data-en="Times are shown in this device’s time zone.">Время событий показано в часовом поясе этого устройства.</small>
     </div>
     <div class="card stack">
       <h2 class="flex"><i data-icon="sliders"></i><span data-en="Advanced settings">Расширенные настройки</span></h2>
+      <button class="btn soft" id="setup" hidden disabled data-en="Setup wizard">Мастер настройки</button>
+      <p class="small" id="demoSettings" hidden data-en="The simulator includes the main dashboard. Firmware tools and advanced settings require a real router.">В симуляторе доступна основная панель. Для работы с прошивкой и расширенными настройками нужен роутер.</p>
       <a class="row quick" href="/"><span data-en="Admin panel and password">Панель управления и пароль</span><i data-icon="right"></i></a>
       <a class="row quick" href="/config"><span data-en="Access point and IP settings">Точка доступа и IP-адреса</span><i data-icon="right"></i></a>
       <a class="row quick" href="/mappings"><span data-en="DHCP and port mappings">DHCP и проброс портов</span><i data-icon="right"></i></a>
       <a class="row quick" href="/firewall"><span data-en="Firewall">Межсетевой экран</span><i data-icon="right"></i></a>
       <a class="row quick" href="/vpn">VPN<i data-icon="right"></i></a>
     </div>
+    <div class="card stack">
+      <h2 class="flex"><i data-icon="brand"></i><span data-en="RouterBox S3 app">Приложение RouterBox S3</span></h2>
+      <p id="installInfo" class="small" data-en="Open the browser menu and choose Install app or Add to Home Screen. On iOS open the Share menu.">В меню браузера выберите «Установить приложение» или «На главный экран». В iOS откройте меню «Поделиться».</p>
+      <p id="insecure" class="notice" data-en="Installation requires HTTPS. On HTTP you can bookmark this page.">Для установки нужен HTTPS. На HTTP можно сохранить страницу в закладках.</p>
+      <button class="btn soft" id="installApp" hidden data-en="Install app">Установить приложение</button>
+    </div>
   </section>
-  <footer class="row small"><span>ESP32 Router <span id="build"></span></span><a href="/" class="link" data-en="Admin panel">Панель управления</a></footer>
+  <footer class="row small"><span>RouterBox S3 <span id="build"></span></span><a href="/" class="link" data-en="Admin panel">Панель управления</a></footer>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="wizard" aria-labelledby="wizardTitle">
+  <form id="wizardForm" class="stack" autocomplete="off">
+    <div class="row">
+      <h2 class="flex" id="wizardTitle" tabindex="-1" autofocus><span class="iconbox"><i data-icon="brand"></i></span>RouterBox S3</h2>
+      <div class="lang">
+        <button type="button" data-lang="ru">RU</button><button type="button" data-lang="en">EN</button>
+      </div>
+    </div>
+    <div class="steps"><span></span><span></span></div>
+    <p class="notice ok" id="demoWizard" hidden data-en="Simulator · Password fields are disabled.">Симулятор · Поля паролей отключены.</p>
+    <fieldset class="stack" id="homeStep">
+      <h3 data-en="1 of 2 · Set up your home Wi-Fi">1 из 2 · Настройте домашний Wi-Fi</h3>
+      <label><span data-en="Wi-Fi name (SSID)">Имя сети Wi-Fi (SSID)</span>
+        <input name="apSsid" required maxlength="32" data-bytes="32" spellcheck="false" autocapitalize="off">
+      </label>
+      <label class="private"><span data-en="New Wi-Fi password">Новый пароль Wi-Fi</span>
+        <input name="apPassword" type="password" required maxlength="63" data-bytes="63" autocomplete="new-password">
+      </label>
+      <label class="private"><span data-en="New admin password">Новый пароль администратора</span>
+        <input name="adminPassword" type="password" required maxlength="63" data-bytes="63" autocomplete="new-password">
+        <small data-en="Each password must be 8–63 bytes. You will need the admin password to sign in and confirm the settings.">Каждый пароль должен занимать 8–63 байта. Пароль администратора нужен для входа в панель и подтверждения настроек.</small>
+      </label>
+      <div class="actions flex">
+        <button type="button" class="link close" id="skip" data-en="Set up later">Настроить позже</button>
+        <button id="wizardNext" class="btn primary"><span data-en="Next">Далее</span><i data-icon="right"></i></button>
+      </div>
+    </fieldset>
+    <fieldset class="stack" id="wanStep" hidden disabled>
+      <h3 data-en="2 of 2 · Connect to the Internet">2 из 2 · Подключитесь к интернету</h3>
+      <label><span data-en="Primary connection">Основной канал</span><select id="wizardMode" name="wizardMode"></select></label>
+      <label><span data-en="Backup connection">Резервный канал</span><select name="wizardBackup"></select></label>
+      <fieldset class="stack" id="wizardWifi">
+        <label><span data-en="Upstream Wi-Fi name (SSID)">Имя внешней сети Wi-Fi (SSID)</span>
+          <input name="wizardSsid" required maxlength="32" data-bytes="32" spellcheck="false" autocapitalize="off">
+        </label>
+        <label class="row"><span data-en="Open network">Сеть без пароля</span><input name="wizardOpen" type="checkbox"></label>
+        <label class="private"><span data-en="Upstream Wi-Fi password">Пароль внешней сети</span>
+          <input name="wizardPassword" type="password" maxlength="63" data-bytes="63" autocomplete="new-password">
+        </label>
+      </fieldset>
+      <label>APN · PPP<input name="wizardApn" maxlength="63" pattern="[a-zA-Z0-9.\-]*" placeholder="internet" spellcheck="false" autocapitalize="off"></label>
+      <p class="notice private" data-en="After reboot, join your new Wi-Fi, sign in and confirm the settings within 3 minutes. Otherwise, the previous settings will return.">После перезагрузки подключитесь к новой сети Wi-Fi, войдите и подтвердите настройки в течение 3 минут. Иначе роутер вернёт предыдущие настройки.</p>
+      <p class="notice error" id="wizardError" role="alert" hidden></p>
+      <div class="actions flex">
+        <button type="button" id="wizardBack" class="btn" data-en="Back">Назад</button>
+        <button id="wizardSave" class="btn primary" data-en="Apply">Применить</button>
+      </div>
+    </fieldset>
+  </form>
+</dialog>
 <dialog id="qr" aria-labelledby="qrHeading">
   <div class="stack">
     <div class="row">
@@ -572,6 +809,9 @@ const $ = selector => document.querySelector(selector);
 const all = selector => Array.from(document.querySelectorAll(selector));
 const text = (id,value) => { document.getElementById(id).textContent = value === '' || value == null ? '—' : value; };
 const icons = {
+  moon:'M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2',
+  bell:'M18 9A6 6 0 0 0 6 9c0 5-2 6-3 8h18c-1-2-3-3-3-8M9 20q3 4 6 0M12 2v1',
   brand:'M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   clients:'M15 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3M6 21h6m-3-4v4M15 9h7v12h-7zM18 18h1',
@@ -600,13 +840,34 @@ $('.days').innerHTML = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map((d
 ).join('');
 
 let state, english = false, dirty = false, busy = false, rebooting = false, authRequired = false;
+let demo = !!window.ROUTERBOX_DEMO;
+function showDemo() {
+  document.documentElement.classList.add('demo');
+  $('#demo').hidden = $('#demoSettings').hidden = false;
+  all('input[type=password]').forEach(input => { input.value = ''; input.disabled = true; });
+}
+if(demo) showDemo();
 let page, pollTimer, fetching = false, messageTimer, lastUpdate, revision = 0;
 const tr = (ru,en) => english ? en : ru;
 const net = $('#networkForm').elements;
 const rule = $('#policyForm').elements;
+const setup = $('#wizardForm').elements;
+setup.wizardMode.innerHTML = net.mode.innerHTML;
+setup.wizardBackup.innerHTML = net.backup.innerHTML;
 const pages = {
   overview:['Обзор сети','Network overview'], clients:['Клиенты','Clients'],
   network:['Настройки сети','Network settings'], system:['Система','System']
+};
+function theme(dark) {
+  document.documentElement.classList.toggle('dark',dark);
+  $('#theme').setAttribute('aria-pressed',dark);
+  $('meta[name=theme-color]').content = dark ? '#16272c' : '#ffffff';
+  if(state && page === 'overview') charts(state.history);
+}
+$('#theme').onclick = () => {
+  const dark = !document.documentElement.classList.contains('dark');
+  theme(dark);
+  try { localStorage.setItem('router-theme',dark ? 'dark' : 'light'); } catch {}
 };
 function navigate() {
   const hash = location.hash.slice(1);
@@ -617,13 +878,13 @@ function navigate() {
     else el.removeAttribute('aria-current');
   });
   text('title',tr(...pages[page]));
-  document.title = $('#title').textContent + ' · ESP32 Router';
+  document.title = $('#title').textContent + ' · RouterBox S3';
   if(state) render();
 }
 function language(lang) {
   english = lang === 'en';
   document.documentElement.lang = english ? 'en' : 'ru';
-  all('.lang button').forEach(button => button.setAttribute('aria-pressed', button.lang === document.documentElement.lang));
+  all('.lang button').forEach(button => button.setAttribute('aria-pressed', (button.lang || button.dataset.lang) === document.documentElement.lang));
   all('[data-en]').forEach(el => {
     if(!el.dataset.ru) el.dataset.ru = el.textContent;
     el.textContent = tr(el.dataset.ru,el.dataset.en);
@@ -637,8 +898,9 @@ function language(lang) {
   navigate();
 }
 all('.lang button').forEach(button => button.onclick = () => {
-  language(button.lang);
-  try { localStorage.setItem('router-language',button.lang); } catch {}
+  const lang = button.lang || button.dataset.lang;
+  language(lang);
+  try { localStorage.setItem('router-language',lang); } catch {}
 });
 window.onhashchange = () => { navigate(); window.scrollTo(0,0); };
 function message(value) {
@@ -684,6 +946,195 @@ function check(id,address,ok) {
   text(id,(address ? address+' · ' : '')+health(ok));
   $('#'+id).className = ok == null ? '' : ok ? 'rx' : 'danger';
 }
+function renderQuality() {
+  const links = state.quality || [];
+  $('#quality').hidden = !links.length;
+  text('smartState',state.settings.smart ? tr('Умный выбор','Smart selection') : tr('Настроить','Configure'));
+  $('#links').replaceChildren();
+  for(const link of links) {
+    const row = $('#links').insertRow();
+    const name = row.insertCell();
+    name.textContent = wanName(link.mode);
+    const badge = document.createElement('span');
+    badge.className = link.up ? 'badge' : 'badge muted';
+    badge.textContent = !link.up ? tr('Нет связи','Offline') :
+      link.mode === state.mode ? tr('Активен','Active') : tr('Готов','Ready');
+    name.append(badge);
+    for(const key of ['latency','loss','stability']) {
+      const unit = key === 'latency' ? tr(' мс',' ms') : '%';
+      row.insertCell().textContent = link[key] == null ? '—' : num(link[key],1)+unit;
+    }
+    row.title = tr('Замеров связи — ','Link probes — ')+num(link.samples);
+  }
+}
+let selectedDay;
+function dayLabel(date) {
+  const value = String(date);
+  return english ? value.slice(4,6)+'/'+value.slice(6) : value.slice(6)+'.'+value.slice(4,6);
+}
+function showDay(day) {
+  selectedDay = day.date;
+  $('#dailyDetail b').textContent = dayLabel(day.date);
+  $('#dailyDetail .rx').textContent = '↓ '+bytes(day.rx);
+  $('#dailyDetail .tx').textContent = '↑ '+bytes(day.tx);
+  for(const button of $('#daily').children)
+    button.setAttribute('aria-pressed',Number(button.dataset.date) === selectedDay);
+}
+function renderUsage() {
+  const t = state.traffic;
+  $('#usage').hidden = !t;
+  $('#mobile').hidden = t?.mobileBytes == null;
+  if(!t) return;
+  text('mobileUsed',bytes(t.mobileBytes));
+  const cap = state.settings.mobileLimit * 1048576;
+  const percent = cap ? Math.floor(100*t.mobileBytes/cap) : 0;
+  $('.meter').hidden = $('#mobilePercent').hidden = !cap;
+  text('mobilePercent',num(percent)+'%');
+  $('.meter span').style.width = Math.min(100,percent)+'%';
+  $('.meter').classList.toggle('warn',t.mobileWarning);
+  text('mobilePlan',cap ? tr('Лимит ','Limit ')+bytes(cap)+' · '+tr('Осталось ','Remaining ')+bytes(Math.max(0,cap-t.mobileBytes))
+    : tr('Лимит не задан','No limit configured'));
+  for(const name of ['day','week','month']) {
+    text(name+'Rx',bytes(t[name]?.rx));
+    text(name+'Tx',bytes(t[name]?.tx));
+  }
+  const days = t.daily || [];
+  $('#dailyChart').hidden = $('#dailyDetail').hidden = !days.length;
+  $('#noDaily').hidden = !!days.length;
+  if(!days.length) {
+    text('noDaily',state.clock ? tr('Дневная статистика пока недоступна.','No daily totals yet.') :
+      tr('Ожидание синхронизации времени.','Waiting for clock synchronization.'));
+    return;
+  }
+  const chart = $('#daily');
+  $('#dailyChart').style.maxWidth = days.length*40+'px';
+  const max = Math.max(1,...days.map(day => day.rx+day.tx));
+  const keys = days.map(day => day.date).join(',');
+  if(chart.dataset.days !== keys) {
+    chart.replaceChildren();
+    chart.dataset.days = keys;
+    for(const day of days) {
+      const button = document.createElement('button');
+      button.dataset.date = day.date;
+      button.innerHTML = '<span></span><span></span>';
+      chart.append(button);
+    }
+  }
+  days.forEach((day,index) => {
+    const button = chart.children[index];
+    button.firstElementChild.style.height = (day.tx*95/max)+'%';
+    button.lastElementChild.style.height = (day.rx*95/max)+'%';
+    button.setAttribute('aria-label',dayLabel(day.date)+' ↓ '+bytes(day.rx)+' ↑ '+bytes(day.tx));
+    button.onclick = button.onfocus = () => showDay(day);
+  });
+  showDay(days.find(day => day.date === selectedDay) || days[days.length-1]);
+  $('#dailyRange').replaceChildren();
+  for(const day of days.length === 1 ? days : [days[0],days[days.length-1]]) {
+    const label = document.createElement('span');
+    label.textContent = dayLabel(day.date);
+    $('#dailyRange').append(label);
+  }
+}
+function renderOutages() {
+  const events = state.outages;
+  $('#log').hidden = !events;
+  if(!events) return;
+  const log = $('#outages');
+  log.replaceChildren();
+  if(!events.length) text('outages',tr('Событий пока нет.','No events yet.'));
+  const reasons = {
+    link:tr('Нет связи с каналом','Link down'), internet:tr('Нет интернета','Internet outage'),
+    dns:tr('Нет ответа DNS','DNS unavailable'), switch:tr('Смена канала','Link changed')
+  };
+  for(const item of events) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = '<div><strong></strong><small></small></div><div><b></b><small></small></div>';
+    row.querySelector('strong').textContent = reasons[item.reason] || '—';
+    row.querySelector('small').textContent = item.start ?
+      new Date(item.start*1000).toLocaleString(tr('ru-RU','en-GB')) : tr('Время неизвестно','Unknown time');
+    row.querySelector('b').textContent = item.reason === 'switch' ? '' : duration(item.seconds);
+    if(item.active) {
+      row.lastChild.className = 'danger';
+      row.lastChild.querySelector('small').textContent = tr('Продолжается','Ongoing');
+    }
+    log.append(row);
+  }
+}
+function renderUpdate() {
+  const update = state.update;
+  $('#updateBox').hidden = !update;
+  if(!update) return;
+  const link = $('#release');
+  link.hidden = true;
+  link.removeAttribute('href');
+  let status = '';
+  if(!state.clock) status = tr('Дождитесь синхронизации времени.','Wait for clock synchronization.');
+  else if(update.busy) status = tr('Проверяем релизы на GitHub…','Checking releases on GitHub…');
+  else if(update.error) status = tr('Не удалось проверить обновления. Проверьте подключение.','Update check failed. Check the connection.');
+  else if(update.available) {
+    status = tr('Доступна версия ','New version available ')+update.version;
+    if(/^https:\/\/github\.com\/andrk774\/esp32_nat_router_w5500\/releases(?:\/|$)/.test(update.url)) {
+      link.href = update.url;
+      link.hidden = false;
+    }
+  } else if(update.version) status = tr('Установлена актуальная версия.','Firmware is up to date.');
+  $('#updateStatus').hidden = !status;
+  text('updateStatus',status);
+}
+function renderNetwork() {
+  const cfg = state.settings, scan = state.wifiScan;
+  $('#channels').hidden = !scan;
+  if(scan) {
+    const list = $('#networks');
+    list.replaceChildren();
+    const ready = !scan.error && !scan.busy && !!scan.channel;
+    $('#chooseChannel').hidden = !ready || state.settings.mode === 'wifi';
+    $('#scanStatus').hidden = !ready && !scan.error && !scan.busy;
+    $('#scanStatus').classList.toggle('ok',!scan.error);
+    text('scanStatus',scan.busy ? tr('Поиск сетей…','Scanning…') :
+      scan.error ? tr('Не удалось проверить каналы. Повторите позже.','Scan failed. Try again later.') :
+      tr('Рекомендуемый канал — ','Recommended channel — ')+scan.channel);
+    list.hidden = !ready || !scan.networks?.length;
+    for(const network of scan.networks || []) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<div><strong></strong><small></small></div><b></b>';
+      row.querySelector('strong').textContent = network.ssid || tr('Скрытая сеть','Hidden network');
+      row.querySelector('small').textContent = tr('Канал ','Channel ')+network.channel;
+      row.querySelector('b').textContent = network.rssi+tr(' дБм',' dBm');
+      list.append(row);
+    }
+  }
+  $('#telegram').hidden = cfg.telegramEnabled == null;
+  $('#keepTelegram').hidden = !cfg.telegramConfigured;
+  const messages = {
+    disabled:tr('Уведомления отключены.','Alerts are off.'),
+    waiting:tr('Ожидание первого события.','Waiting for an event.'),
+    failed:tr('Не удалось отправить сообщение. Проверьте токен, ID чата и доступ к интернету.',
+      'Could not send a message. Check the token, chat ID and connection.'),
+    sent:tr('Последнее сообщение отправлено.','Last message sent.')
+  };
+  text('telegramStatus',demo ? tr('Только на роутере.','Available on the router.') :
+    state.adminSet ? messages[state.telegramState] :
+      tr('Сначала задайте пароль администратора в разделе «Система».','Set an admin password under System first.'));
+  text('save',demo ? tr('Применить в демо','Apply in demo') : tr('Сохранить и перезагрузить','Save and reboot'));
+  text('saving',demo ? tr('Изменения действуют только в симуляторе.','Changes only affect the simulator.') :
+    net.guest.checked ? tr('После перезагрузки включится гостевая сеть.','The guest network starts after reboot.') :
+    tr('После перезагрузки подключитесь к Wi-Fi и подтвердите настройки в течение 3 минут.','After reboot, reconnect to Wi-Fi and confirm the settings within 3 minutes.'));
+}
+let countdown;
+function renderTrial() {
+  clearTimeout(countdown);
+  const trial = state.trial;
+  $('#reverted').hidden = !trial?.reverted || trial.pending;
+  $('#setupTrial').hidden = !trial?.pending;
+  if(!trial?.pending) return;
+  const remaining = Math.max(0,Math.ceil(trial.remaining-(Date.now()-lastUpdate)/1000));
+  text('trialRemaining',pad(Math.floor(remaining/60))+':'+pad(remaining%60));
+  if(remaining) countdown = setTimeout(renderTrial,1000);
+  else $('#confirm').disabled = true;
+}
 function render() {
   const s = state, cfg = s.settings;
   const backup = cfg.backup !== 'off' && s.mode === cfg.backup;
@@ -693,6 +1144,13 @@ function render() {
   text('build',s.version);
   $('#trial').hidden = !['pending','rolled back','rolling back'].includes(s.ota);
   text('trial',otaState(s.ota));
+  renderTrial();
+  $('#mobileWarning').hidden = !s.traffic?.mobileWarning || !cfg.mobileLimit;
+  if(!$('#mobileWarning').hidden) {
+    const used = Math.floor(s.traffic.mobileBytes*100/(cfg.mobileLimit*1048576));
+    text('mobileWarning',tr('Израсходовано '+num(used)+'% месячного лимита мобильного трафика.',
+      num(used)+'% of the monthly mobile data allowance used.'));
+  }
   if(page === 'overview') {
     text('mode',link);
     $('.hero').classList.toggle('down',!s.connected || s.internet === false);
@@ -704,6 +1162,10 @@ function render() {
     text('apTitle',cfg.guest ? tr('Гостевой Wi-Fi','Guest Wi-Fi') : tr('Сеть Wi-Fi','Wi-Fi network'));
     ['ip','ssid','apIp'].forEach(k => text(k,s[k]));
     text('free',s.history.length ? bytes(s.free) : '—');
+    $('#thermal').hidden = !('temperature' in s);
+    text('temperature',s.temperature == null ? '—' : num(s.temperature,1)+' °C');
+    renderQuality();
+    renderUsage();
     $('#ssid').title = s.ssid;
     text('count',s.clients.length);
     ['cpu','ram'].forEach(k => text(k,s[k] == null || !s.history.length ? '—' : num(s[k])+'%'));
@@ -712,6 +1174,8 @@ function render() {
     clients();
   } else if(page === 'clients') {
     clients();
+  } else if(page === 'network') {
+    renderNetwork();
   } else if(page === 'system') {
     text('wan',link);
     text('wanIp',s.ip);
@@ -725,6 +1189,10 @@ function render() {
     text('ota',otaState(s.ota));
     text('zone',cfg.tz || tr('Системный','System default'));
     text('clock',s.clock ? tr('Синхронизировано','Synchronized') : tr('Ожидание','Waiting'));
+    $('#restartRow').hidden = cfg.rebootTime == null;
+    text('restartAt',cfg.rebootTime || tr('Выключена','Off'));
+    renderUpdate();
+    renderOutages();
   }
 }
 
@@ -736,7 +1204,8 @@ function plot(id,series,max) {
   const height = document.getElementById(id).clientHeight;
   const svg = series.map(([key,values]) => {
     if(!width || values.length < 2 || !values.every(Number.isFinite)) return '';
-    const color = ['rx','cpu'].includes(key) ? '#009e7b' : '#7964ed';
+    const dark = document.documentElement.classList.contains('dark');
+    const color = ['rx','cpu'].includes(key) ? dark ? '#54debd' : '#009e7b' : dark ? '#b2a4ff' : '#7964ed';
     const points = values.map((n,i) => (width*i/(values.length-1)).toFixed(1)+','+((1-n/max)*height).toFixed(1)).join(' ');
     return '<defs><linearGradient id="'+key+'Fill" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".22"/><stop offset="1" stop-color="'+color+'" stop-opacity=".01"/></linearGradient></defs>'+
       '<polygon points="0,'+height+' '+points+' '+width+','+height+'" fill="url(#'+key+'Fill)"/>'+
@@ -844,7 +1313,7 @@ function clientList(id,items,online) {
     label.textContent = policyLabel(p);
     label.className = 'policy small '+(p ? p.blocked ? 'danger' : 'rx' : '');
     el.title = tr('Настроить доступ','Edit access');
-    el.disabled = authRequired || rebooting;
+    el.disabled = authRequired || rebooting || state.trial?.pending || state.ota === 'pending';
   });
 }
 function clients() {
@@ -910,7 +1379,71 @@ $('#removePolicy').onclick = () => {
     action({action:'policy',mac:rule.mac.value,remove:true});
 };
 
-const settingsFields = ['mode','backup','apn','watchdog','wifiSsid','wifiOpen','guest','guestSsid','guestMinutes','adblock','domains','tz'];
+const settingsFields = ['mode','backup','apn','watchdog','wifiSsid','wifiOpen','guest','guestSsid','guestMinutes','adblock','domains','tz',
+  'smart','rebootTime','mobileLimit','telegramEnabled'];
+const secrets = ['wifiPassword','guestPassword','telegramChat','telegramToken'];
+let wizardShown = false;
+function wizardDependencies() {
+  const mode = setup.wizardMode.value;
+  setup.wizardBackup.disabled = setup.wizardBackup.parentElement.hidden = mode !== 'eth';
+  $('#wizardWifi').disabled = $('#wizardWifi').hidden = mode !== 'wifi';
+  setup.wizardPassword.disabled = demo || setup.wizardOpen.checked;
+  setup.wizardPassword.required = !state.settings.wifiSsid || state.settings.wifiOpen || state.settings.wifiSsid !== setup.wizardSsid.value;
+  setup.wizardApn.disabled = setup.wizardApn.parentElement.hidden = mode !== 'ppp' &&
+    !(mode === 'eth' && setup.wizardBackup.value === 'ppp');
+}
+function wizardStep(second) {
+  $('#wizardError').hidden = true;
+  $('#homeStep').disabled = $('#homeStep').hidden = second;
+  $('#wanStep').disabled = $('#wanStep').hidden = !second;
+  $('#wizard .steps').classList.toggle('done',second);
+  $('#wizard').scrollTop = 0;
+  if($('#wizard').open) (second ? setup.wizardMode : setup.apSsid).focus();
+}
+function openWizard() {
+  if(state.adminSet || state.trial?.pending || state.ota === 'pending') return;
+  wizardShown = true;
+  setup.apSsid.value = state.ssid;
+  const cfg = state.settings;
+  setup.wizardMode.value = cfg.mode;
+  setup.wizardBackup.value = cfg.backup;
+  setup.wizardApn.value = cfg.apn;
+  setup.wizardOpen.checked = cfg.wifiOpen;
+  setup.wizardSsid.value = cfg.wifiSsid;
+  $('#demoWizard').hidden = !demo;
+  wizardDependencies();
+  wizardStep(false);
+  $('#wizard').showModal();
+}
+$('#setup').onclick = openWizard;
+$('#wizardBack').onclick = () => wizardStep(false);
+$('#wizard').onclose = () => {
+  $('#wizardForm').reset();
+  all('#wizard input').forEach(input => input.setCustomValidity(''));
+};
+$('#wizardForm').oninput = event => {
+  $('#wizardError').hidden = true;
+  wizardDependencies();
+  validateField(event.target);
+};
+$('#wizardForm').onsubmit = event => {
+  event.preventDefault();
+  if(!$('#homeStep').hidden) { wizardStep(true); return; }
+  const mode = setup.wizardMode.value;
+  const data = {
+    action:'wizard', apSsid:setup.apSsid.value, mode,
+    backup:mode === 'eth' ? setup.wizardBackup.value : 'off',
+    wifiSsid:mode === 'wifi' ? setup.wizardSsid.value : state.settings.wifiSsid,
+    wifiOpen:mode === 'wifi' ? setup.wizardOpen.checked : state.settings.wifiOpen,
+    apn:setup.wizardApn.value
+  };
+  if(!demo) {
+    data.apPassword = setup.apPassword.value;
+    data.adminPassword = setup.adminPassword.value;
+    data.wifiPassword = mode === 'wifi' && !data.wifiOpen ? setup.wizardPassword.value : '';
+  }
+  action(data);
+};
 function fillSettings() {
   if(!state) return;
   for(const key of settingsFields) {
@@ -919,7 +1452,7 @@ function fillSettings() {
     else field.value = state.settings[key] ?? '';
     field.setCustomValidity('');
   }
-  for(const key of ['wifiPassword','guestPassword']) {
+  for(const key of secrets) {
     net[key].value = '';
     net[key].setCustomValidity('');
   }
@@ -929,9 +1462,17 @@ function fillSettings() {
 }
 function dependencies() {
   $('#ethPane').disabled = $('#ethPane').hidden = net.mode.value !== 'eth';
+  $('#smartBox').hidden = state.settings.smart == null || net.backup.value === 'off';
   $('#wifiPane').disabled = $('#wifiPane').hidden = net.mode.value !== 'wifi';
-  net.wifiPassword.disabled = net.wifiOpen.checked;
+  net.wifiPassword.disabled = demo || net.wifiOpen.checked;
   net.guestSsid.required = net.guest.checked;
+  $('#capBox').hidden = state.settings.mobileLimit == null;
+  net.mobileLimit.required = !$('#capBox').hidden;
+  $('#scheduleBox').hidden = state.settings.rebootTime == null;
+  $('#clearRestart').hidden = !net.rebootTime.value;
+  net.telegramEnabled.disabled = demo || !state.adminSet;
+  $('#telegramFields').hidden = $('#telegramFields').disabled = net.telegramEnabled.disabled || !net.telegramEnabled.checked;
+  net.telegramToken.required = net.telegramChat.required = !state.settings.telegramConfigured;
 }
 function validateField(input) {
   let issue = '';
@@ -958,31 +1499,60 @@ $('#networkForm').oninput = event => {
   $('#settingsError').hidden = true;
   dependencies();
   validateField(event.target);
-  if(event.target === net.guest) validateField(net.guestSsid);
+  if(event.target === net.guest) {
+    validateField(net.guestSsid);
+    renderNetwork();
+  }
 };
-$('#undo').onclick = fillSettings;
+$('#clearRestart').onclick = () => {
+  net.rebootTime.value = '';
+  net.rebootTime.dispatchEvent(new Event('input',{bubbles:true}));
+};
+$('#scan').onclick = () => action({action:'scan'});
+$('#undo').onclick = () => { fillSettings(); renderNetwork(); };
 $('#networkForm').onsubmit = event => {
   event.preventDefault();
   const data = {action:'save'};
   for(const key of settingsFields) {
+    if(!(key in state.settings)) continue;
     const field = net[key];
-    data[key] = field.type === 'checkbox' ? field.checked : field.value;
+    data[key] = field.type === 'checkbox' ? field.checked : field.type === 'number' ? +field.value : field.value;
   }
   if(data.mode !== 'eth') data.backup = 'off';
+  if(!data.guest && data.backup === 'off' && 'smart' in data) data.smart = false;
   if(data.mode !== 'wifi') {
     data.wifiSsid = state.settings.wifiSsid;
     data.wifiOpen = state.settings.wifiOpen;
   }
-  data.guestMinutes = +data.guestMinutes;
-  data.guestPassword = net.guestPassword.value;
-  data.wifiPassword = data.mode === 'wifi' && !data.wifiOpen ? net.wifiPassword.value : '';
+  if(!demo) {
+    data.guestPassword = net.guestPassword.value;
+    data.wifiPassword = data.mode === 'wifi' && !data.wifiOpen ? net.wifiPassword.value : '';
+    if(state.adminSet && data.telegramEnabled) {
+      data.telegramToken = net.telegramToken.value;
+      data.telegramChat = net.telegramChat.value;
+    }
+  }
+  // Only guest settings can bypass confirmation. The dashboard is
+  // inaccessible during the guest session, so other changes must wait.
+  const otherChanges = settingsFields.some(key => !key.startsWith('guest') && data[key] !== state.settings[key]);
+  if(data.guest && (otherChanges || data.wifiPassword || data.telegramToken || data.telegramChat)) {
+    text('settingsError',tr(
+      'Сначала выключите гостевой режим и сохраните остальные изменения отдельно.',
+      'Turn off guest mode first and save your other changes separately.'));
+    $('#settingsError').hidden = false;
+    $('#settingsError').scrollIntoView({block:'nearest'});
+    return;
+  }
   const warning = data.guest ? tr(
     'Включить гостевой режим? Домашняя сеть и панель управления будут недоступны до окончания таймера или перезагрузки.',
     'Start guest mode? The home network and admin panel will be unavailable until the timer expires or the router reboots.'
-  ) : tr('Сохранить настройки и перезагрузить роутер?','Save settings and reboot the router?');
-  if(confirm(warning)) action(data);
+  ) : tr('Сохранить настройки? После перезагрузки их нужно подтвердить в течение 3 минут.',
+    'Save settings? After restarting, confirm them within 3 minutes.');
+  if(demo || confirm(warning)) action(data);
 };
 $('#diagnose').onclick = () => action({action:'diagnose'});
+$('#confirm').onclick = () => action({action:'confirm'});
+$('#updates').onclick = () => action({action:'updates'});
 $('#restartModem').onclick = () => {
   if(confirm(tr('Перезапустить модем? Мобильное соединение прервётся.','Restart the modem? Mobile data will disconnect.')))
     action({action:'restartModem'});
@@ -995,6 +1565,7 @@ $('#qr').onclose = () => {
   qrURL = null;
 };
 async function qr(guest) {
+  if(demo) return;
   const ssid = guest ? net.guestSsid.value : state.ssid;
   if(guest) {
     net.guestSsid.required = true;
@@ -1037,13 +1608,23 @@ $('#guestQR').onclick = () => qr(true);
 
 function controls() {
   const locked = !state || authRequired || rebooting || busy;
-  $('#settings').disabled = locked;
-  $('#newPolicy').disabled = locked || state.policies.length >= 16;
-  $('#restartModem').disabled = locked ||
+  const trial = state?.trial;
+  const changesLocked = locked || trial?.pending || state.ota === 'pending';
+  $('#setup').hidden = state?.adminSet !== false;
+  $('#setup').disabled = changesLocked;
+  all('#wizard button').forEach(button => button.disabled = busy);
+  $('#settings').disabled = changesLocked;
+  $('#confirm').disabled = locked || !trial?.pending || trial.remaining*1000 <= Date.now()-lastUpdate;
+  $('#updates').disabled = locked || !state.clock || !state.update || state.update.busy;
+  $('#scan').disabled = changesLocked || !state.wifiScan || state.wifiScan.busy;
+  $('#newPolicy').disabled = changesLocked || state.policies.length >= 16;
+  $('#restartModem').disabled = changesLocked ||
     (state.settings.backup === 'off' && ['eth','wifi'].includes(state.settings.mode));
-  $('#share').disabled = $('#diagnose').disabled = locked;
+  $('#share').disabled = $('#guestQR').disabled = locked || demo;
+  $('#diagnose').disabled = locked;
   $('#refresh').disabled = busy || fetching;
   all('#editor button').forEach(button => button.disabled = busy);
+  if((trial?.pending || state?.ota === 'pending') && $('#editor').open) $('#editor').close();
 }
 function connectionError() {
   $('#connection').hidden = false;
@@ -1052,11 +1633,16 @@ function connectionError() {
     ? tr('Войдите в панель управления и вернитесь на эту страницу.','Sign in to the admin panel, then return to this page.')
     : tr('Нет связи с роутером. Данные могут быть устаревшими.','Router unavailable. Displayed data may be out of date.');
 }
+let wizardNetwork = '';
 function rebootNotice() {
   $('#connection').hidden = false;
-  $('#connection span').textContent = net.guest.checked ?
+  $('#connection span').textContent = wizardNetwork ?
+    tr('Подключитесь к сети «'+wizardNetwork+'», войдите с новым паролем и подтвердите настройки в течение 3 минут.',
+      'Join “'+wizardNetwork+'”, sign in with your new password and confirm settings within 3 minutes.') :
+    net.guest.checked ?
     tr('Настройки сохранены. Дождитесь возврата домашней сети и подключитесь к ней.','Saved. Reconnect to the home network when it returns.') :
-    tr('Настройки сохранены. Роутер перезагружается. Подключитесь к Wi-Fi снова.','Saved. The router is restarting. Reconnect to Wi-Fi.');
+    tr('Роутер перезагружается. Подключитесь к Wi-Fi и подтвердите настройки в течение 3 минут.',
+      'Restarting. Reconnect to Wi-Fi and confirm the settings within 3 minutes.');
 }
 async function api(path,body) {
   const abort = new AbortController();
@@ -1099,17 +1685,20 @@ async function refresh() {
     if(rebooting) { rebooting = false; dirty = false; }
     lastUpdate = new Date();
     state = data;
+    if(data.demo && !demo) { demo = true; showDemo(); }
     authRequired = false;
     $('#connection').hidden = true;
     if(!dirty) fillSettings();
     if($('#editor').open) schedule();
     render();
+    if($('#wizard').open && (state.adminSet || state.trial?.pending)) $('#wizard').close();
+    if(state.wizard && !wizardShown && !demo && !$('dialog[open]')) openWizard();
   } catch {
     if(!rebooting || authRequired) connectionError();
   } finally {
     fetching = false;
     controls();
-    later();
+    later(state?.update?.busy || state?.wifiScan?.busy ? 1500 : 5000);
   }
 }
 async function action(data) {
@@ -1118,35 +1707,65 @@ async function action(data) {
   revision++;
   controls();
   clearTimeout(pollTimer);
-  const errorBox = data.action === 'policy' ? $('#policyError') : data.action === 'save' ? $('#settingsError') : null;
+  const errorBox = {policy:$('#policyError'), save:$('#settingsError'), wizard:$('#wizardError')}[data.action];
   if(errorBox) errorBox.hidden = true;
   try {
     const result = await api('action',data);
     if(!result.ok) throw Error();
     switch(data.action) {
+      case 'wizard':
       case 'save':
-        rebooting = true;
+        wizardNetwork = data.apSsid || '';
+        if(data.action === 'wizard') $('#wizard').close();
         dirty = false;
-        net.wifiPassword.value = net.guestPassword.value = '';
+        for(const key of secrets) net[key].value = '';
+        if(demo) {
+          message(tr('Настройки применены в симуляторе.','Simulator settings applied.'));
+          break;
+        }
+        rebooting = true;
         rebootNotice();
         window.scrollTo(0,0);
         break;
-      case 'policy':
+      case 'policy': {
+        // Use the acknowledged rule immediately. The next status refresh
+        // reconciles the counters with the device.
+        const previous = clientRule(data.mac);
+        if(data.remove) state.policies = state.policies.filter(item => item !== previous);
+        else if(previous) Object.assign(previous,data);
+        else state.policies.push({...data,dayBytes:0,monthBytes:0});
         $('#editor').close();
+        clients();
         message(data.remove ? tr('Правило удалено','Rule deleted') : tr('Правило сохранено','Rule saved'));
         break;
+      }
       case 'diagnose':
         message(tr('Проверка запущена. Результаты обновятся автоматически.','Checks started. Results will update automatically.'));
+        break;
+      case 'updates':
+        state.update.busy = true;
+        renderUpdate();
+        break;
+      case 'scan':
+        state.wifiScan.busy = true;
+        renderNetwork();
+        break;
+      case 'confirm':
+        state.trial.pending = false;
+        renderTrial();
+        message(tr('Настройки подтверждены.','Settings confirmed.'));
         break;
       case 'restartModem':
         message(tr('Команда перезапуска отправлена','Modem restart requested'));
     }
   } catch(error) {
     const errors = {
-      'Service unavailable during startup or trial':tr('Дождитесь завершения запуска или проверки прошивки.','Wait for startup or the firmware test to finish.'),
+      'Service unavailable during startup or trial':tr('Дождитесь завершения запуска или проверки настроек и прошивки.','Wait for startup or the settings and firmware checks to finish.'),
       'Invalid settings':tr('Проверьте настройки. При первом подключении к защищённой сети укажите пароль.','Check settings. A protected network needs a password on first use.'),
       'Unable to apply settings':tr('Роутеру не удалось применить настройки.','The router could not apply these settings.')
     };
+    if(data.action === 'updates') errors['Service unavailable during startup or trial'] =
+      tr('Проверьте подключение и повторите через минуту.','Check your connection and try again in a minute.');
     const issue = authRequired ? $('#connection span').textContent :
       errors[error.detail] || tr('Не удалось выполнить запрос. Проверьте данные и соединение.','Request failed. Check the fields and connection.');
     if(errorBox) {
@@ -1157,16 +1776,33 @@ async function action(data) {
   } finally {
     busy = false;
     controls();
-    later(rebooting ? 8000 : 250);
+    later(rebooting ? 8000 : demo ? 0 : 250);
   }
 }
 $('#refresh').onclick = refresh;
+$('#insecure').hidden = window.isSecureContext;
+$('#installInfo').hidden = !window.isSecureContext;
+if(window.isSecureContext && 'serviceWorker' in navigator)
+  navigator.serviceWorker.register('./router-sw.js').catch(() => {});
+window.addEventListener('beforeinstallprompt',event => {
+  event.preventDefault();
+  $('#installApp').hidden = false;
+  $('#installApp').onclick = async () => {
+    $('#installApp').hidden = true;
+    await event.prompt();
+  };
+});
 document.onvisibilitychange = () => {
   clearTimeout(pollTimer);
   if(!document.hidden) refresh();
 };
 let lang = 'ru';
-try { lang = localStorage.getItem('router-language') || lang; } catch {}
+let dark = false;
+try {
+  lang = localStorage.getItem('router-language') || lang;
+  dark = localStorage.getItem('router-theme') === 'dark';
+} catch {}
+theme(dark);
 language(lang);
 refresh();
 </script>

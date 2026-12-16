@@ -1,0 +1,16 @@
+{
+  "name": "RouterBox S3",
+  "short_name": "RouterBox",
+  "description": "Панель управления роутером ESP32-S3",
+  "id": "./router",
+  "start_url": "./router",
+  "scope": "./",
+  "lang": "ru",
+  "display": "standalone",
+  "background_color": "#f2f6f6",
+  "theme_color": "#007862",
+  "icons": [
+    {"src":"./icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"./icon-512.png","sizes":"512x512","type":"image/png"}
+  ]
+}

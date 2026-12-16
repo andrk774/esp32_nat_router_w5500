@@ -20,6 +20,8 @@ for mode in wifi eth usb; do
     echo "Settings tests passed ($mode)"
 done
 compile_and_run tests/wan_test.c
+compile_and_run tests/link_quality_test.c
+compile_and_run tests/telemetry_test.c
 compile_and_run tests/dns_filter_test.c
 compile_and_run tests/modem_status_test.c
 compile_and_run tests/policy_test.c
@@ -33,4 +35,9 @@ if [ -n "${CJSON_DIR:-}" ]; then
         -Itests/profile_stubs -Itests/ota_stubs -Itests/stubs -Iinclude -Imain \
         -I"$CJSON_DIR" tests/profile_test.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
     "$bin"
+    "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ROUTER_UNIVERSAL=1 \
+        -Itests/recovery_stubs -Itests/ota_stubs -Itests/stubs -Iinclude \
+        -I"$CJSON_DIR" tests/recovery_test.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
+    "$bin"
+    compile_and_run -I"$CJSON_DIR" tests/release_test.c "$CJSON_DIR/cJSON.c" -lm
 fi

@@ -1,0 +1,10 @@
+{
+  "name": "routerbox-installer",
+  "private": true,
+  "dependencies": {
+    "esp-web-tools": "10.5.2"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

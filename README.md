@@ -1,19 +1,43 @@
-# Подробный запуск ESP32-S3 с W5500
+# <img src="docs/logo.svg" width="42" alt=""> RouterBox S3
 
-Это инструкция для **этого форка** и платы Waveshare ESP32-S3-ETH /
-ESP32-S3-POE-ETH(-M): ESP32-S3R8, **16 МБ flash и 8 МБ octal PSRAM**.
-Исходный англоязычный README сохранён ниже как справочник. Его web installer,
-готовые бинарники и команды для обычного ESP32 **не являются прошивкой этого
-форка с W5500**. Для первого запуска используйте сборку из исходников ниже.
-Подробности модификаций: [README_RU.md](README_RU.md).
+**[Руководство 2.6 на русском](ROUTER_2_6_RU.md) · [English guide](ROUTER_2_6_EN.md)**
 
-## Универсальная прошивка 2.5.0-rc1
+[Демо и прошивка через браузер](ROUTER_2_6_RU.md#site) ·
+[Скачать прошивку](https://github.com/andrk774/esp32_nat_router_w5500/releases) ·
+[Схема подключения](docs/wiring.svg) · [USB-модемы](ROUTER_2_6_RU.md#usb)
 
-Для выбора между Ethernet, Wi-Fi и USB-модемом в одной прошивке соберите
-`pio run -e esp32-s3-router`. После подключения к точке доступа откройте
-[панель роутера](http://192.168.4.1/router). Подробности установки, ограничения
-гостевого режима и проверки на плате см. в [инструкции 2.5](ROUTER_2_5_RU.md).
-Это кандидат в релиз, аппаратные испытания этой версии ещё предстоят.
+RouterBox S3 раздаёт интернет по Wi-Fi 2,4 ГГц. В панели можно выбрать
+Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем в режиме PPP, RNDIS
+или CDC-ECM. Для Ethernet можно включить резерв через модем.
+
+**2.6.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
+с ESP32-S3R8, **16 МБ flash, 8 МБ octal PSRAM и W5500**.
+Это кандидат в релиз. Проверка на физической плате ещё предстоит.
+
+1. [Запустите демо и установщик локально](ROUTER_2_6_RU.md#site) из архива
+   сайта в релизе. После публикации GitHub Pages будут доступны
+   [демо](https://andrk774.github.io/esp32_nat_router_w5500/) и
+   [установщик](https://andrk774.github.io/esp32_nat_router_w5500/install/) онлайн.
+   В демо используйте вымышленные данные.
+2. Для установки сохраните настройки, отсоедините модем и откройте установщик
+   на компьютере в Chrome или Edge. Для сборки из исходников выполните
+   `pio run -e esp32-s3-router -t upload`.
+3. На чистой плате подключитесь к `ESP32_NAT_Router`, откройте
+   [локальную панель](http://192.168.4.1/router) и пройдите мастер настройки.
+   После перезагрузки подключитесь к новой сети и **подтвердите настройки
+   в течение 180 секунд**. Иначе роутер вернётся к предыдущим параметрам.
+
+В версии 2.6 панель показывает качество каждого канала, события потери связи,
+температуру чипа и расход трафика. Можно выбирать источник интернета по качеству,
+подобрать канал Wi-Fi, включить уведомления Telegram, задать время перезагрузки
+и проверить наличие обновлений. [Подробности форка](README_RU.md) ·
+[Предыдущая версия 2.5](ROUTER_2_5_RU.md)
+
+**English** · The [universal firmware](ROUTER_2_6_EN.md) for Waveshare ESP32-S3
+boards with a W5500 supports Ethernet, Wi-Fi and USB modems.
+[Run the simulator and installer locally](ROUTER_2_6_EN.md#site)
+using the site archive from [this project's releases](https://github.com/andrk774/esp32_nat_router_w5500/releases).
+The original upstream README below covers different firmware.
 
 ## Как выглядит панель
 
@@ -32,7 +56,18 @@ ESP32-S3-POE-ETH(-M): ESP32-S3R8, **16 МБ flash и 8 МБ octal PSRAM**.
 </p>
 
 [Резервный канал и гостевой Wi-Fi](docs/screenshots/desktop-network.png) ·
-[Лимиты трафика и расписание доступа](docs/screenshots/mobile-limits.png)
+[Лимиты трафика и расписание доступа](docs/screenshots/mobile-limits.png) ·
+[Мастер настройки](docs/screenshots/mobile-wizard.png) ·
+[Тёмная тема](docs/screenshots/mobile-dark.png) ·
+[История трафика](docs/screenshots/desktop-history.png)
+
+## Подробный запуск ESP32-S3 с W5500 из исходников
+
+Ниже приведены команды для отдельных сборок и распиновка Waveshare.
+Для универсальной сборки см. [инструкцию 2.6](ROUTER_2_6_RU.md).
+В конце страницы сохранён исходный README проекта
+[martin-ger/esp32_nat_router](https://github.com/martin-ger/esp32_nat_router).
+Его установщик, бинарники и команды предназначены для исходного проекта.
 
 ## 1. Что понадобится
 
@@ -42,16 +77,13 @@ ESP32-S3-POE-ETH(-M): ESP32-S3R8, **16 МБ flash и 8 МБ octal PSRAM**.
 - Для Ethernet: кабель от LAN-порта основного роутера, который выдаёт адреса DHCP.
 - Для проверки: компьютер или телефон с Wi-Fi.
 
-Схема основного режима:
+[![Подключение W5500, USB-модема, OLED и консоли UART0 к ESP32-S3](docs/wiring.svg)](docs/wiring.svg)
 
-```text
-Основной роутер / DHCP → Ethernet → W5500 / ESP32-S3 → Wi-Fi → клиенты
-```
-
-Это NAT-маршрутизатор с отдельной Wi-Fi подсетью, а не прозрачный Ethernet-мост.
-Здесь Ethernet служит источником интернета. Для другой платы сначала проверьте
-объём flash, тип PSRAM и распиновку: настройки 16 МБ нельзя применять к плате с
-меньшей flash.
+В этом примере W5500 получает интернет по Ethernet, а роутер раздаёт его
+клиентам в отдельной подсети Wi-Fi через NAT. На схеме USB-модем и UART0
+показаны для универсальной сборки. Для другой платы сначала проверьте
+объём flash, тип PSRAM и распиновку. Настройки 16 МБ нельзя применять к плате
+с меньшей flash.
 
 Встроенный W5500 на целевой Waveshare уже соединён с ESP32-S3:
 
@@ -113,7 +145,7 @@ git submodule update --init --recursive
 | `esp32-s3-router` | W5500, Wi-Fi, PPP, RNDIS, ECM | Выбор в панели и резервирование Ethernet через 4G |
 | `esp32-s3-eth-w5500` | Ethernet через W5500 | Отдельная сборка для Ethernet |
 | `esp32-s3-usb-modem-ppp` | USB-модем с PPP/AT | Требуются совместимый модем и параметры APN |
-| `esp32-s3-usb-modem-net` | USB-модем RNDIS | Например, Huawei HiLink |
+| `esp32-s3-usb-modem-net` | USB-модем RNDIS | Модем должен предоставлять интерфейс RNDIS |
 | `esp32-s3-usb-modem-ecm` | USB-модем CDC-ECM | Модем должен работать в режиме ECM |
 | `esp32-s3-eth-wifi-uplink` | Другая Wi-Fi сеть | Ethernet в этой сборке не используется |
 
@@ -341,7 +373,8 @@ pio run -e esp32-s3-eth-w5500 -t clean
 # ESP32 NAT Router: W5500, USB 4G modem and AmneziaWG
 
 This repository is based on [martin-ger/esp32_nat_router](https://github.com/martin-ger/esp32_nat_router)
-(commit `08da293`, v2.4.23), with its full history. Everything below this section is the original README.
+(commit `08da293`, v2.4.23). The upstream history is available in the original repository.
+The original README follows the fork's build and status notes below.
 The upstream repository has no license file: the original code belongs to its author.
 No license has been chosen yet for the changes added here.
 
@@ -352,11 +385,12 @@ PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_
 
 ## What this adds
 
-- **Universal 2.5.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
+- **Universal 2.6.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
   [the bilingual dashboard](http://192.168.4.1/router) to choose the uplink,
   configure Ethernet to 4G failover, check connectivity and manage client limits.
   Guest mode temporarily replaces the home AP for one device. This candidate
-  still needs board testing. See the [Russian installation guide](ROUTER_2_5_RU.md).
+  still needs board testing. See the [installation guide](ROUTER_2_6_EN.md),
+  [wiring diagram](docs/wiring.svg) and [modem profiles](ROUTER_2_6_EN.md#usb).
 
 - **Ethernet uplink via WIZnet W5500 (SPI)** for chips without an RMII EMAC (ESP32-S3 and others).
   Uses the ESP-IDF 5.x driver API and gives the W5500 the chip's own MAC address.
@@ -392,7 +426,8 @@ The five single-uplink builds use a fixed source. The universal and modem builds
 use UART0 (IO43/IO44) for the console so that native USB can host a modem.
 
 Run `./tests/run.sh` on a host with a C11 compiler to check captive DNS, IPv4
-settings, Wi-Fi credential handling and simulated NVS writes.
+settings, Wi-Fi credential handling, simulated NVS writes, uplink selection
+and traffic accounting.
 
 ## Status
 

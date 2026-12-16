@@ -2,6 +2,39 @@
 #include "router_config.h"
 #include "wifi_config.h"
 
+#if CONFIG_ROUTER_UNIVERSAL
+#define CONFIG_WIFI_FORM "<form action='/config' method='POST'>"
+#define CONFIG_TRIAL_NOTICE \
+    "<p>После перезагрузки подтвердите изменения за 180 секунд. " \
+    "Confirm changes within 180 seconds after restart. " \
+    "<a style='color:#00d9ff' href='/router'>Панель / Dashboard</a></p>"
+#define CONFIG_BACKUP_HELP \
+    "<p>Для полной копии войдите как администратор и укажите пароль файла " \
+    "(до 127 байт UTF-8). Без него сохраняются только общие настройки, без паролей и профилей.</p>" \
+    "<p>Sign in as admin and enter a file passphrase (up to 127 UTF-8 bytes) for a full backup. " \
+    "A blank passphrase saves basic settings only, excluding passwords and profiles.</p>"
+#define CONFIG_IMPORT_PASSWORD \
+    "if(pass)hdrs['X-Config-Pass64']=btoa(String.fromCharCode(...new TextEncoder().encode(pass)));"
+#define CONFIG_IMPORT_TIMER \
+    "var target=new URL('/router',location.href);" \
+    "if(location.protocol==='http:'){if(location.hostname===d.oldIp)target.hostname=d.apIp;target.port=d.port;}" \
+    "document.getElementById('rebootMsg').textContent+=' '+target.href;" \
+    "var c=12;var el=document.getElementById('countdown');" \
+    "var t=setInterval(function(){c--;el.textContent=c;if(c<=0){clearInterval(t);location.replace(target);}},1000);"
+#define CONFIG_IMPORT_MESSAGE "Подтвердите настройки на панели за 180 секунд. Confirm in the dashboard within 180 seconds."
+#define CONFIG_IMPORT_CATCH \
+    ".catch(function(){document.getElementById('importStatus').textContent='Ошибка импорта / Import failed';})"
+#else
+#define CONFIG_WIFI_FORM "<form action='' method='GET'>"
+#define CONFIG_BACKUP_HELP ""
+#define CONFIG_IMPORT_PASSWORD "if(pass)hdrs['X-Config-Pass']=pass;"
+#define CONFIG_IMPORT_TIMER \
+    "var c=5;var el=document.getElementById('countdown');" \
+    "var t=setInterval(function(){c--;el.textContent=c;if(c<=0){clearInterval(t);window.location.href='/';}},1000);"
+#define CONFIG_IMPORT_MESSAGE "The device is rebooting to apply the new configuration."
+#define CONFIG_IMPORT_CATCH ""
+#endif
+
 /* Configuration Page - WiFi settings and MAC addresses */
 /* Config Page - Chunked for streaming */
 #define CONFIG_CHUNK_HEAD "<html>\
@@ -69,7 +102,7 @@ setTimeout(\"location.href = '/'\", 10000);\
 #endif
 #define CONFIG_CHUNK_AP "\
 <h2>Access Point Settings</h2>\
-<form action='' method='GET'>\
+" CONFIG_WIFI_FORM "\
 <table>\
 <tr><td>SSID</td><td><input type='text' name='ap_ssid' value='%s' placeholder='Network name'/></td></tr>\
 <tr><td>Password</td><td><input type='password' id='ap_pw' name='ap_password' placeholder='unchanged' oninput=\"document.getElementById('ap_op').checked=false;\"/></td></tr>\
@@ -140,7 +173,7 @@ setTimeout(\"location.href = '/'\", 10000);\
 /* Static IP section - uses %s for: static_ip, subnet_mask, gateway */
 #define CONFIG_CHUNK_STATIC "\
 <h2>Static IP Settings</h2>\
-<form action='' method='GET'>\
+" CONFIG_WIFI_FORM "\
 <table>\
 <tr><td>Static IP</td><td><input type='text' name='staticip' value='%s' placeholder='192.168.1.100'/></td></tr>\
 <tr><td>Subnet Mask</td><td><input type='text' name='subnetmask' value='%s' placeholder='255.255.255.0'/></td></tr>\
@@ -236,7 +269,7 @@ setTimeout(\"location.href = '/'\", 10000);\
 </td></tr>\
 </table>\
 <h3 style='font-size:1rem;color:#aaa;margin:1.5rem 0 0.5rem;'>Config Backup / Restore</h3>\
-<table>\
+" CONFIG_BACKUP_HELP "<table>\
 <tr><td>Export</td><td>\
 <input type='password' id='expPass' placeholder='Passphrase (leave empty for plain)' style='width:100%;margin-bottom:0.4rem;background:rgba(22,33,62,0.6);border:1px solid rgba(0,217,255,0.2);border-radius:8px;color:#e0e0e0;padding:0.6rem;font-size:0.9rem;box-sizing:border-box;'/><br/>\
 <button type='button' onclick='downloadConfig()' class='ok-button'>Write Config</button>\
@@ -324,7 +357,7 @@ var r=new FileReader();\
 r.onload=function(){\
 document.getElementById('importStatus').textContent='Uploading...';\
 var hdrs={'Content-Type':'application/json'};\
-if(pass)hdrs['X-Config-Pass']=pass;\
+" CONFIG_IMPORT_PASSWORD "\
 fetch('/api/config-import',{method:'POST',body:r.result,headers:hdrs})\
 .then(function(res){return res.json();})\
 .then(function(d){\
@@ -332,13 +365,12 @@ if(d.ok){\
 document.getElementById('mainContent').style.display='none';\
 document.getElementById('rebootScreen').style.display='block';\
 document.getElementById('rebootTitle').textContent='Config Imported';\
-document.getElementById('rebootMsg').textContent='The device is rebooting to apply the new configuration.';\
-var c=5;var el=document.getElementById('countdown');\
-var t=setInterval(function(){c--;el.textContent=c;if(c<=0){clearInterval(t);window.location.href='/';}},1000);\
+document.getElementById('rebootMsg').textContent='" CONFIG_IMPORT_MESSAGE "';\
+" CONFIG_IMPORT_TIMER "\
 }else{\
 document.getElementById('importStatus').innerHTML='<span style=\"color:#ff5252;\">'+d.msg+'</span>';\
 }\
-});\
+})" CONFIG_IMPORT_CATCH ";\
 };\
 r.readAsText(f);\
 }\

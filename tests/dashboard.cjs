@@ -31,7 +31,7 @@ function fixture() {
     const history = Array.from({ length: 60 }, sample);
     const { cpu, ram } = history.at(-1);
     return {
-        version: '2.5.0-rc1', uptime: 194213, ssid: 'Home Network', apIp: '192.168.4.1',
+        version: '2.6.0-rc1', uptime: 194213, ssid: 'Home Network', apIp: '192.168.4.1',
         mode: 'eth', ip: '192.168.1.42', gateway: '192.168.1.1', dns: '1.1.1.1',
         connected: true, gatewayOk: true, dnsOk: true, internet: true,
         history, cpu, ram, free: 3820568, rx: 3267548433, tx: 375467345,
@@ -46,10 +46,32 @@ function fixture() {
             { mac: '00:12:34:56:78:97', down: 0, up: 0, daily: 0, monthly: 0,
               dayBytes: 6000, monthBytes: 91000, days: 31, start: 1230, end: 1380, blocked: true },
         ],
+        temperature: 48.5, adminSet: true, wizard: false, telegramState: 'waiting',
+        trial: { pending: false, remaining: 0, reverted: false },
+        update: { busy: false, error: false, version: '', url: '', available: false },
+        quality: [
+            { mode: 'eth', latency: 18, loss: 0, stability: 100, samples: 12, up: true },
+            { mode: 'ppp', latency: 92, loss: 8, stability: 96, samples: 12, up: true },
+        ],
+        outages: [
+            { start: 1742724503, seconds: 0, reason: 'switch', active: false },
+            { start: 1742724480, seconds: 23, reason: 'dns', active: false },
+        ],
+        traffic: {
+            day: { rx: 1073741824, tx: 536870912 },
+            week: { rx: 6442450944, tx: 2147483648 },
+            month: { rx: 21474836480, tx: 6442450944 },
+            daily: Array.from({ length: 23 }, (_, i) => ({
+                date: 20250301 + i, rx: (i % 5 + 1) * 367001600, tx: (i % 3 + 1) * 149946368,
+            })),
+            mobileBytes: 3145728000, mobileWarning: false,
+        },
+        wifiScan: { busy: false, error: false, channel: 0, networks: [] },
         settings: {
             mode: 'eth', backup: 'ppp', apn: 'internet', watchdog: true, wifiSsid: 'Office',
             wifiOpen: false, guest: false, guestSsid: 'Guest Wi-Fi', guestMinutes: 60,
-            adblock: true, domains: 'ads.example.org', tz: 'MSK-3',
+            adblock: true, domains: 'ads.example.org', tz: 'MSK-3', smart: true,
+            rebootTime: '', mobileLimit: 5120, telegramEnabled: true, telegramConfigured: true,
         },
     };
 }
@@ -68,6 +90,8 @@ async function verify(browser, width, height) {
         switch (req.url()) {
             case 'http://router.test/router':
                 return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
+            case 'http://router.test/router.webmanifest':
+                return route.fulfill({ json: { name: 'RouterBox S3' } });
             case 'http://router.test/router/status':
                 if (unauthorized) return route.fulfill({ status: 401 });
                 return route.fulfill({ json: state });
@@ -81,6 +105,9 @@ async function verify(browser, width, height) {
                     else if (prev) Object.assign(prev, body);
                     else state.policies.push(body);
                 }
+                if (body.action === 'scan') state.wifiScan.busy = true;
+                if (body.action === 'updates') state.update.busy = true;
+                if (body.action === 'confirm') state.trial.pending = false;
                 return route.fulfill({ json: { ok: true } });
             }
             case 'http://router.test/router/qr.svg':
@@ -123,10 +150,49 @@ async function verify(browser, width, height) {
     assert.equal(await page.locator('.spark polyline').count(), 2);
     assert.equal(await page.locator('#ratePlot polyline').count(), 2);
     await shot('overview');
+    assert.match(await page.innerText('main'), /48,5 °C/);
+    assert.match(await page.innerText('#quality'), /18 мс/);
+    assert.match(await page.innerText('#quality'), /96%/);
+    assert.equal(await page.locator('#daily button').count(), 23);
+    await page.locator('#daily button').first().click();
+    assert.match(await page.innerText('#dailyDetail'), /350 МиБ/);
+    assert.match(await page.innerText('#usage'), /20 ГиБ/);
+    const wrappedHeaders = await page.locator('#usage th').evaluateAll(cells =>
+        cells.filter(cell => cell.clientHeight > 35).length);
+    assert.equal(wrappedHeaders, 0, 'Traffic headings wrap at ' + width + 'px');
+    await shot('history', true);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const light = await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor);
+    await click('#theme');
+    await page.reload();
+    await page.waitForSelector('#ratePlot polyline');
+    assert.notEqual(await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), light);
+    await shot('dark');
+    await click('#theme');
     for (const name of ['clients', 'network', 'system']) {
         await tab(name);
         await shot(name, width >= 880);
     }
+    assert.match(await page.innerText('#outages'), /DNS/);
+    assert.match(await page.innerText('#outages'), /00:00:23/);
+    state.outages = [{ start: 0, seconds: 75, reason: 'internet', active: true }];
+    await refresh();
+    assert.match(await page.innerText('#outages'), /00:01:15/);
+    assert.match(await page.innerText('#outages'), /Продолжается/);
+    state.clock = false;
+    await refresh();
+    assert.ok(await page.locator('#updates').isDisabled());
+    state.clock = true;
+    await refresh();
+    await submit('#updates');
+    assert.deepEqual(posts.at(-1), { action: 'updates' });
+    await page.waitForSelector('#updateStatus');
+    state.update = { busy: false, available: true, version: '2.6.1', url: 'javascript:alert(1)', error: false };
+    await refresh();
+    assert.ok(await page.locator('#release').isHidden());
+    state.update.url = 'https://github.com/andrk774/esp32_nat_router_w5500/releases/tag/v2.6.1';
+    await refresh();
+    assert.equal(await page.getAttribute('#release', 'href'), state.update.url);
 
     // QR credentials should be requested only after a user action.
     assert.deepEqual(qrRequests, []);
@@ -151,6 +217,9 @@ async function verify(browser, width, height) {
         action: 'policy', mac: '00:12:34:56:78:91', blocked: false, down: 2100, up: 550,
         daily: 1200, monthly: 0, days: 18, start: 1115, end: 45,
     });
+    await click('#sample .entry:nth-child(2)');
+    assert.equal(await page.inputValue('[name=up]'), '550');
+    await click('#editor .close');
     await tab('clients');
     await click('#newPolicy');
     await fill('mac', '00:00:00:00:00:00');
@@ -177,6 +246,27 @@ async function verify(browser, width, height) {
 
     // Check UTF-8 length, hidden mode controls, validation and in-progress edits.
     await tab('network');
+    await submit('#scan');
+    assert.deepEqual(posts.at(-1), { action: 'scan' });
+    await page.waitForSelector('#scanStatus');
+    state.wifiScan = {
+        busy: false, error: false, channel: 11, networks: [
+            { ssid: '<img src=x>', channel: 6, rssi: -59 }, { ssid: '', channel: 1, rssi: -81 },
+        ],
+    };
+    await refresh();
+    assert.match(await page.innerText('#scanStatus'), /11/);
+    assert.match(await page.innerText('#networks'), /<img src=x>/);
+    await fill('rebootTime', '02:35');
+    await fill('mobileLimit', '-1');
+    assert.equal(await valid('mobileLimit'), false);
+    await fill('mobileLimit', '1024');
+    await fill('telegramChat', 'group');
+    assert.equal(await valid('telegramChat'), false);
+    await fill('telegramChat', '-100123');
+    await fill('telegramToken', 'bad_token_format');
+    assert.equal(await valid('telegramToken'), false);
+    await fill('telegramToken', '123456789:test_token');
     await page.selectOption('#primary', 'wifi');
     await fill('wifiSsid', 'Ч'.repeat(22));
     assert.equal(await valid('wifiSsid'), false);
@@ -190,6 +280,12 @@ async function verify(browser, width, height) {
     await page.waitForSelector('#code');
     await click('#qr .close');
     assert.deepEqual(qrRequests.at(-1), { ssid: 'Guest Wi-Fi', password: '87654321' });
+    // A temporary guest network cannot accept a confirmation after reboot.
+    const previous = posts.length;
+    await click('#networkForm .primary');
+    await page.waitForSelector('#settingsError');
+    assert.equal(posts.length, previous);
+    await click('[name=guest]');
     await fill('domains', 'ads.example.org\nhttps://example.invalid/');
     assert.equal(await valid('domains'), false);
     await fill('domains', 'ads.example.org\nexample.invalid');
@@ -201,16 +297,40 @@ async function verify(browser, width, height) {
     invalid = false;
     await submit('#networkForm .primary');
     await page.waitForSelector('#connection');
+    const { telegramConfigured, ...editable } = state.settings;
     assert.deepEqual(posts.at(-1), {
-        ...state.settings, action: 'save', guest: true, mode: 'wifi', backup: 'off',
+        ...editable, action: 'save', guest: false, mode: 'wifi', backup: 'off',
         wifiSsid: 'A Wi-Fi name', wifiPassword: '12345678', guestPassword: '87654321',
-        domains: 'ads.example.org\nexample.invalid',
+        domains: 'ads.example.org\nexample.invalid', smart: false, rebootTime: '02:35', mobileLimit: 1024,
+        telegramChat: '-100123', telegramToken: '123456789:test_token',
     });
+    assert.equal(await page.inputValue('[name=telegramToken]'), '');
 
     // Language persists. Names must be rendered literally, including markup.
     await page.reload();
     assert.equal(await page.textContent('#title'), 'Network settings');
     await tab('overview');
+    state.trial = { pending: true, remaining: 93, reverted: false };
+    state.traffic.mobileWarning = true;
+    state.traffic.mobileBytes = 4294967296;
+    state.quality[1] = { mode: 'ppp', latency: null, loss: null, stability: null, samples: 0, up: false };
+    await refresh();
+    assert.match(await page.innerText('#mobileWarning'), /80%/);
+    assert.match(await page.innerText('#quality'), /—/);
+    assert.match(await page.innerText('#trialRemaining'), /01:3[23]/);
+    for (const selector of ['#scan','#newPolicy','#restartModem'])
+        assert.ok(await page.locator(selector).isDisabled());
+    await shot('trial');
+    await tab('network');
+    assert.ok(await page.locator('#save').isDisabled());
+    await submit('#confirm');
+    assert.deepEqual(posts.at(-1), { action: 'confirm' });
+    await page.waitForSelector('#setupTrial', { state: 'hidden' });
+    await page.waitForSelector('#save:enabled');
+    await tab('overview');
+    state.trial.reverted = true;
+    await refresh();
+    assert.ok(await page.locator('#reverted').isVisible());
     state.history = [];
     state.internet = null;
     state.connected = false;
@@ -222,12 +342,90 @@ async function verify(browser, width, height) {
     assert.equal(await page.textContent('#ssid'), '<img src=x>');
     assert.equal(await page.textContent('#health'), 'Disconnected');
     assert.equal(await page.textContent('#trial'), 'Testing new firmware');
+    for (const selector of ['#scan','#newPolicy','#restartModem'])
+        assert.ok(await page.locator(selector).isDisabled());
     await shot('pending');
     unauthorized = true;
     await refresh();
     await page.waitForSelector('#connection');
     assert.equal(await page.locator('#share').isDisabled(), true);
     assert.equal(await page.locator('#connection a').getAttribute('href'), '/?auth_required=1');
+    unauthorized = false;
+    Object.assign(state, fixture(), { adminSet: false, wizard: true });
+    await page.reload();
+    await page.waitForSelector('#wizard');
+    await click('#wizard [data-lang=ru]');
+    assert.match(await page.innerText('#wizard'), /домашний Wi-Fi/);
+    await shot('wizard');
+    await click('#skip');
+    await refresh();
+    assert.ok(await page.locator('#wizard').isHidden());
+    await tab('network');
+    assert.ok(await page.locator('[name=telegramEnabled]').isDisabled());
+    await tab('system');
+    await click('#setup');
+    await fill('apSsid', 'New home');
+    await fill('adminPassword', 'short');
+    assert.equal(await valid('adminPassword'), false);
+    await fill('adminPassword', 'testadmin');
+    await fill('apPassword', 'testhome');
+    await click('#wizardNext');
+    await page.selectOption('#wizardMode', 'wifi');
+    await fill('wizardSsid', 'New uplink');
+    await fill('wizardPassword', 'testuplink');
+    await submit('#wizardSave');
+    await page.waitForSelector('#wizard', { state: 'hidden' });
+    assert.deepEqual(posts.at(-1), {
+        action: 'wizard', mode: 'wifi', backup: 'off', apSsid: 'New home', apPassword: 'testhome',
+        adminPassword: 'testadmin', wifiSsid: 'New uplink', wifiPassword: 'testuplink', wifiOpen: false, apn: 'internet',
+    });
+    assert.ok(await page.locator('#connection').isVisible());
+    // Older firmware can omit the new status fields. Retain the one-shot guest flow.
+    Object.assign(state, fixture());
+    for (const key of ['traffic', 'trial', 'quality', 'temperature', 'update', 'wifiScan', 'outages',
+                       'telegramState', 'wizard', 'adminSet']) delete state[key];
+    for (const key of ['smart', 'rebootTime', 'mobileLimit', 'telegramEnabled', 'telegramConfigured'])
+        delete state.settings[key];
+    await page.reload();
+    await tab('overview');
+    await page.waitForSelector('#ratePlot polyline');
+    assert.ok(await page.locator('#quality').isHidden());
+    await tab('network');
+    await click('[name=guest]');
+    await fill('guestPassword', '87654321');
+    const beforeGuest = posts.length;
+    await fill('apn', 'other-apn');
+    await click('#save');
+    await page.waitForSelector('#settingsError');
+    assert.equal(posts.length, beforeGuest);
+    await fill('apn', 'internet');
+    await submit('#save');
+    await page.waitForSelector('#connection');
+    assert.deepEqual(posts.at(-1), {
+        action: 'save', ...state.settings, guest: true, guestPassword: '87654321', wifiPassword: '',
+    });
+    // A public demo never opens legacy routes, asks for secrets or waits for a reboot.
+    Object.assign(state, fixture(), { adminSet: false, demo: true });
+    await page.reload();
+    await page.waitForSelector('#demo');
+    await tab('overview');
+    await page.waitForSelector('#ratePlot polyline');
+    await shot('demo');
+    await tab('network');
+    assert.equal(await page.locator('a[href^="/"]:visible').count(), 0);
+    assert.equal(await page.locator('input[type=password]:visible').count(), 0);
+    assert.ok(await page.locator('#guestQR').isDisabled());
+    await submit('#networkForm .primary');
+    await page.waitForSelector('#networkForm .primary:enabled');
+    assert.ok(!Object.keys(posts.at(-1)).some(key => /password|telegramToken|telegramChat/i.test(key)));
+    assert.ok(await page.locator('#connection').isHidden());
+    await tab('system');
+    await click('#setup');
+    assert.equal(await page.locator('input[type=password]:visible').count(), 0);
+    await click('#wizardNext');
+    await submit('#wizardSave');
+    assert.ok(!Object.keys(posts.at(-1)).some(key => /password|telegramToken|telegramChat/i.test(key)));
+    await page.waitForSelector('#wizard', { state: 'hidden' });
     assert.deepEqual(errors, []);
     await page.close();
     console.log('Dashboard tests passed at ' + width + 'px');

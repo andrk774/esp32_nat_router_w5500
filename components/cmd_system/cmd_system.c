@@ -27,6 +27,10 @@
 #include "freertos/task.h"
 #include "cmd_system.h"
 #include "sdkconfig.h"
+#if CONFIG_ROUTER_UNIVERSAL
+#include "rb_services.h"
+#include "recovery.h"
+#endif
 #include "lwip/inet.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
@@ -165,6 +169,10 @@ static int factory_reset(int argc, char **argv)
         ESP_LOGE(TAG, "Failed to erase NVS namespace: %s", esp_err_to_name(err));
         return 1;
     }
+#if CONFIG_ROUTER_UNIVERSAL
+    recovery_reset();
+    rb_monitor_reset();
+#endif
     ESP_LOGW(TAG, "Factory reset: NVS namespace '%s' erased, restarting...", PARAM_NAMESPACE);
     esp_wifi_restore();
     esp_restart();

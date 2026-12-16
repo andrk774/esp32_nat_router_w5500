@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="name">
+  <title id="name">RouterBox S3</title>
+  <defs>
+    <linearGradient id="teal" x1="0" y1="0" x2=".84" y2="1">
+      <stop stop-color="#079d82"/><stop offset="1" stop-color="#004742"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#teal)"/>
+  <g stroke-linecap="round" stroke-linejoin="round" stroke-width="7" fill="none">
+    <path d="M25 44 64 23 103 44 64 65Z" stroke="#fff"/>
+    <path d="M25 64 64 85 103 64" stroke="#92f5d9"/>
+    <path d="M25 84 64 105 87 93" stroke="#53d9b5"/>
+  </g>
+  <circle cx="103" cy="84" r="6" fill="#ffcf78"/>
+</svg>

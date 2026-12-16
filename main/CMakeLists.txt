@@ -11,7 +11,8 @@ endif()
 
 set(router_sources "ota_trial.c")
 if(CONFIG_ROUTER_UNIVERSAL)
-    list(APPEND router_sources "router_control.c" "router_wan.c" "client_policy.c" "dns_filter.c")
+    list(APPEND main_priv_requires esp_driver_tsens esp_http_client mbedtls esp_hw_support)
+    list(APPEND router_sources "telemetry.c" "recovery.c" "rb_online.c" "router_control.c" "router_wan.c" "client_policy.c" "dns_filter.c")
 endif()
 idf_component_register(SRCS "esp32_nat_router.c" ${router_sources}
                             "portmap.c"

@@ -1,12 +1,21 @@
 set(web_sources "http_server.c" "captive_dns.c")
 if(CONFIG_ROUTER_UNIVERSAL)
-    list(APPEND web_sources "wifi_qr.c" "qr/qrcodegen.c")
-    set(page "${CMAKE_CURRENT_SOURCE_DIR}/pages/router.html")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${page}")
-    file(READ "${page}" html HEX)
-    string(REGEX REPLACE "(..)" "0x\\1," html "${html}")
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/router_html.h"
-        "static const unsigned char router_html[] = {${html}};\n")
+    list(APPEND web_sources "wifi_qr.c" "qr/qrcodegen.c" "rb_pwa.c")
+    function(router_asset header name path)
+        set(asset "${CMAKE_CURRENT_SOURCE_DIR}/${path}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${asset}")
+        file(READ "${asset}" bytes HEX)
+        string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
+        file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/${header}"
+            "static const unsigned char ${name}[] = {${bytes}};\n")
+    endfunction()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/router_html.h" "")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb_assets.h" "")
+    router_asset(router_html.h router_html pages/router.html)
+    router_asset(rb_assets.h manifest pwa/router.webmanifest)
+    router_asset(rb_assets.h service_worker pwa/router-sw.js)
+    router_asset(rb_assets.h icon192 pwa/icon-192.png)
+    router_asset(rb_assets.h icon512 pwa/icon-512.png)
 endif()
 idf_component_register(
     SRCS ${web_sources}

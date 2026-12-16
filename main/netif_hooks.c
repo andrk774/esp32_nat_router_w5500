@@ -8,6 +8,7 @@
 #include <inttypes.h>
 #include <string.h>
 #include <time.h>
+#include "freertos/FreeRTOS.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -37,6 +38,15 @@ extern esp_netif_t* ethNetif;
 extern esp_netif_t* wifiSTA;
 #endif
 extern esp_netif_t* wifiAP;
+
+/* Xtensa cannot read or write these counters in one instruction. */
+static portMUX_TYPE counter_lock = portMUX_INITIALIZER_UNLOCKED;
+static inline void IRAM_ATTR add_bytes(uint64_t *total, uint16_t bytes)
+{
+    portENTER_CRITICAL(&counter_lock);
+    *total += bytes;
+    portEXIT_CRITICAL(&counter_lock);
+}
 
 static const char *TAG = "netif_hooks";
 
@@ -186,7 +196,7 @@ static IRAM_ATTR err_t netif_input_hook(struct pbuf *p, struct netif *netif) {
 
     // Count received bytes and toggle LED
     if (netif == sta_netif && p != NULL) {
-        sta_bytes_received += p->tot_len;
+        add_bytes(&sta_bytes_received, p->tot_len);
         if (led_gpio >= 0 && ap_connect) {
             led_toggle ^= 1;
             gpio_set_level(led_gpio, led_toggle ^ led_lowactive);
@@ -269,7 +279,7 @@ static IRAM_ATTR err_t netif_linkoutput_hook(struct netif *netif, struct pbuf *p
 
     // Count sent bytes and toggle LED
     if (netif == sta_netif && p != NULL) {
-        sta_bytes_sent += p->tot_len;
+        add_bytes(&sta_bytes_sent, p->tot_len);
         if (led_gpio >= 0 && ap_connect) {
             led_toggle ^= 1;
             gpio_set_level(led_gpio, led_toggle ^ led_lowactive);
@@ -368,8 +378,10 @@ static IRAM_ATTR err_t ppp_output_hook(struct netif *netif, struct pbuf *p, cons
     if (pcap_should_capture(is_acl_monitored, false)) {
         ppp_capture(p);
     }
-    sta_bytes_sent += p->tot_len;
-    ppp_note_traffic();
+    if (netif == sta_netif) {
+        add_bytes(&sta_bytes_sent, p->tot_len);
+        ppp_note_traffic();
+    }
     return original_ppp_output(netif, p, ipaddr);
 }
 
@@ -398,7 +410,7 @@ IRAM_ATTR err_t __wrap_ip4_input(struct pbuf *p, struct netif *inp)
         if (pcap_should_capture(is_acl_monitored, false)) {
             ppp_capture(p);
         }
-        sta_bytes_received += p->tot_len;
+        add_bytes(&sta_bytes_received, p->tot_len);
         ppp_note_traffic();
     }
     return __real_ip4_input(p, inp);
@@ -478,16 +490,24 @@ void init_byte_counter(void) {
 }
 
 uint64_t get_sta_bytes_sent(void) {
-    return sta_bytes_sent;
+    portENTER_CRITICAL(&counter_lock);
+    uint64_t result = sta_bytes_sent;
+    portEXIT_CRITICAL(&counter_lock);
+    return result;
 }
 
 uint64_t get_sta_bytes_received(void) {
-    return sta_bytes_received;
+    portENTER_CRITICAL(&counter_lock);
+    uint64_t result = sta_bytes_received;
+    portEXIT_CRITICAL(&counter_lock);
+    return result;
 }
 
 void reset_sta_byte_counts(void) {
+    portENTER_CRITICAL(&counter_lock);
     sta_bytes_sent = 0;
     sta_bytes_received = 0;
+    portEXIT_CRITICAL(&counter_lock);
 }
 
 void resync_connect_count(void) {

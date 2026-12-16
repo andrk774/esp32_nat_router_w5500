@@ -9,14 +9,47 @@ uint32_t my_ap_ip;
 static bool pending,fail;
 static int saves;
 static router_profile_t persisted;
-int nvs_open(const char *ns,int mode,int*h){*h=1;return ESP_OK;}
-int nvs_set_blob(int h,const char *k,const void *p,size_t len){
-    assert(len==sizeof(persisted));
-    if (fail) return ESP_FAIL;
-    memcpy(&persisted,p,len);
+static rb_options_t saved_options;
+static bool admin, trial, writing;
+static int begins,rollbacks,probes;
+static char home_name[33];
+
+bool is_web_password_set(void){return admin;}
+int set_web_password_hashed(const char *value){admin = strlen(value)>=8; return admin ? ESP_OK : ESP_FAIL;}
+int save_ap_settings(const char *name,const char *pw){
+    assert(strlen(pw)>=8);
+    strcpy(home_name,name);
     return ESP_OK;
 }
-int nvs_get_blob(int h,const char *k,void *p,size_t *len){memcpy(p,&persisted,*len);return ESP_OK;}
+void rb_monitor_init(void) {}
+void rb_monitor_status(cJSON *root) {}
+void rb_online_status(cJSON *root) {}
+void rb_online_start(const rb_options_t *o) {}
+int rb_scan_request(void){probes++;return ESP_OK;}
+int rb_check_updates(void){probes++;return ESP_OK;}
+bool recovery_pending(void){return trial;}
+int recovery_begin(void){assert(!writing); writing=true; begins++;return ESP_OK;}
+int recovery_finish(int err){assert(writing); writing=false; if (err!=ESP_OK) rollbacks++;return err;}
+int recovery_confirm(void){trial=false;return ESP_OK;}
+void recovery_status(cJSON *root){}
+int nvs_open(const char *ns,int mode,int*h){*h=1;return ESP_OK;}
+int nvs_set_blob(int h,const char *k,const void *p,size_t len){
+    if (fail) return ESP_FAIL;
+    if (!strcmp(k,OPTIONS_KEY)){
+        assert(len==sizeof(saved_options));memcpy(&saved_options,p,len);
+    }else{
+        assert(!strcmp(k,PROFILE_KEY) && len==sizeof(persisted));memcpy(&persisted,p,len);
+    }
+    return ESP_OK;
+}
+int nvs_get_blob(int h,const char *k,void *p,size_t *len){
+    if (!strcmp(k,OPTIONS_KEY)){
+        assert(*len==sizeof(saved_options));memcpy(p,&saved_options,*len);
+    }else{
+        assert(!strcmp(k,PROFILE_KEY) && *len==sizeof(persisted));memcpy(p,&persisted,*len);
+    }
+    return ESP_OK;
+}
 int nvs_commit(int h){saves++;return ESP_OK;}
 void nvs_close(int h){}
 bool dns_filter_validate(const char *s){return dns_valid_list(s);}
@@ -35,7 +68,8 @@ static int run(const char *s){
     assert(o);
     bool reboot=true;
     int rc=router_action(o,&reboot);
-    assert(reboot==(rc==ESP_OK));
+    const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"action"));
+    assert(reboot==(rc==ESP_OK && (!strcmp(action,"save") || !strcmp(action,"wizard"))));
     cJSON_Delete(o);
     return rc;
 }
@@ -56,7 +90,14 @@ int main(void) {
     pending=false;fail=true;
     assert(SAVE("\"mode\":\"eth\"")==ESP_FAIL);
     fail=false;
-    assert(!SAVE("\"mode\":\"wifi\",\"wifiSsid\":\"Testing\",\"wifiPassword\":\"%Header+123456\",\"guest\":true,\"guestPassword\":\"PrivateTestGuest\",\"guestMinutes\":60,\"tz\":\"MSK-3\",\"domains\":\"ads.example.org\""));
+    assert(!SAVE("\"mode\":\"wifi\",\"wifiSsid\":\"Testing\",\"wifiPassword\":\"%Header+123456\",\"tz\":\"MSK-3\",\"domains\":\"ads.example.org\""));
+    router_load();
+    int before_guest = saves;
+    assert(SAVE("\"mode\":\"eth\",\"guest\":true,\"guestPassword\":\"PrivateTestGuest\"")==ESP_ERR_INVALID_ARG);
+    assert(SAVE("\"domains\":\"new.test\",\"guest\":true,\"guestPassword\":\"PrivateTestGuest\"")==ESP_ERR_INVALID_ARG);
+    assert(SAVE("\"smart\":true,\"guest\":true,\"guestPassword\":\"PrivateTestGuest\"")==ESP_ERR_INVALID_ARG);
+    assert(saves==before_guest);
+    assert(!SAVE("\"guest\":true,\"guestPassword\":\"PrivateTestGuest\",\"guestMinutes\":60"));
     router_load();
     assert(router_guest_active() && !persisted.guest && delay==3600000000ull);
     assert(SAVE("\"mode\":\"eth\"")==ESP_ERR_INVALID_ARG);
@@ -68,5 +109,28 @@ int main(void) {
     assert(strstr(text,"Testing") && !strstr(text,"Header") && !strstr(text,"PrivateTestGuest"));
     assert(strstr(text,"ads.example.org") && strstr(text,"MSK-3"));
     cJSON_Delete(root); free(text);
+    assert(rollbacks==1 && !writing);
+    assert(SAVE("\"mobileLimit\":1.1")==ESP_ERR_INVALID_ARG);
+    assert(SAVE("\"rebootTime\":\"24:01\"")==ESP_ERR_INVALID_ARG);
+    assert(SAVE("\"telegramEnabled\":true")==ESP_ERR_INVALID_ARG);
+    assert(SAVE("\"telegramToken\":\"000000:simulated\",\"telegramChat\":\"-10\"")==ESP_ERR_INVALID_ARG);
+    assert(run("{\"action\":\"wizard\",\"apSsid\":\"MyAP\",\"apPassword\":\"example-1\",\"adminPassword\":\"abc\"}")==ESP_ERR_INVALID_ARG);
+    assert(!run("{\"action\":\"wizard\",\"apSsid\":\"MyAP\",\"apPassword\":\"example-1\",\"adminPassword\":\"example-2\",\"mode\":\"eth\"}"));
+    assert(!strcmp(home_name,"MyAP") && admin);
+    assert(run("{\"action\":\"wizard\",\"apSsid\":\"MyAP\",\"apPassword\":\"example-1\",\"adminPassword\":\"example-2\"}")==ESP_ERR_INVALID_ARG);
+    assert(!SAVE("\"smart\":true,\"mobileLimit\":5120,\"rebootTime\":\"04:20\",\"telegramEnabled\":true,\"telegramToken\":\"000000:simulated\",\"telegramChat\":\"-1023456789\""));
+    router_load();
+    assert(rb_smart_enabled() && rb_mobile_limit_mib()==5120 && rb_reboot_minute()==260);
+    assert(SAVE("\"telegramChat\":\"-abc\"")==ESP_ERR_INVALID_ARG);
+    root=router_status();text=cJSON_PrintUnformatted(root);
+    assert(strstr(text,"04:20") && strstr(text,"\"telegramConfigured\":true"));
+    assert(!strstr(text,"simulated") && !strstr(text,"1023456789") && !strstr(text,"example-"));
+    cJSON_Delete(root);free(text);
+    trial=true;
+    int old_begins=begins;
+    assert(SAVE("\"mode\":\"eth\"")==ESP_ERR_INVALID_STATE && begins==old_begins);
+    assert(!run("{\"action\":\"confirm\"}") && !trial);
+    assert(!run("{\"action\":\"updates\"}"));
+    assert(!run("{\"action\":\"scan\"}") && probes==2);
     puts("Router profile integration: PASS");
 }

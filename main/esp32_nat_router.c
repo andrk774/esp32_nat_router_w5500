@@ -40,6 +40,8 @@
 #include "ota_trial.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "router_runtime.h"
+#include "rb_services.h"
+#include "recovery.h"
 #endif
 
 #include "freertos/event_groups.h"
@@ -218,7 +220,7 @@ static const char *TAG = "ESP32 NAT router";
  * The easiest way to do this is to use FATFS filesystem on top of
  * wear_levelling library.
  */
-#if CONFIG_STORE_HISTORY
+#if CONFIG_STORE_HISTORY || CONFIG_ROUTER_UNIVERSAL
 
 #define MOUNT_PATH "/data"
 #define HISTORY_PATH MOUNT_PATH "/history.txt"
@@ -228,7 +230,11 @@ static void initialize_filesystem(void)
     static wl_handle_t wl_handle;
     const esp_vfs_fat_mount_config_t mount_config = {
             .max_files = 4,
+#if CONFIG_ROUTER_UNIVERSAL
+            .format_if_mount_failed = recovery_allow_format()
+#else
             .format_if_mount_failed = true
+#endif
     };
     esp_err_t err = esp_vfs_fat_spiflash_mount_rw_wl(MOUNT_PATH, "storage", &mount_config, &wl_handle);
     if (err != ESP_OK) {
@@ -408,6 +414,10 @@ void * led_status_thread(void * p)
                         nvs_commit(nvs);
                         nvs_close(nvs);
                     }
+#if CONFIG_ROUTER_UNIVERSAL
+                    recovery_reset();
+                    rb_monitor_reset();
+#endif
                     esp_wifi_restore();
                     esp_restart();
                 }
@@ -422,6 +432,9 @@ void * led_status_thread(void * p)
 
         /* Reconnect watchdog: restart if uplink has been down too long */
         if (reconnect_watchdog_s > 0 && !ota_trial_pending()
+#if CONFIG_ROUTER_UNIVERSAL
+            && !recovery_pending()
+#endif
 #if !CONFIG_ETH_UPLINK
             && ssid != NULL && ssid[0] != '\0'
 #endif
@@ -1535,6 +1548,39 @@ void app_main(void)
 {
     ota_trial_begin();
     initialize_nvs();
+#if CONFIG_STORE_HISTORY || CONFIG_ROUTER_UNIVERSAL
+    initialize_filesystem();
+#endif
+#if CONFIG_ROUTER_UNIVERSAL
+    // A failed restore may have erased the old credentials already. Never
+    // start services with partial settings. Retain the snapshot for retry.
+    for (unsigned failure = 0; recovery_boot() != ESP_OK; ++failure) {
+        ESP_LOGE(TAG, "Settings recovery blocked startup. Retrying. Hold BOOT 5 s for factory reset.");
+        if (failure == 0) {
+            gpio_reset_pin(BOOT_BUTTON_GPIO);
+            gpio_set_direction(BOOT_BUTTON_GPIO, GPIO_MODE_INPUT);
+            gpio_set_pull_mode(BOOT_BUTTON_GPIO, GPIO_PULLUP_ONLY);
+        }
+        int held = 0;
+        for (int ms = 0; ms < (failure < 2 ? 6000 : 60000); ms += POLL_INTERVAL_MS) {
+            vTaskDelay(pdMS_TO_TICKS(POLL_INTERVAL_MS));
+            held = gpio_get_level(BOOT_BUTTON_GPIO) ? 0 : held + POLL_INTERVAL_MS;
+            if (held >= FACTORY_RESET_HOLD_MS) {
+                nvs_handle_t h;
+                if (nvs_open(PARAM_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+                    bool erased = nvs_erase_all(h) == ESP_OK && nvs_commit(h) == ESP_OK;
+                    nvs_close(h);
+                    if (erased) {
+                        recovery_reset();
+                        rb_monitor_reset();
+                        esp_restart();
+                    }
+                }
+                held = 0;
+            }
+        }
+    }
+#endif
     load_log_level();  // Apply saved log level early
 
     {
@@ -1560,7 +1606,6 @@ void app_main(void)
     }
 
 #if CONFIG_STORE_HISTORY
-    initialize_filesystem();
     ESP_LOGI(TAG, "Command history enabled");
 #else
     ESP_LOGI(TAG, "Command history disabled");
@@ -1988,7 +2033,7 @@ void app_main(void)
     // Initialize syslog client (UDP forwarding, disabled by default)
     syslog_init();
 
-    // Initialize OLED display (ESP32-S3 defaults to enabled on GPIO17/18)
+    // Optional SSD1306, default I2C pins on ESP32-S3 are GPIO17/18.
     oled_display_init();
 
     initialize_console();

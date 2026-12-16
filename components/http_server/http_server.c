@@ -44,6 +44,8 @@
 #include "ota_trial.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "wifi_qr.h"
+#include "rb_pwa.h"
+#include "recovery.h"
 #include "router_control.h"
 #endif
 #include "vpn_config.h"
@@ -218,6 +220,16 @@ esp_timer_create_args_t restart_timer_args = {
         .name = "restart_timer"
 };
 
+#if CONFIG_ROUTER_UNIVERSAL
+static void restart_after_save(uint64_t delay_us)
+{
+    if (esp_timer_start_once(restart_timer, delay_us) != ESP_OK && !esp_timer_is_active(restart_timer)) {
+        ESP_LOGW(TAG, "Cannot schedule settings reboot, restarting now");
+        esp_restart();
+    }
+}
+#endif
+
 /* Session management helper functions */
 
 /* Generate random session token */
@@ -306,6 +318,9 @@ static bool get_cookie_value(httpd_req_t *req, const char* cookie_name,
 static bool check_csrf(httpd_req_t *req)
 {
     char origin[64];
+#if CONFIG_ROUTER_UNIVERSAL
+    if (httpd_req_get_hdr_value_len(req, "Origin") >= sizeof(origin)) return false;
+#endif
     if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK) {
         return true;  /* No Origin — non-browser or same-origin fetch, allow */
     }
@@ -319,6 +334,11 @@ static bool check_csrf(httpd_req_t *req)
         char expected_host[72];
         snprintf(expected_host, sizeof(expected_host), "http://%s", host);
         if (strcmp(origin, expected_host) == 0) return true;
+#if CONFIG_ROUTER_UNIVERSAL
+        // A local HTTPS proxy must preserve the browser's exact Host header.
+        snprintf(expected_host, sizeof(expected_host), "https://%s", host);
+        if (strcmp(origin, expected_host) == 0) return true;
+#endif
     }
 
     char expected[32];
@@ -442,11 +462,28 @@ extern bool xchacha20poly1305_decrypt(uint8_t *dst, const uint8_t *src, size_t s
 #define ENC_TAG_LEN     16
 #define ENC_PBKDF2_ITER 10000
 
+#if CONFIG_ROUTER_UNIVERSAL
+// Worst-case JSON escaping of the 64 KiB NVS partition, then base64 and envelope.
+#define CONFIG_IMPORT_MAX_SIZE (8 * 65536 + 256)
+
+static bool read_form_body(httpd_req_t *req, char *data)
+{
+    size_t received = 0;
+    while (received < req->content_len) {
+        int n = httpd_req_recv(req, data + received, req->content_len - received);
+        if (n <= 0) return false;
+        received += n;
+    }
+    data[received] = 0;
+    return !memchr(data, 0, received);
+}
+#else
 /* Encrypted payload is larger than the raw JSON: base64(plaintext + 16 tag)
  * plus the JSON envelope headers (~100 bytes).
  * Max plaintext 8 192 B → cipher 8 208 B → base64 ~10 944 B → total ~11 100 B.
  * Use 16 384 as the import limit to cover both plain and encrypted files. */
 #define CONFIG_IMPORT_MAX_SIZE 16384
+#endif
 
 static char *bytes_to_hex(const uint8_t *src, size_t len)
 {
@@ -461,6 +498,9 @@ static char *bytes_to_hex(const uint8_t *src, size_t len)
 
 static int hex_to_bytes(const char *src, uint8_t *dst, size_t len)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    if (strlen(src) != 2 * len || strspn(src, "0123456789abcdefABCDEF") != 2 * len) return -1;
+#endif
     for (size_t i = 0; i < len; i++) {
         unsigned int byte;
         if (sscanf(src + i * 2, "%2x", &byte) != 1) return -1;
@@ -470,9 +510,9 @@ static int hex_to_bytes(const char *src, uint8_t *dst, size_t len)
 }
 
 /* Derive a 32-byte key from passphrase + salt using PBKDF2-HMAC-SHA256. */
-static void config_derive_key(const char *pass, const uint8_t *salt, uint8_t key[ENC_KEY_LEN])
+static int config_derive_key(const char *pass, const uint8_t *salt, uint8_t key[ENC_KEY_LEN])
 {
-    mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,
+    return mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,
                                   (const uint8_t *)pass, strlen(pass),
                                   salt, ENC_SALT_LEN,
                                   ENC_PBKDF2_ITER,
@@ -493,7 +533,11 @@ static char *config_encrypt_json(char *plain, size_t plain_len, const char *pass
     uint8_t salt[ENC_SALT_LEN], nonce[ENC_NONCE_LEN], key[ENC_KEY_LEN];
     esp_fill_random(salt, sizeof(salt));
     esp_fill_random(nonce, sizeof(nonce));
+#if CONFIG_ROUTER_UNIVERSAL
+    if (config_derive_key(pass, salt, key)) { free(plain); return NULL; }
+#else
     config_derive_key(pass, salt, key);
+#endif
 
     size_t cipher_len = plain_len + ENC_TAG_LEN;
     uint8_t *cipher = malloc(cipher_len);
@@ -548,7 +592,16 @@ static char *config_encrypt_json(char *plain, size_t plain_len, const char *pass
  */
 static char *config_decrypt_json(const char *enc_json, const char *pass)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    cJSON *j = recovery_parse_json(enc_json);
+    cJSON *version = cJSON_GetObjectItemCaseSensitive(j, "enc");
+    if (!cJSON_IsNumber(version) || version->valuedouble != 1) {
+        cJSON_Delete(j);
+        return NULL;
+    }
+#else
     cJSON *j = cJSON_Parse(enc_json);
+#endif
     if (!j) return NULL;
 
     cJSON *s_item = cJSON_GetObjectItem(j, "s");
@@ -578,7 +631,11 @@ static char *config_decrypt_json(const char *enc_json, const char *pass)
     if (rc != 0 || actual_cipher_len < ENC_TAG_LEN) { free(cipher); return NULL; }
 
     uint8_t key[ENC_KEY_LEN];
+#if CONFIG_ROUTER_UNIVERSAL
+    if (config_derive_key(pass, salt, key)) { free(cipher); return NULL; }
+#else
     config_derive_key(pass, salt, key);
+#endif
 
     size_t plain_len = actual_cipher_len - ENC_TAG_LEN;
     uint8_t *plain = malloc(plain_len + 1);
@@ -587,12 +644,16 @@ static char *config_decrypt_json(const char *enc_json, const char *pass)
     bool ok = xchacha20poly1305_decrypt(plain, cipher, actual_cipher_len,
                                         NULL, 0, nonce, key);
     free(cipher);
+#if CONFIG_ROUTER_UNIVERSAL
+    if (ok && memchr(plain, 0, plain_len)) ok = false;
+#endif
     if (!ok) { free(plain); return NULL; }  /* wrong passphrase / tampered data */
 
     plain[plain_len] = '\0';
     return (char *)plain;
 }
 
+#if !CONFIG_ROUTER_UNIVERSAL
 /* include_secrets: if false, WireGuard private key and PSK are omitted (plain-text export).
  *                  if true,  all keys are included (encrypted export only). */
 static char *nvs_export_to_json_robust(bool include_secrets)
@@ -775,6 +836,8 @@ static esp_err_t nvs_import_from_json_robust(const char *json_str)
     return ESP_OK;
 }
 
+#endif
+
 /* Resume STA connection attempts if a WiFi scan had suppressed them.
  * Called from non-scan page handlers so that navigating away from /scan
  * (or any other page load) restarts the connection process. */
@@ -804,6 +867,24 @@ static esp_err_t config_export_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (router_guest_active()) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Guest mode");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    char pass[128] = {0};
+    if (req->content_len) {
+        char body[1024];
+        if (req->content_len >= sizeof(body) || !read_form_body(req, body))
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid export options");
+        cJSON *options = recovery_parse_json(body);
+        const char *p = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(options, "pass"));
+        bool valid = p && strlcpy(pass, p, sizeof(pass)) < sizeof(pass);
+        cJSON_Delete(options);
+        if (!valid) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid passphrase");
+    }
+    if (*pass && !password_protection_enabled)
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Set an admin password first");
+    char *plain = recovery_export(*pass != 0);
+#else
     /* Read optional passphrase from POST JSON body: {"pass":"..."} */
     char pass[128] = {0};
     if (req->content_len > 0 && req->content_len < 256) {
@@ -824,6 +905,7 @@ static esp_err_t config_export_handler(httpd_req_t *req)
 
     /* Include WireGuard secrets only in encrypted exports */
     char *plain = nvs_export_to_json_robust(pass[0] != '\0');
+#endif
     if (!plain) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Export failed");
         return ESP_FAIL;
@@ -865,6 +947,14 @@ static esp_err_t config_import_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (router_guest_active()) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Guest mode");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (recovery_pending() || ota_trial_pending() || esp_timer_is_active(restart_timer)) {
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"Confirm the trial first\"}");
+    }
+#endif
     if (req->content_len > CONFIG_IMPORT_MAX_SIZE || req->content_len == 0) {
         httpd_resp_set_type(req, "application/json");
         httpd_resp_send(req, "{\"ok\":false,\"msg\":\"Invalid body size\"}", HTTPD_RESP_USE_STRLEN);
@@ -877,6 +967,15 @@ static esp_err_t config_import_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!read_form_body(req, body)) {
+        free(body);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete configuration");
+    }
+    char *json_to_import = body;
+    char *decrypted = NULL;
+    bool is_encrypted = body[strspn(body, " \r\n\t")] == '{';
+#else
     int total = 0;
     while (total < req->content_len) {
         int ret = httpd_req_recv(req, body + total, req->content_len - total);
@@ -897,11 +996,27 @@ static esp_err_t config_import_handler(httpd_req_t *req)
     char *decrypted = NULL;
     bool is_encrypted = (strstr(body, "\"enc\"") != NULL &&
                          strstr(body, "\"c\"")   != NULL);
+#endif
 
     if (is_encrypted) {
         /* Read passphrase from X-Config-Pass header */
         char pass[128] = {0};
+#if CONFIG_ROUTER_UNIVERSAL
+        // Header values are byte strings. Use base64 for UTF-8 and leading
+        // or trailing spaces, while accepting older ASCII API clients.
+        char encoded[176];
+        if (httpd_req_get_hdr_value_len(req, "X-Config-Pass64")) {
+            size_t len = 0;
+            if (httpd_req_get_hdr_value_str(req, "X-Config-Pass64", encoded, sizeof(encoded)) != ESP_OK ||
+                mbedtls_base64_decode((unsigned char *)pass, sizeof(pass)-1, &len,
+                                      (unsigned char *)encoded, strlen(encoded)) ||
+                memchr(pass, 0, len)) pass[0] = 0;
+        } else if (httpd_req_get_hdr_value_str(req, "X-Config-Pass", pass, sizeof(pass)) != ESP_OK) {
+            pass[0] = 0;
+        }
+#else
         httpd_req_get_hdr_value_str(req, "X-Config-Pass", pass, sizeof(pass));
+#endif
 
         if (pass[0] == '\0') {
             free(body);
@@ -923,16 +1038,39 @@ static esp_err_t config_import_handler(httpd_req_t *req)
         json_to_import = decrypted;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    esp_err_t err = recovery_import(json_to_import, is_encrypted);
+#else
     esp_err_t err = nvs_import_from_json_robust(json_to_import);
+#endif
     free(body);              /* NULL-safe: no-op if already freed above */
     if (decrypted) free(decrypted);
 
     httpd_resp_set_type(req, "application/json");
     if (err == ESP_OK) {
+#if CONFIG_ROUTER_UNIVERSAL
+        char *saved_ip = NULL;
+        get_config_param_str("ap_ip", &saved_ip);
+        ip4_addr_t old = {.addr = my_ap_ip};
+        int port = 80;
+        get_config_param_int("web_port", &port);
+        if (port < 1 || port > 65535) port = 80;
+        char response[160];
+        snprintf(response, sizeof(response), "{\"ok\":true,\"oldIp\":\"" IPSTR "\",\"apIp\":\"%s\",\"port\":%d}",
+                 IP2STR(&old), saved_ip && valid_ap_ipv4(saved_ip) ? saved_ip : DEFAULT_AP_IP, port);
+        free(saved_ip);
+        httpd_resp_sendstr(req, response);
+        restart_after_save(3000000);
+#else
         httpd_resp_send(req, "{\"ok\":true,\"msg\":\"Config imported. Rebooting...\"}", HTTPD_RESP_USE_STRLEN);
         esp_timer_start_once(restart_timer, 3000000);
+#endif
     } else {
+#if CONFIG_ROUTER_UNIVERSAL
+        httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"Invalid backup or storage error\"}");
+#else
         httpd_resp_send(req, "{\"ok\":false,\"msg\":\"Import failed: invalid JSON\"}", HTTPD_RESP_USE_STRLEN);
+#endif
     }
     return ESP_OK;
 }
@@ -1027,7 +1165,11 @@ static esp_err_t ota_upload_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    if (!ota_trial_update_allowed()) {
+    if (!ota_trial_update_allowed()
+#if CONFIG_ROUTER_UNIVERSAL
+        || recovery_pending()
+#endif
+    ) {
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"OTA unavailable during trial or pending reboot. Check bootloader and partitions.\"}");
     }
@@ -1228,8 +1370,14 @@ static esp_err_t index_get_handler(httpd_req_t *req)
     resume_sta_if_scan_idle();
     char* buf = NULL;
     size_t buf_len = 0;
+#if CONFIG_ROUTER_UNIVERSAL
+    // URL encoding can triple the length of a 63-byte UTF-8 password.
+    char param[192];
+    char param2[192];
+#else
     char param[128];
     char param2[128];
+#endif
     char login_message[256] = "";
     bool authenticated = false;
     bool password_protection_enabled = is_web_password_set();
@@ -1241,6 +1389,12 @@ static esp_err_t index_get_handler(httpd_req_t *req)
         if (req->content_len > 0 && req->content_len < 1024) {
             buf = malloc(req->content_len + 1);
             if (buf != NULL) {
+#if CONFIG_ROUTER_UNIVERSAL
+                if (!read_form_body(req, buf)) {
+                    free(buf);
+                    buf = NULL;
+                }
+#else
                 int recv_len = httpd_req_recv(req, buf, req->content_len);
                 if (recv_len > 0) {
                     buf[recv_len] = '\0';
@@ -1248,6 +1402,7 @@ static esp_err_t index_get_handler(httpd_req_t *req)
                     free(buf);
                     buf = NULL;
                 }
+#endif
             }
         }
     } else {
@@ -1460,6 +1615,9 @@ static esp_err_t index_get_handler(httpd_req_t *req)
     SEND_CHUNK(req, INDEX_CHUNK_STATUS_CLOSE, HTTPD_RESP_USE_STRLEN);
 
     /* Navigation buttons */
+#if CONFIG_ROUTER_UNIVERSAL
+    if (recovery_pending()) SEND_CHUNK(req, CONFIG_TRIAL_NOTICE, HTTPD_RESP_USE_STRLEN);
+#endif
     SEND_CHUNK(req, INDEX_CHUNK_BUTTONS, HTTPD_RESP_USE_STRLEN);
 
     /* --- Auth UI Section (streamed directly) --- */
@@ -1630,6 +1788,108 @@ static esp_err_t settings_error(httpd_req_t *req, esp_err_t err, const char *hin
     return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save router settings.");
 }
 
+#if CONFIG_ROUTER_UNIVERSAL
+static bool form_field(const char *body, const char *key, char *out, size_t size)
+{
+    if (httpd_query_key_value(body, key, out, size) != ESP_OK) return false;
+    preprocess_string(out);
+    return true;
+}
+
+static esp_err_t save_ap_form(const char *body, char ip[16])
+{
+    wifi_form_t wifi;
+    char name[33], dns[16], address[52], auth[3], channel[4], checked[4];
+    if (read_wifi_form(body, true, ap_passwd, &wifi) != ESP_OK ||
+        !form_field(body, "ap_ip_addr", ip, 16) || !valid_ap_ipv4(ip) ||
+        !form_field(body, "ap_hostname", name, sizeof(name)) ||
+        name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")] ||
+        !form_field(body, "ap_dns", dns, sizeof(dns)) ||
+        !form_field(body, "ap_mac", address, sizeof(address)) ||
+        !form_field(body, "ap_auth", auth, sizeof(auth)) || strlen(auth) != 1 || !strchr("012", auth[0]) ||
+        !form_field(body, "ap_channel", channel, sizeof(channel)) ||
+        channel[strspn(channel, "0123456789")] || atoi(channel) > 13) return ESP_ERR_INVALID_ARG;
+    size_t password_len = strlen(wifi.effective_password);
+    if (!*wifi.name || strlen(wifi.name) > 32 || (password_len && password_len < 8) ||
+        password_len > 63) return ESP_ERR_INVALID_ARG;
+    uint32_t parsed;
+    if (*dns && !parse_ipv4(dns, &parsed)) return ESP_ERR_INVALID_ARG;
+    uint8_t mac[6];
+    if (*address && (strlen(address) != 17 || sscanf(address, "%2hhx:%2hhx:%2hhx:%2hhx:%2hhx:%2hhx",
+        &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) != 6 || (mac[0] & 1)))
+        return ESP_ERR_INVALID_ARG;
+
+    esp_err_t err = recovery_begin();
+    if (err != ESP_OK) return err;
+    err = save_ap_settings(wifi.name, wifi.effective_password);
+    if (err == ESP_OK) err = set_config_param_str("hostname", name);
+    if (err == ESP_OK) err = set_config_param_str("ap_dns", dns);
+    if (err == ESP_OK && *address) err = set_config_param_blob("ap_mac", mac, sizeof(mac));
+    if (err == ESP_OK) err = set_config_param_int("ap_disabled", !form_field(body, "ap_enabled", checked, sizeof(checked)));
+    if (err == ESP_OK) err = set_config_param_int("ap_nat", form_field(body, "ap_nat", checked, sizeof(checked)));
+    if (err == ESP_OK) err = set_config_param_int("ap_hidden", form_field(body, "ap_hidden", checked, sizeof(checked)));
+    if (err == ESP_OK) err = set_config_param_int("ap_authmode", atoi(auth));
+    if (err == ESP_OK) err = set_config_param_int("ap_channel", atoi(channel));
+    if (err == ESP_OK) err = save_ap_address(ip);
+    return recovery_finish(err);
+}
+
+static esp_err_t config_post_handler(httpd_req_t *req)
+{
+    if (router_guest_active() || !check_csrf(req) || (is_web_password_set() && !is_authenticated(req)))
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Access denied");
+    if (esp_timer_is_active(restart_timer))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Restart pending");
+    if (!req->content_len || req->content_len > 2048)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid form");
+    char *body = malloc(req->content_len + 1);
+    if (!body) return httpd_resp_send_500(req);
+    if (!read_form_body(req, body) || strstr(body, "%00")) {
+        free(body);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete form");
+    }
+
+    char ip[16] = "", uplink[16], mask[16], gateway[16];
+    esp_err_t err;
+    if (form_field(body, "staticip", uplink, sizeof(uplink)) &&
+        form_field(body, "subnetmask", mask, sizeof(mask)) &&
+        form_field(body, "gateway", gateway, sizeof(gateway))) {
+        if ((*uplink || *mask || *gateway) && !valid_static_ipv4(uplink, mask, gateway)) {
+            err = ESP_ERR_INVALID_ARG;
+        } else {
+            err = recovery_begin();
+            if (err == ESP_OK) err = recovery_finish(save_uplink_ipv4(uplink, mask, gateway));
+        }
+    } else {
+        err = save_ap_form(body, ip);
+    }
+    free(body);
+    if (err == ESP_ERR_INVALID_STATE)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Confirm the current trial at /router first.");
+    if (err != ESP_OK) return settings_error(req, err, "Check Wi-Fi and IP settings.");
+
+    // Use the new AP address when the LAN changed. Keep the current hostname
+    // for administrators connecting through a different interface.
+    ip4_addr_t old = {.addr = my_ap_ip};
+    char page[768];
+    snprintf(page, sizeof(page),
+        "<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<p>После перезагрузки подключитесь снова и подтвердите настройки в течение 180 секунд.</p>"
+        "<p>Reconnect after reboot and confirm settings within 180 seconds.</p>"
+        "<a href='/router'>Панель / Dashboard</a> <span id='ip'>%s</span>"
+        "<script>let u=new URL('/router',location.href),ip=document.getElementById('ip').textContent;"
+        "if(ip&&location.hostname=='" IPSTR "')u.hostname=ip;document.links[0].href=u;"
+        "setTimeout(()=>location.replace(u),10000)</script>",
+        ip, IP2STR(&old));
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t sent = httpd_resp_sendstr(req, page);
+    restart_after_save(1200000);
+    return sent;
+}
+
+#endif
+
 /* Router Config page GET handler */
 static esp_err_t config_get_handler(httpd_req_t *req)
 {
@@ -1690,6 +1950,14 @@ static esp_err_t config_get_handler(httpd_req_t *req)
                 esp_timer_start_once(restart_timer, 500000);
             }
 
+#if CONFIG_ROUTER_UNIVERSAL
+            // The AP and uplink forms use POST. Never accept credentials from the URL.
+            if (httpd_query_key_value(buf, "ap_ssid", param1, sizeof(param1)) != ESP_ERR_NOT_FOUND ||
+                httpd_query_key_value(buf, "staticip", param1, sizeof(param1)) != ESP_ERR_NOT_FOUND) {
+                free(buf);
+                return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Use the POST form on /config");
+            }
+#else
             char param2[64];
             char param3[64];
             char param4[64];
@@ -1898,6 +2166,7 @@ static esp_err_t config_get_handler(httpd_req_t *req)
                 esp_timer_start_once(restart_timer, 500000);
             }
 
+#endif
             /* Handle Remote Console settings (single form) */
             if (httpd_query_key_value(buf, "rc_save", param1, sizeof(param1)) == ESP_OK) {
                 /* Enable/disable */
@@ -2144,6 +2413,10 @@ static esp_err_t config_get_handler(httpd_req_t *req)
 
     /* Chunk 3: JavaScript */
     SEND_CHUNK(req, CONFIG_CHUNK_SCRIPT, HTTPD_RESP_USE_STRLEN);
+
+#if CONFIG_ROUTER_UNIVERSAL
+    SEND_CHUNK(req, CONFIG_TRIAL_NOTICE, HTTPD_RESP_USE_STRLEN);
+#endif
 
     /* Chunk 4: AP Settings */
     const char* auth_sel0 = (ap_authmode == 0) ? "selected" : "";
@@ -3751,6 +4024,8 @@ static esp_err_t router_handler(httpd_req_t *req)
         return sent;
     }
 
+    if (req->method == HTTP_POST && esp_timer_is_active(restart_timer))
+        return api_error(req, "409 Conflict", "{\"error\":\"Restart pending\"}");
     char type[64];
     if (!req->content_len || req->content_len>6144 ||
         httpd_req_get_hdr_value_str(req,"Content-Type",type,sizeof(type))!=ESP_OK ||
@@ -3796,12 +4071,12 @@ static esp_err_t router_handler(httpd_req_t *req)
         return api_error(req,"500 Internal Server Error","{\"error\":\"Unable to apply settings\"}");
     httpd_resp_set_type(req,"application/json");
     esp_err_t sent=httpd_resp_sendstr(req,"{\"ok\":true}");
-    if (reboot && esp_timer_start_once(restart_timer,1200000)!=ESP_OK)
-        ESP_LOGW(TAG,"Settings saved, restart pending");
+    if (reboot) restart_after_save(1200000);
     return sent;
 }
 
 static const httpd_uri_t router_pages[] = {
+    {.uri="/config",.method=HTTP_POST,.handler=config_post_handler},
     {.uri="/router",.method=HTTP_GET,.handler=router_handler},
     {.uri="/router/status",.method=HTTP_GET,.handler=router_handler},
     {.uri="/router/action",.method=HTTP_POST,.handler=router_handler},
@@ -3818,7 +4093,11 @@ httpd_handle_t start_webserver(uint16_t port)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     config.stack_size = 16384;  // Large stack needed for mappings page with 3x 2KB HTML buffers
+#if CONFIG_ROUTER_UNIVERSAL
+    config.max_uri_handlers = 26;
+#else
     config.max_uri_handlers = 20;
+#endif
     config.max_uri_len = 1024;
     // Browser client hints, cookies and language preferences can exceed 1 KiB.
     if (config.max_req_hdr_len < 2048) config.max_req_hdr_len = 2048;
@@ -3878,6 +4157,11 @@ httpd_handle_t start_webserver(uint16_t port)
                 httpd_stop(server);
                 return NULL;
             }
+        }
+        if (rb_pwa_register(server) != ESP_OK) {
+            web_ui_port = 0;
+            httpd_stop(server);
+            return NULL;
         }
         // The universal DNS relay owns port 53, including when no WAN is up.
         if (!*ap_passwd && !is_web_password_set())

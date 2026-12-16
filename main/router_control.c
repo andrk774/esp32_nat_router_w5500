@@ -13,6 +13,9 @@
 #include "router_runtime.h"
 #include "client_policy.h"
 #include "ota_trial.h"
+#include "rb_online.h"
+#include "recovery.h"
+#include "web_password.h"
 
 #define PROFILE_KEY "router_v1"
 router_profile_t router_profile = {
@@ -24,6 +27,41 @@ bool router_usb_primary(void) { return router_profile.mode >= WAN_PPP; }
 bool router_wifi_primary(void) { return router_profile.mode == WAN_WIFI; }
 bool router_guest_active(void) { return router_profile.guest; }
 const char *router_guest_password(void) { return router_profile.guest_password; }
+
+#define OPTIONS_KEY "rb_options"
+static rb_options_t options = {.version=1, .reboot_minute=-1};
+
+bool rb_smart_enabled(void) { return options.smart; }
+uint32_t rb_mobile_limit_mib(void) { return options.mobile_limit; }
+int rb_reboot_minute(void) { return options.reboot_minute; }
+bool rb_trial_pending(void) { return ota_trial_pending() || recovery_pending(); }
+
+static bool valid_options(const rb_options_t *o)
+{
+    if (o->version!=1 || o->reboot_minute < -1 || o->reboot_minute>=1440 ||
+        o->mobile_limit>INT32_MAX || o->smart>1 || o->telegram>1 ||
+        !memchr(o->token,0,sizeof(o->token)) || !memchr(o->chat,0,sizeof(o->chat))) return false;
+    if (!o->token[0] && !o->chat[0]) return !o->telegram;
+    const char *digits = "0123456789";
+    const char *chat = o->chat + (o->chat[0]=='-');
+    size_t n = strspn(o->token, digits);
+    if (!n || o->token[n]!=':' || !o->token[n+1] || strlen(o->token)<10 ||
+        !*chat || strlen(chat)>20 || chat[strspn(chat,digits)]) return false;
+    const char *suffix = o->token+n+1;
+    return !suffix[strspn(suffix, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")];
+}
+
+static esp_err_t store_options(const rb_options_t *next)
+{
+    if (!memcmp(&options,next,sizeof(options))) return ESP_OK;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(PARAM_NAMESPACE,NVS_READWRITE,&nvs);
+    if (err!=ESP_OK) return err;
+    err = nvs_set_blob(nvs,OPTIONS_KEY,next,sizeof(*next));
+    if (err==ESP_OK) err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
 
 static esp_err_t store_profile(const router_profile_t *p)
 {
@@ -77,8 +115,12 @@ void router_load(void)
     nvs_handle_t h;
     if (p && nvs_open(PARAM_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
         esp_err_t err = nvs_get_blob(h, PROFILE_KEY, p, &n);
-        nvs_close(h);
         if (err == ESP_OK && n == sizeof(*p) && valid_profile(p)) router_profile = *p;
+        rb_options_t saved;
+        n = sizeof(saved);
+        if (nvs_get_blob(h,OPTIONS_KEY,&saved,&n)==ESP_OK && n==sizeof(saved) &&
+            valid_options(&saved)) options = saved;
+        nvs_close(h);
     }
     free(p);
     p = &router_profile;
@@ -102,6 +144,9 @@ void router_load(void)
     }
     client_stats_enabled = true;
     client_policy_init();
+    if (!is_web_password_set()) options.telegram = 0;
+    rb_online_start(&options);
+    rb_monitor_init();
 }
 
 static bool field(const cJSON *body, const char *key, char *dst, size_t size, bool keep_empty)
@@ -122,7 +167,7 @@ static bool flag(const cJSON *body, const char *key, uint8_t *value)
     return true;
 }
 
-static esp_err_t save_settings(const cJSON *body, router_profile_t *p)
+static esp_err_t parse_settings(const cJSON *body, router_profile_t *p)
 {
     *p = router_profile;
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(body,"mode");
@@ -145,7 +190,71 @@ static esp_err_t save_settings(const cJSON *body, router_profile_t *p)
 #undef FIELD
     if (p->wifi_open) memset(p->wifi_password,0,sizeof(p->wifi_password));
     if (!valid_profile(p)) return ESP_ERR_INVALID_ARG;
-    return store_profile(p);
+    return ESP_OK;
+}
+
+static bool read_options(const cJSON *body, rb_options_t *next, bool admin)
+{
+    *next = options;
+    if (!flag(body,"smart",&next->smart) ||
+        !flag(body,"telegramEnabled",&next->telegram) ||
+        !field(body,"telegramToken",next->token,sizeof(next->token),true) ||
+        !field(body,"telegramChat",next->chat,sizeof(next->chat),true)) return false;
+    if (!admin && (next->telegram || strcmp(options.token,next->token) ||
+                   strcmp(options.chat,next->chat))) return false;
+    const cJSON *limit = cJSON_GetObjectItemCaseSensitive(body,"mobileLimit");
+    if (limit) {
+        if (!cJSON_IsNumber(limit) || limit->valueint < 0 || limit->valuedouble!=limit->valueint)
+            return false;
+        next->mobile_limit = limit->valueint;
+    }
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(body,"rebootTime");
+    if (at) {
+        const char *s = cJSON_GetStringValue(at);
+        if (!s) return false;
+        next->reboot_minute = -1;
+        if (*s) {
+            if (strlen(s)!=5 || s[2]!=':' || strspn(s,"0123456789")!=2 ||
+                strspn(s+3,"0123456789")!=2 || atoi(s)>23 || atoi(s+3)>59) return false;
+            next->reboot_minute = atoi(s)*60+atoi(s+3);
+        }
+    }
+    return valid_options(next);
+}
+
+static esp_err_t apply_profile(const cJSON *body, router_profile_t *next, bool wizard)
+{
+    bool admin = is_web_password_set();
+    rb_options_t extra;
+    if (!read_options(body,&extra,admin) || parse_settings(body,next)!=ESP_OK)
+        return ESP_ERR_INVALID_ARG;
+
+    char ssid[33]="", password[64]="", web[64]="";
+    if (wizard && (admin || next->guest ||
+        !field(body,"apSsid",ssid,sizeof(ssid),false) || !ssid[0] ||
+        !field(body,"apPassword",password,sizeof(password),false) || strlen(password)<8 ||
+        !field(body,"adminPassword",web,sizeof(web),false) || strlen(web)<8))
+        return ESP_ERR_INVALID_ARG;
+
+    // A temporary guest AP deliberately has no dashboard. It returns to the
+    // unchanged home SSID automatically on reboot, with no confirmation step.
+    if (next->guest) {
+        const router_profile_t *home = &router_profile;
+        if (memcmp(&options,&extra,sizeof(extra)) || next->mode!=home->mode ||
+            next->backup!=home->backup || next->watchdog!=home->watchdog ||
+            next->wifi_open!=home->wifi_open || next->adblock!=home->adblock ||
+            strcmp(next->wifi_ssid,home->wifi_ssid) || strcmp(next->wifi_password,home->wifi_password) ||
+            strcmp(next->apn,home->apn) || strcmp(next->tz,home->tz) || strcmp(next->domains,home->domains))
+            return ESP_ERR_INVALID_ARG;
+        return store_profile(next);
+    }
+    esp_err_t err = recovery_begin();
+    if (err!=ESP_OK) return err;
+    err = store_profile(next);
+    if (err==ESP_OK) err = store_options(&extra);
+    if (wizard && err==ESP_OK) err = save_ap_settings(ssid,password);
+    if (wizard && err==ESP_OK) err = set_web_password_hashed(web);
+    return recovery_finish(err);
 }
 
 esp_err_t router_action(const cJSON *body, bool *reboot)
@@ -154,13 +263,17 @@ esp_err_t router_action(const cJSON *body, bool *reboot)
     const char *action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body,"action"));
     if (!action || router_guest_active()) return ESP_ERR_INVALID_ARG;
     if (!strcmp(action,"diagnose")) return router_request(false);
+    if (!strcmp(action,"updates")) return rb_check_updates();
+    if (!strcmp(action,"confirm")) return recovery_confirm();
+    if (rb_trial_pending()) return ESP_ERR_INVALID_STATE;
+    if (!strcmp(action,"scan")) return rb_scan_request();
     if (!strcmp(action,"restartModem")) return router_request(true);
     if (!strcmp(action,"policy")) return client_policy_set(body);
-    if (strcmp(action,"save")) return ESP_ERR_INVALID_ARG;
-    if (ota_trial_pending()) return ESP_ERR_INVALID_STATE;
+    bool wizard = !strcmp(action,"wizard");
+    if (!wizard && strcmp(action,"save")) return ESP_ERR_INVALID_ARG;
     router_profile_t *next = malloc(sizeof(*next));
     if (!next) return ESP_ERR_NO_MEM;
-    esp_err_t err = save_settings(body,next);
+    esp_err_t err = apply_profile(body,next,wizard);
     free(next);
     *reboot = err == ESP_OK;
     return err;
@@ -222,6 +335,22 @@ cJSON *router_status(void)
     cJSON_AddBoolToObject(cfg,"adblock",p->adblock);
     cJSON_AddStringToObject(cfg,"domains",p->domains);
     cJSON_AddStringToObject(cfg,"tz",p->tz);
+    char at[6] = "";
+    if (options.reboot_minute >= 0) {
+        unsigned hour = (unsigned)options.reboot_minute/60u % 24u;
+        snprintf(at,sizeof(at),"%02u:%02u",hour,(unsigned)options.reboot_minute%60u);
+    }
+    bool admin = is_web_password_set();
+    cJSON_AddBoolToObject(root,"adminSet",admin);
+    cJSON_AddBoolToObject(root,"wizard",!admin && !rb_trial_pending());
+    cJSON_AddBoolToObject(cfg,"smart",options.smart);
+    cJSON_AddStringToObject(cfg,"rebootTime",at);
+    cJSON_AddNumberToObject(cfg,"mobileLimit",options.mobile_limit);
+    cJSON_AddBoolToObject(cfg,"telegramEnabled",admin && options.telegram);
+    cJSON_AddBoolToObject(cfg,"telegramConfigured",admin && options.token[0] && options.chat[0]);
+    recovery_status(root);
+    rb_monitor_status(root);
+    rb_online_status(root);
     add_clients(root);
     cJSON_AddItemToObject(root,"policies",client_policy_list());
     router_wan_status(root);

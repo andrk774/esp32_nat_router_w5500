@@ -9,6 +9,7 @@ endif()
 idf_component_register(
     SRCS ${OLED_SRCS}
     INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "../../include"
     REQUIRES ${OLED_REQUIRES}
 )
 if(OLED_SRCS)

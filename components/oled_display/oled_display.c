@@ -22,6 +22,9 @@
 #include "esp_netif_ip_addr.h"
 #include "esp_wifi.h"
 #include "lwip/ip4_addr.h"
+#if CONFIG_ROUTER_UNIVERSAL
+#include "rb_display.h"
+#endif
 
 /* Extern router globals (avoid including router_globals.h to prevent circular deps) */
 extern bool ap_connect;
@@ -60,7 +63,11 @@ static const char *TAG = "oled";
 #define FB_SIZE           (OLED_WIDTH * OLED_PAGES)
 /* display page rotation */
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if CONFIG_ROUTER_UNIVERSAL
+#define OLED_PAGE_COUNT     3
+#else
 #define OLED_PAGE_COUNT     2
+#endif
 #define OLED_PAGE_INTERVAL  5000  /* ms per page */
 #else
 #define OLED_PAGE_COUNT     1
@@ -263,19 +270,45 @@ static void render_status(int page)
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (page == 2) {
+        int internet, rssi;
+        char carrier[48], network[32];
+        rb_display_status(&internet, &rssi, carrier, network);
+        fb_draw_string_2x(0, "RouterBox");
+        fb_draw_string(2, internet < 0 ? "Internet: checking" :
+                       internet ? "Internet: OK" : "Internet: offline");
+        fb_draw_string(3, router_active_label());
+        fb_draw_string(4, *network ? network : "Cellular: --");
+        // The SSD1306 font covers printable ASCII only.
+        for (char *c = carrier; *c; ++c) {
+            if ((unsigned char)*c < 32 || (unsigned char)*c > 126) *c = '?';
+        }
+        fb_draw_string(5, carrier);
+        if (rssi != -999) {
+            snprintf(line, sizeof(line), "Signal: %d dBm", rssi);
+            fb_draw_string(6, line);
+        }
+        fb_draw_string(7, "Page 3/3");
+        return;
+    }
+#endif
     if (page == 0) {
         /* Page 1: SSIDs with big labels and normal values */
         fb_draw_string_2x(0, "AP");
         fb_draw_string(2, (ap_ssid != NULL && ap_ssid[0] != '\0') ? ap_ssid : "NO AP");
 
         fb_draw_string_2x(2, "UP");
-#if CONFIG_ETH_UPLINK
+#if CONFIG_ROUTER_UNIVERSAL
+        fb_draw_string(6, router_active_label());
+#elif CONFIG_ETH_UPLINK
         fb_draw_string(6, ap_connect ? "CONNECTED" : "NO UPLINK");
 #else
         fb_draw_string(6, (ssid != NULL && ssid[0] != '\0') ? ssid : "NO UPLINK");
 #endif
 
-        fb_draw_string(7, "Page 1/2");
+        snprintf(line, sizeof(line), "Page 1/%d", OLED_PAGE_COUNT);
+        fb_draw_string(7, line);
     } else {
         /* Page 2: IPs with big labels and normal values */
         fb_draw_string_2x(0, "AP IP");
@@ -289,13 +322,13 @@ static void render_status(int page)
 
             wifi_ap_record_t ap_info;
             if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
-                snprintf(line, sizeof(line), "%ddB C:%u  2/2", ap_info.rssi, (unsigned)connect_count);
+                snprintf(line, sizeof(line), "%ddB C:%u  2/%d", ap_info.rssi, (unsigned)connect_count, OLED_PAGE_COUNT);
             } else {
-                snprintf(line, sizeof(line), "UP C:%u  2/2", (unsigned)connect_count);
+                snprintf(line, sizeof(line), "UP C:%u  2/%d", (unsigned)connect_count, OLED_PAGE_COUNT);
             }
         } else {
             fb_draw_string(6, "DOWN");
-            snprintf(line, sizeof(line), "C:%u  2/2", (unsigned)connect_count);
+            snprintf(line, sizeof(line), "C:%u  2/%d", (unsigned)connect_count, OLED_PAGE_COUNT);
         }
 
         fb_draw_string(7, line);
@@ -340,7 +373,7 @@ static void render_status(int page)
 
 /* ---- FreeRTOS task ---- */
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !CONFIG_ROUTER_UNIVERSAL
 static void heltec_oled_power_and_reset(void)
 {
     /* Turn on Vext: LOW = ON */
@@ -367,7 +400,8 @@ static void oled_task(void *arg)
     int sda = ((int *)arg)[0];
     int scl = ((int *)arg)[1];
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+// On the Waveshare board IO21 drives the RGB LED and IO36 is reserved for PSRAM.
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !CONFIG_ROUTER_UNIVERSAL
     heltec_oled_power_and_reset();
 #endif
 

@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+bin=$(mktemp)
+trap 'rm -f "$bin"' EXIT
+compile_and_run() {
+    "$CC" -std=c11 -Wall -Wextra -Werror -Iinclude -Icomponents/http_server -Itests/stubs \
+        "$@" -o "$bin"
+    "$bin"
+}
+: "${CC:=cc}"
+compile_and_run tests/router_test.c components/http_server/captive_dns.c
+for mode in wifi eth usb; do
+    set -- tests/settings_test.c components/cmd_router/wifi_settings.c
+    case "$mode" in
+        eth) set -- "$@" -DCONFIG_ETH_UPLINK=1 ;;
+        usb) set -- "$@" -DCONFIG_ETH_UPLINK=1 -DCONFIG_USB_MODEM_UPLINK=1 ;;
+    esac
+    compile_and_run "$@"
+    echo "Settings tests passed ($mode)"
+done
+compile_and_run tests/wan_test.c
+compile_and_run tests/dns_filter_test.c
+compile_and_run tests/modem_status_test.c
+compile_and_run tests/policy_test.c
+compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs -DCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=1
+compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs
+
+# The full profile round trip also exercises JSON parsing and serialization.
+# Point CJSON_DIR at the ESP-IDF cJSON sources to enable this optional test.
+if [ -n "${CJSON_DIR:-}" ]; then
+    "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ETH_UPLINK=1 -DCONFIG_ROUTER_UNIVERSAL=1 \
+        -Itests/profile_stubs -Itests/ota_stubs -Itests/stubs -Iinclude -Imain \
+        -I"$CJSON_DIR" tests/profile_test.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
+    "$bin"
+fi

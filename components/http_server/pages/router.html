@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>ESP32 Router</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f3f6f7;--ink:#13272b;--grey:#586e76;--line:#e1e8e9;--green:#007960;--mint:#e5f7f1;--purple:#6554da;--red:#b23835;--gap:14px;--pad:17px;--bottom:calc(68px + env(safe-area-inset-bottom))}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+a,button{color:inherit;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit}
+button{background:none;border:0;padding:0}
+button:disabled,fieldset:disabled button{opacity:.5;cursor:default}
+button,a{transition:background-color .15s,color .15s}
+:focus-visible{outline:3px solid #39bb9d;outline-offset:3px}
+[hidden]{display:none!important}
+.wrap{width:min(1160px,100% - 28px);margin:auto}
+.flex,.row,.btn,.brand,nav a,.iconbox,.tag{display:flex;align-items:center;gap:9px}
+.row{justify-content:space-between}
+.wrapline{flex-wrap:wrap}
+.i{width:20px;height:20px;flex:none;vertical-align:middle;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;stroke:currentColor;fill:none}
+header,nav{background:#fff}
+header{border-bottom:1px solid var(--line)}
+header>.wrap{height:61px}
+.brand{font-size:19px;letter-spacing:-.7px;font-weight:700;gap:8px;white-space:nowrap}
+.brand .i,.iconbox{height:34px;width:34px;border-radius:11px;background:var(--mint);color:var(--green);justify-content:center;flex:none}
+.brand .i{color:white;background:var(--green);padding:6px;stroke-width:1.9}
+.lang{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:2px;display:flex}
+.lang button{font-weight:600;font-size:12px;color:var(--grey);width:36px;height:28px;border-radius:7px}
+.lang button[aria-pressed=true]{background:white;color:var(--green);box-shadow:0 1px 3px #162d2c20}
+nav{position:fixed;bottom:0;left:0;right:0;height:var(--bottom);padding-bottom:env(safe-area-inset-bottom);display:flex;box-shadow:0 -2px 16px #1d33330a;border-top:1px solid var(--line);z-index:5}
+nav a{flex:1;justify-content:center;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--grey);position:relative}
+nav a[aria-current],nav a:hover,.plain:hover,.link{color:var(--green)}
+nav a[aria-current]::after{content:"";position:absolute;inset:0 20% auto;background:currentColor;height:3px;border-radius:0 0 5px 5px}
+main{padding-bottom:calc(20px + var(--bottom))}
+.heading{margin:14px 0}
+h1,h2,h3,p,dl{margin:0}
+h1,h2,h3,.big,.metric{line-height:1.22;font-weight:650;letter-spacing:-.035em}
+h1{font-size:24px}
+h2{font-size:18px}
+h3{font-size:16px}
+small,.small,dt,.axis{font-size:13px;color:var(--grey)}
+.plain{width:36px;height:36px;border-radius:50%;color:var(--grey);display:grid;place-items:center;flex:none}
+.plain:hover{background:#e7f1ee}
+#last{gap:3px}
+.grid,.stack,.pair{display:grid;gap:var(--gap)}
+.stack{align-content:start}
+.pair{grid-template-columns:1fr 1fr}
+.card,dialog{background:#fff;border:1px solid var(--line);padding:var(--pad);border-radius:18px;box-shadow:0 2px 5px #0e2e2d03}
+.wide{grid-column:1/-1}
+.hero{position:relative;overflow:hidden;border:0;background:radial-gradient(ellipse at 90% 45%,#147d6e 0%,transparent 54%),linear-gradient(115deg,#102f33,#054f45);color:white;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:10px;isolation:isolate}
+.hero>svg{position:absolute;right:-4%;top:0;width:49%;height:100%;z-index:-1}
+.hero h2{font-size:clamp(20px,5.55vw,29px);max-width:61%;text-wrap:balance}
+.hero dt{font-size:12px;color:#b1d8d0}
+.hero dl{display:flex;gap:18px;flex-wrap:wrap}
+dd{margin:0;font-weight:600}
+.hero dd{margin-top:3px;font-size:14px}
+.tag{width:max-content;max-width:100%;background:#ffffff17;border:1px solid #ffffff1c;border-radius:30px;padding:4px 10px;color:#f8fffe;font-size:12px;font-weight:600}
+.dot{width:7px;height:7px;border-radius:50%;background:#4cf2bc;box-shadow:0 0 0 3px #4cf2bc20;flex:none}
+.warn .dot{background:#ffc66d;box-shadow:0 0 0 3px #ffc66d1a}
+.down .dot{background:#ff9485;box-shadow:0 0 0 3px #ff94851a}
+.wifi{display:grid;align-content:space-between;gap:12px}
+.wifi h2{font-size:18px}
+.wifiInfo{flex:1}
+.wifiInfo small{display:block;margin-bottom:3px}
+.wifiFoot,.actions,.rule{border-top:1px solid var(--line);padding-top:12px}
+.wifiFoot:hover,.entry:hover,.quick:hover{color:var(--green)}
+.badge{display:inline-block;border-radius:7px;font-size:13px;background:var(--mint);color:var(--green);font-weight:600;min-width:26px;text-align:center;padding:2px 7px}
+.btn{display:inline-flex;justify-content:center;min-height:42px;border:1px solid #d7e2e3;background:#fff;border-radius:11px;padding:9px 13px;font-weight:600;line-height:1.25}
+.btn:hover{background:#f4f9f8}
+.primary{background:var(--green);border-color:var(--green);color:white}
+.primary:hover{background:#006550}
+.soft{color:var(--green);border-color:transparent;background:var(--mint)}
+.soft:hover{background:#d3f2e8}
+.link{font-weight:600;font-size:14px}
+.link:hover{text-decoration:underline}
+.btn .i,.link .i{width:18px;height:18px}
+.totals{margin:18px 0 10px;display:flex;justify-content:space-between;gap:8px}
+.speed{display:grid;gap:5px}
+.speed .flex{gap:5px;font-size:13px;font-weight:600}
+.speed .i{width:16px;height:16px;stroke-width:2.25}
+.rx{color:var(--green)}
+.tx{color:var(--purple)}
+.metric{font-size:23px;white-space:nowrap}
+.metric small{letter-spacing:0;font-weight:500;font-size:12px}
+.plot{height:142px;position:relative;touch-action:pan-y}
+.plot svg,.spark svg{display:block;width:100%;height:100%;overflow:visible}
+.axis{display:flex;justify-content:space-between;font-size:11px}
+#ratePlot{margin:12px 0 9px 34px;height:calc(100% - 30px);position:relative;border-bottom:1px solid var(--line)}
+#ratePlot i{position:absolute;right:0;left:0;border-top:1px dashed var(--line)}
+#ratePlot i span{position:absolute;right:calc(100% + 7px);top:-9px;font-style:normal}
+#ratePlot svg{position:relative}
+#hint{position:absolute;top:0;border-left:1px solid var(--grey);height:100%;pointer-events:none;z-index:1}
+#hint span{display:block;color:white;font-size:12px;white-space:pre;background:#102f33ed;padding:6px 10px;border-radius:9px;width:max-content;max-width:135px}
+#hint.flip span{transform:translateX(-100%)}
+#noHistory{position:absolute;inset:25% 0 auto 0;text-align:center}
+#axis{margin-left:34px}
+.resources{display:grid;gap:15px;align-content:space-between}
+.resource{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.spark{width:55%;height:50px}
+.resource+.resource{padding-top:14px;border-top:1px solid var(--line)}
+.resource .small{white-space:nowrap}
+.resource>div:first-child{flex:none}
+.resource .metric{display:block;margin-top:3px}
+.list{margin-top:13px}
+.entry{width:100%;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:7px 10px;text-align:left;padding:14px 0;border-top:1px solid var(--line)}
+.entry .i:last-child{color:var(--grey);grid-area:1/3}
+.entry .address{grid-area:2/2}
+.entry .usage{grid-area:3/2}
+.entry .policy{grid-area:4/2}
+.entry:last-child{padding-bottom:0}
+.entry .iconbox,.muted{color:var(--grey);background:var(--bg)}
+.entry small,.rule small{display:block}
+.usage{display:flex;gap:8px;font-size:13px;flex-wrap:wrap}
+.usage .i{width:15px;height:15px}
+.empty{padding:20px 0 8px;text-align:center;color:var(--grey)}
+.actions{justify-content:flex-end;flex-wrap:wrap;padding-top:15px}
+.actions .btn{flex:auto}
+form,fieldset{margin:0;padding:0;border:0}
+label{display:grid;gap:6px;font-weight:550}
+label small{font-weight:400}
+input,textarea,select{width:100%;border:1px solid #c9d6d8;color:var(--ink);background:#fff;border-radius:9px;padding:10px 11px;font-weight:400;font-size:16px;min-height:44px}
+textarea{resize:vertical}
+input:disabled{background:#f1f5f5}
+input[type=checkbox]{flex:none;appearance:none;width:42px;height:25px;min-height:0;border-radius:20px;background:#abbcbe;cursor:pointer;padding:3px;margin:0;border:none}
+input[type=checkbox]::after{content:"";display:block;width:19px;height:19px;background:white;border-radius:50%;box-shadow:0 1px 3px #1232;transition:transform .15s}
+input[type=checkbox]:checked{background:var(--green)}
+input[type=checkbox]:checked::after{transform:translateX(17px)}
+.notice{font-size:14px;background:#fff5de;color:#785108;padding:12px 15px;border-radius:11px}
+.notice.ok{background:var(--mint);color:#00634d}
+.danger,.error{color:var(--red)}
+.error{background:#fff0ee}
+#connection,#trial{margin-bottom:var(--gap)}
+#toast{position:fixed;z-index:7;bottom:calc(18px + var(--bottom));left:50%;transform:translateX(-50%);border-radius:12px;background:#183738;color:white;box-shadow:0 5px 18px #182e2e24;max-width:92%;width:max-content;padding:13px 20px}
+.checks>.row{align-items:baseline;gap:18px;padding:10px 0;border-bottom:1px solid var(--line)}
+.checks>:last-child{border:none;padding-bottom:0}
+.checks dd{text-align:right}
+.quick{min-height:34px}
+dialog{position:fixed;width:min(490px,100% - 20px);max-height:94%;color:var(--ink);padding:20px;overscroll-behavior:contain}
+dialog::backdrop{background:#13272b80}
+body:has(dialog[open]){overflow:hidden}
+#qr img{width:min(100%,280px);display:block;margin:auto}
+#qr{text-align:center}
+.days{display:flex;justify-content:space-between;gap:4px}
+.days label{position:relative;flex:1;text-align:center;cursor:pointer}
+.days input{position:absolute;opacity:0;width:100%;height:100%}
+.days span{border-radius:9px;padding:9px 0;background:var(--bg);color:var(--grey)}
+.days :checked+span{background:var(--green);color:white}
+.days :focus-visible+span{outline:3px solid #39bb9d}
+footer{margin-top:24px}
+footer .link{font-size:13px}
+@media(max-width:380px){
+ :root{--pad:14px}
+ .metric{font-size:20px}.brand{font-size:17px}.hero dl{gap:10px}.hero dd{font-size:13px}.hero>svg{right:-6%;top:-9%}
+ .hero h2{font-size:20px;max-width:62%}
+ .btn{padding:9px}
+ .wifi .iconbox,#updatedLabel{display:none}
+ .entry .usage{grid-column:2/-1}
+}
+@media(min-width:600px){
+ :root{--pad:22px;--gap:18px}
+ .wrap{width:min(1160px,100% - 52px)}
+ .hero{min-height:190px}.hero h2{font-size:30px}
+ .hero>svg{right:0}.hero dl{gap:33px}
+ .resources{grid-template-columns:1fr 1fr}.resources h2{grid-column:1/-1}
+ .resource+.resource{padding-top:0;border-top:none}
+ .actions .btn{flex:initial}
+ .totals{justify-content:flex-start;gap:12%}
+ .metric{font-size:26px}.metric small{font-size:13px}
+ .entry{grid-template-columns:auto 1fr 1fr auto}
+ .entry .i:last-child{grid-area:1/4/3}
+ .entry .address{grid-area:2/2}
+ .entry .usage{grid-area:1/3}
+ .entry .policy{grid-area:2/3}
+ .entry .iconbox{grid-row:span 2}
+}
+@media(min-width:880px){
+ :root{--bottom:0px;--pad:24px;--gap:20px}
+ .wrap{width:min(1160px,100% - 72px)}
+ header>.wrap{height:74px}
+ header .flex{gap:17px}
+ .brand{font-size:21px;gap:10px}
+ .brand .i,.iconbox{width:39px;height:39px}
+ .brand .i{padding:7px}
+ nav{position:static;gap:clamp(12px,2vw,34px);height:100%;border:0;box-shadow:none;padding:0}
+ nav a{flex:none;flex-direction:row;gap:7px;font-size:14px;white-space:nowrap}
+ nav a[aria-current]::after{inset:auto 0 -1px;border-radius:5px 5px 0 0}
+ .heading{margin:26px 0 21px}
+ h1{font-size:30px}
+ h2{font-size:19px}
+ .grid{grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr)}
+ #settings,.system{grid-template-columns:1fr 1fr}
+ .hero{padding:25px 28px;min-height:198px}
+ .hero h2{font-size:clamp(26px,2.5vw,34px)}
+ .hero dd{font-size:16px}
+ .hero dt,.speed .flex{font-size:14px}
+ .hero>svg{right:-2%;width:45%}
+ .wifi{display:flex;flex-direction:column;gap:14px}
+ .wifi h2{font-size:20px}
+ .wifi .iconbox{display:none}
+ .wifiFoot{font-size:13px}
+ .wifiInfo small{font-size:14px}
+ .wifiFoot{padding-top:17px}
+ .resources{display:flex;flex-direction:column;gap:0}
+ .resource{flex:1}
+ .resource+.resource{border-top:1px solid var(--line)}
+ .resource .metric{font-size:29px}
+ .resource .small{font-size:14px}
+ .spark{height:65px}
+ .plot{height:158px}
+ .totals{gap:14%}
+ .axis{font-size:12px}
+ .metric{font-size:29px}
+ .entry{grid-template-columns:auto 1.25fr 1.1fr 1fr 1.05fr auto;gap:16px}
+ .entry .i:last-child,.entry .iconbox,.entry .address,.entry .usage,.entry .policy{grid-area:auto}
+ .entry .usage{display:grid;gap:2px}
+ .entry small{font-size:13px}
+ .entry b{font-size:15px}
+ input,textarea,select{font-size:15px}
+}
+@media(min-width:1040px){
+ .wifi .iconbox{display:flex}
+ .wifiFoot{font-size:14px}
+ .entry .usage{display:flex;gap:15px}
+ .entry{grid-template-columns:auto 1.1fr 1fr 1.45fr 1fr auto}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap row">
+    <a class="brand" href="#overview"><i data-icon="brand"></i>ESP32 Router</a>
+    <nav>
+      <a href="#overview"><i data-icon="grid"></i><span data-en="Overview">Обзор</span></a>
+      <a href="#clients"><i data-icon="clients"></i><span data-en="Clients">Клиенты</span></a>
+      <a href="#network"><i data-icon="sliders"></i><span data-en="Network">Сеть</span></a>
+      <a href="#system"><i data-icon="activity"></i><span data-en="System">Система</span></a>
+    </nav>
+    <div class="flex">
+      <div class="lang"><button lang="ru">RU</button><button lang="en">EN</button></div>
+      <a class="plain" href="/?logout=1" data-title="Выйти|Sign out"><i data-icon="exit"></i></a>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <noscript>Включите JavaScript в браузере. Please enable JavaScript.</noscript>
+  <div class="row heading">
+    <h1 id="title"></h1>
+    <div class="flex small" id="last">
+      <span id="updatedLabel" data-en="Updated">Обновлено</span>
+      <time id="updated">—</time>
+      <button id="refresh" class="plain" data-title="Обновить|Refresh"><i data-icon="refresh"></i></button>
+    </div>
+  </div>
+  <div id="connection" class="notice row wrapline" role="alert" hidden>
+    <span></span><a class="link" href="/" data-en="Open admin page">Открыть панель управления</a>
+  </div>
+  <div id="trial" class="notice" role="status" hidden></div>
+  <section class="grid" data-page="overview">
+    <div class="card hero">
+      <!-- Router illustration. Local coordinates for each visible face. -->
+      <svg viewBox="0 0 340 210" aria-hidden="true">
+        <defs>
+          <linearGradient id="top" x2="1" y2="1">
+            <stop stop-color="#b6e4da"/><stop offset=".45" stop-color="#f4fffc"/><stop offset="1" stop-color="#c5e7e0"/>
+          </linearGradient>
+          <linearGradient id="side">
+            <stop stop-color="#73aca6"/><stop offset=".93" stop-color="#bee2dc"/><stop offset="1" stop-color="#a9d9d1"/>
+          </linearGradient>
+          <linearGradient id="aerial">
+            <stop stop-color="#afd7d1"/><stop offset=".5" stop-color="#f0fffb"/><stop offset="1" stop-color="#86bbb6"/>
+          </linearGradient>
+          <g id="mast">
+            <rect x="-5" y="-7" width="10" height="15" rx="3" fill="#428582"/>
+            <path d="M-7 -10 L-5 -67 Q0 -71 5 -67 L7 -10 Q0 -6 -7 -10" fill="url(#aerial)"/>
+            <rect x="-7" y="-11" width="14" height="12" rx="4" fill="url(#aerial)"/>
+          </g>
+        </defs>
+        <g fill="none" stroke="#7ce6cd" opacity=".22">
+          <ellipse cx="166" cy="135" rx="195" ry="82"/>
+          <ellipse cx="166" cy="135" rx="165" ry="70" stroke-dasharray="3 5"/>
+          <ellipse cx="166" cy="135" rx="143" ry="60"/>
+          <path d="M-52 115H5l72 31m-146-45H16l66 28m150-5 54-23h99m-144 33 53-23h89M19 185l87-39m187 43-88-39"/>
+        </g>
+        <g fill="#83f3cf">
+          <circle cx="15" cy="101" r="2.6" opacity=".25"/><circle cx="292" cy="111" r="2.6"/>
+          <circle cx="53" cy="170" r="2.6"/><circle cx="292" cy="189" r="2.6"/>
+        </g>
+        <ellipse cx="166" cy="148" rx="120" ry="47" fill="#022f2a" opacity=".35"/>
+        <ellipse cx="166" cy="146" rx="106" ry="40" fill="#002a26" opacity=".5"/>
+        <path d="M59 110v26q0 7 10 11l114 46q10 4 20-1l75-37q8-4 8-11v-27z" fill="#18453f"/>
+        <path d="M55 98v34q0 7 10 11l118 47q10 4 20-1l79-38q8-4 8-11v-29z" fill="#488b87"/>
+        <path d="M55 98v34q0 7 10 11l118 47q6 2 11 2v-40Z" fill="url(#side)"/>
+        <rect x="0" y="0" width="142" height="115" rx="16" transform="matrix(1 .4 -.86 .42 150 54)" fill="url(#top)" stroke="#dcfff9" stroke-width="2"/>
+        <use href="#mast" transform="translate(156 67) rotate(-8) scale(1 .81)"/>
+        <use href="#mast" transform="translate(258 107) rotate(8) scale(1 .81)"/>
+        <g transform="matrix(1 .4 -.86 .42 150 54)">
+          <path d="M47 52q24-20 48 0 M55 61q16-14 32 0 M64 70q7-6 14 0" fill="none" stroke="#458b82" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="71" cy="78" r="3" fill="#458b82"/>
+        </g>
+        <g transform="matrix(1 .4 0 1 66 110)">
+          <rect width="117" height="24" rx="6" fill="#244d4c"/>
+          <rect x="2" y="2" width="113" height="20" rx="5" fill="#113c37"/>
+          <g fill="#55ffbd">
+            <circle cx="15" cy="12" r="2.7"/><circle cx="26" cy="12" r="2.7"/><circle cx="37" cy="12" r="2.7"/>
+          </g>
+          <path d="M59 7v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10" stroke="#55928c" stroke-width="2" stroke-linecap="round"/>
+        </g>
+        <path d="M207 165v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15" stroke="#225a57" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <span class="tag"><span class="dot"></span><span id="mode">—</span></span>
+      <h2 id="health">…</h2>
+      <dl>
+        <div><dt data-en="WAN IP">IP-адрес WAN</dt><dd id="ip">—</dd></div>
+        <div><dt data-en="Uptime">Время работы</dt><dd id="uptime">—</dd></div>
+      </dl>
+    </div>
+    <div class="card wifi">
+      <div class="row">
+        <div class="iconbox"><i data-icon="wifi"></i></div>
+        <div class="wifiInfo"><small id="apTitle">Wi-Fi</small><h2 id="ssid">—</h2></div>
+        <button id="share" class="btn soft" disabled><i data-icon="qr"></i><span data-en="QR code">QR-код</span></button>
+      </div>
+      <div class="row small"><span data-en="Router IP">IP роутера</span><b id="apIp">—</b></div>
+      <a class="row wifiFoot" href="#clients">
+        <b class="flex"><i data-icon="clients"></i><span data-en="Connected clients">Клиенты в сети</span></b>
+        <span class="flex"><span id="count" class="badge">—</span><i data-icon="right"></i></span>
+      </a>
+    </div>
+    <div class="card">
+      <div class="row">
+        <h2 data-en="Traffic">Трафик</h2>
+        <div class="flex small"><i data-icon="clock"></i><span id="period">—</span></div>
+      </div>
+      <div class="totals">
+        <div class="speed">
+          <div class="flex rx"><i data-icon="down"></i><span data-en="Download">Загрузка</span></div>
+          <div class="metric"><span id="rx">—</span> <small class="unit"></small></div>
+          <small id="totalRx">—</small>
+        </div>
+        <div class="speed">
+          <div class="flex tx"><i data-icon="up"></i><span data-en="Upload">Отдача</span></div>
+          <div class="metric"><span id="tx">—</span> <small class="unit"></small></div>
+          <small id="totalTx">—</small>
+        </div>
+      </div>
+      <div class="plot">
+        <div id="ratePlot" class="axis" role="img"></div>
+        <div id="noHistory" class="small" data-en="Waiting for samples…">Ожидание первых замеров…</div>
+        <div id="axis" class="axis"></div>
+        <div id="hint" hidden><span></span></div>
+      </div>
+    </div>
+    <div class="card resources">
+      <h2 data-en="System resources">Ресурсы системы</h2>
+      <div class="resource">
+        <div><div class="flex small"><i data-icon="cpu"></i><span data-en="CPU">Процессор</span></div><strong class="metric" id="cpu">—</strong></div>
+        <div class="spark" id="cpuPlot"></div>
+      </div>
+      <div class="resource">
+        <div><div class="flex small"><i data-icon="ram"></i><span data-en="Memory">Память</span></div><strong class="metric" id="ram">—</strong></div>
+        <div class="spark" id="ramPlot"></div>
+      </div>
+      <div class="row small wide"><span data-en="Free memory">Свободно памяти</span><b id="free">—</b></div>
+    </div>
+    <div class="card wide">
+      <div class="row">
+        <h2 data-en="Clients">Клиенты</h2>
+        <a class="link flex" href="#clients"><span data-en="View all">Все клиенты</span><i data-icon="right"></i></a>
+      </div>
+      <div class="list" id="sample"></div>
+    </div>
+  </section>
+  <section class="stack" data-page="clients" hidden>
+    <div class="card">
+      <div class="row wrapline">
+        <h2 class="flex"><span data-en="Connected">В сети</span><span class="badge" id="online">—</span></h2>
+        <button id="newPolicy" class="btn soft" disabled><i data-icon="plus"></i><span data-en="Add by MAC">Добавить по MAC</span></button>
+      </div>
+      <div class="list" id="connected"></div>
+    </div>
+    <div class="card" id="offlineCard" hidden>
+      <h2 data-en="Rules for offline clients">Правила для отключённых устройств</h2>
+      <div id="offline" class="list"></div>
+    </div>
+    <div class="row wrapline small"><span id="policyCount"></span><a class="link" href="/mappings" data-en="DHCP and port mappings">DHCP и проброс портов</a></div>
+  </section>
+  <form id="networkForm" data-page="network" hidden autocomplete="off">
+    <fieldset id="settings" class="grid" disabled>
+      <div class="stack">
+        <div class="card stack">
+          <h2 class="flex"><i data-icon="wan"></i><span data-en="Internet connection">Подключение к интернету</span></h2>
+          <label><span data-en="Primary connection">Основной канал</span>
+            <select id="primary" name="mode">
+              <option value="eth">Ethernet · W5500</option><option value="wifi">Wi-Fi</option>
+              <option value="ppp">USB · PPP</option><option value="rndis">USB · RNDIS</option><option value="ecm">USB · CDC-ECM</option>
+            </select>
+          </label>
+          <fieldset id="ethPane">
+            <label><span data-en="Automatic failover">Автоматическое резервирование</span>
+              <select name="backup">
+                <option value="off" data-en="Off">Выключено</option>
+                <option value="ppp">USB · PPP</option><option value="rndis">USB · RNDIS</option><option value="ecm">USB · CDC-ECM</option>
+              </select>
+              <small data-en="If Ethernet fails, the router uses the modem until the primary link recovers.">Если Ethernet недоступен, роутер переключится на модем до восстановления основного канала.</small>
+            </label>
+          </fieldset>
+          <fieldset id="wifiPane" class="stack">
+            <label><span data-en="Upstream Wi-Fi name (SSID)">Имя внешней сети Wi-Fi (SSID)</span>
+              <input name="wifiSsid" maxlength="32" required data-bytes="32" spellcheck="false" autocapitalize="off">
+            </label>
+            <label class="row"><span data-en="Open network">Сеть без пароля</span><input name="wifiOpen" type="checkbox"></label>
+            <label><span data-en="Wi-Fi password">Пароль Wi-Fi</span>
+              <input type="password" name="wifiPassword" autocomplete="new-password" maxlength="63" data-bytes="63">
+              <small data-en="8–63 bytes. Leave blank to keep the saved password.">8–63 байта. Оставьте поле пустым, чтобы сохранить прежний пароль.</small>
+            </label>
+          </fieldset>
+          <a class="link" href="/config" data-en="Main access point and IP settings">Домашняя точка доступа и IP-адреса</a>
+        </div>
+        <div class="card stack">
+          <h2 class="flex"><i data-icon="signal"></i><span data-en="USB modem">USB-модем</span></h2>
+          <label>APN · PPP<input name="apn" maxlength="63" pattern="[a-zA-Z0-9.\-]*" placeholder="internet" spellcheck="false" autocapitalize="off">
+            <small data-en="Use the APN from your carrier. Allowed characters are A–Z, a–z, digits, periods and hyphens.">Укажите APN оператора. Допустимы латинские буквы, цифры, точки и дефисы.</small>
+          </label>
+          <label class="row"><span data-en="Auto-restart modem on failure">Автоперезапуск модема при сбое</span><input name="watchdog" type="checkbox"></label>
+        </div>
+        <div class="card stack">
+          <h2 class="flex"><i data-icon="clock"></i><span data-en="Router clock">Время роутера</span></h2>
+          <label><span data-en="Time zone (POSIX)">Часовой пояс (POSIX)</span>
+            <input name="tz" maxlength="63" data-bytes="63" placeholder="MSK-3" spellcheck="false" pattern="[ -~]*">
+            <small data-en="Schedules and quotas follow router time. For example, MSK-3 means UTC+3.">Расписание и лимиты зависят от времени роутера. Например, MSK-3 означает UTC+3.</small>
+          </label>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card stack">
+          <h2 class="flex"><i data-icon="wifi"></i><span data-en="Guest Wi-Fi">Гостевой Wi-Fi</span></h2>
+          <label class="row"><span data-en="Start guest mode after saving">Включить гостевой режим после сохранения</span><input name="guest" type="checkbox"></label>
+          <p class="small" data-en="Guest Wi-Fi replaces your home network for one device. It has no access to the LAN or admin panel. Home Wi-Fi returns when the timer expires or the router restarts.">Гостевой Wi-Fi временно заменит домашнюю сеть. Подключиться сможет одно устройство без доступа к локальной сети и панели управления. Домашняя сеть вернётся по таймеру или после перезагрузки.</p>
+          <label><span data-en="Guest network name (SSID)">Имя гостевой сети (SSID)</span>
+            <input name="guestSsid" maxlength="32" data-bytes="32" spellcheck="false" autocapitalize="off">
+          </label>
+          <label><span data-en="Guest password">Пароль гостевой сети</span>
+            <input type="password" name="guestPassword" autocomplete="new-password" maxlength="63" data-bytes="63">
+            <small data-en="8–63 bytes. Leave blank to keep the saved password.">8–63 байта. Пустое поле сохраняет прежний пароль.</small>
+          </label>
+          <label><span data-en="Duration in minutes (5–1440)">Время доступа в минутах (5–1440)</span>
+            <input type="number" name="guestMinutes" min="5" max="1440" inputmode="numeric" required>
+          </label>
+          <button type="button" id="guestQR" class="btn soft"><i data-icon="qr"></i><span data-en="Preview guest QR code">Показать гостевой QR-код</span></button>
+        </div>
+        <div class="card stack">
+          <h2 class="flex"><i data-icon="filter"></i><span data-en="DNS filtering">DNS-фильтр</span></h2>
+          <label class="row"><span data-en="Block ads and listed domains">Блокировать рекламу и домены из списка</span><input name="adblock" type="checkbox"></label>
+          <label><span data-en="Additional domains">Дополнительные домены</span>
+            <textarea name="domains" rows="4" maxlength="1024" spellcheck="false" autocapitalize="off" data-bytes="1024" placeholder="ads.example.org"></textarea>
+            <small data-en="One domain per line, up to 1024 bytes. The filter covers subdomains and applies to queries sent to the router’s DNS server.">По одному домену в строке, до 1024 байт. Фильтр охватывает поддомены и действует на запросы к DNS-серверу роутера.</small>
+          </label>
+        </div>
+      </div>
+      <div class="card wide row wrapline">
+        <p class="small" data-en="Saving restarts the router and briefly disconnects Wi-Fi clients.">После сохранения роутер перезагрузится, соединение с Wi-Fi прервётся.</p>
+        <div class="flex wrapline">
+          <button type="button" id="undo" class="btn" data-en="Discard">Отменить</button>
+          <button class="btn primary" data-en="Save and reboot">Сохранить и перезагрузить</button>
+        </div>
+      </div>
+    </fieldset>
+    <p id="settingsError" role="alert" class="notice error" hidden></p>
+  </form>
+  <section class="grid system" data-page="system" hidden>
+    <div class="card stack">
+      <div class="row wrapline">
+        <h2 class="flex"><i data-icon="activity"></i><span data-en="Diagnostics">Диагностика</span></h2>
+        <button class="btn soft" id="diagnose" disabled><i data-icon="refresh"></i><span data-en="Run checks">Проверить</span></button>
+      </div>
+      <dl class="checks">
+        <div class="row"><dt data-en="Active connection">Активный канал</dt><dd id="wan">—</dd></div>
+        <div class="row"><dt data-en="WAN IP">IP-адрес WAN</dt><dd id="wanIp">—</dd></div>
+        <div class="row"><dt data-en="Gateway">Шлюз</dt><dd id="gateway">—</dd></div>
+        <div class="row"><dt>DNS</dt><dd id="dns">—</dd></div>
+        <div class="row"><dt data-en="Internet">Интернет</dt><dd id="internet">—</dd></div>
+        <div class="row"><dt data-en="Blocked DNS requests">Заблокировано DNS-запросов</dt><dd id="blockedDns">—</dd></div>
+      </dl>
+    </div>
+    <div class="card stack">
+      <h2 class="flex"><i data-icon="signal"></i><span data-en="Mobile network">Мобильная сеть</span></h2>
+      <dl class="checks">
+        <div class="row"><dt data-en="Carrier">Оператор</dt><dd id="operator">—</dd></div>
+        <div class="row"><dt data-en="Network">Тип сети</dt><dd id="network">—</dd></div>
+        <div class="row"><dt data-en="Signal">Сигнал</dt><dd id="signal">—</dd></div>
+        <div class="row"><dt data-en="Modem watchdog">Автоперезапуск модема</dt><dd id="watchdog">—</dd></div>
+      </dl>
+      <button class="btn" id="restartModem" disabled><i data-icon="refresh"></i><span data-en="Restart modem">Перезапустить модем</span></button>
+    </div>
+    <div class="card stack">
+      <h2 class="flex"><i data-icon="cpu"></i><span data-en="Firmware and time">Прошивка и время</span></h2>
+      <dl class="checks">
+        <div class="row"><dt data-en="Version">Версия</dt><dd id="version">—</dd></div>
+        <div class="row"><dt data-en="OTA trial">Проверка OTA</dt><dd id="ota">—</dd></div>
+        <div class="row"><dt data-en="Time zone">Часовой пояс</dt><dd id="zone">—</dd></div>
+        <div class="row"><dt data-en="Time sync">Синхронизация времени</dt><dd id="clock">—</dd></div>
+      </dl>
+      <a class="link" href="/config" data-en="Firmware update and backup">Обновление прошивки и резервная копия</a>
+    </div>
+    <div class="card stack">
+      <h2 class="flex"><i data-icon="sliders"></i><span data-en="Advanced settings">Расширенные настройки</span></h2>
+      <a class="row quick" href="/"><span data-en="Admin panel and password">Панель управления и пароль</span><i data-icon="right"></i></a>
+      <a class="row quick" href="/config"><span data-en="Access point and IP settings">Точка доступа и IP-адреса</span><i data-icon="right"></i></a>
+      <a class="row quick" href="/mappings"><span data-en="DHCP and port mappings">DHCP и проброс портов</span><i data-icon="right"></i></a>
+      <a class="row quick" href="/firewall"><span data-en="Firewall">Межсетевой экран</span><i data-icon="right"></i></a>
+      <a class="row quick" href="/vpn">VPN<i data-icon="right"></i></a>
+    </div>
+  </section>
+  <footer class="row small"><span>ESP32 Router <span id="build"></span></span><a href="/" class="link" data-en="Admin panel">Панель управления</a></footer>
+</main>
+<div id="toast" role="status" hidden></div>
+<dialog id="qr" aria-labelledby="qrHeading">
+  <div class="stack">
+    <div class="row">
+      <h2 id="qrHeading" data-en="Join Wi-Fi">Подключение к Wi-Fi</h2>
+      <button class="plain close" data-title="Закрыть|Close"><i data-icon="close"></i></button>
+    </div>
+    <strong id="qrName"></strong>
+    <p id="qrStatus" role="status"></p>
+    <img id="code" alt="Wi-Fi QR" hidden>
+    <p class="small" data-en="Scan with your device’s camera. Anyone with this code can join the network.">Наведите камеру устройства на код. Любой, кто увидит код, сможет подключиться к сети.</p>
+  </div>
+</dialog>
+<dialog id="editor" aria-labelledby="policyTitle">
+  <form id="policyForm" class="stack" autocomplete="off">
+    <div class="row">
+      <h2 id="policyTitle" data-en="Client access">Доступ клиента</h2>
+      <button class="plain close" type="button" data-title="Закрыть|Close"><i data-icon="close"></i></button>
+    </div>
+    <label>MAC<input name="mac" placeholder="02:12:34:56:78:90" required maxlength="17" pattern="([a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}" spellcheck="false"></label>
+    <label class="row"><span data-en="Block Internet access">Заблокировать интернет</span><input name="blocked" type="checkbox"></label>
+    <div class="rule">
+      <h3 data-en="Speed and data limits">Скорость и трафик</h3>
+      <small data-en="Enter 0 for unlimited access.">Укажите 0, чтобы снять ограничение.</small>
+    </div>
+    <div class="pair">
+      <label><span data-en="Download, kbit/s">Загрузка, кбит/с</span><input name="down" type="number" min="0" max="1000000" inputmode="numeric" required></label>
+      <label><span data-en="Upload, kbit/s">Отдача, кбит/с</span><input name="up" type="number" min="0" max="1000000" inputmode="numeric" required></label>
+      <label><span data-en="Daily, MiB">За сутки, МиБ</span><input name="daily" type="number" min="0" max="2147483647" inputmode="numeric" required><small id="dayBytes"></small></label>
+      <label><span data-en="Monthly, MiB">За месяц, МиБ</span><input name="monthly" type="number" min="0" max="2147483647" inputmode="numeric" required><small id="monthBytes"></small></label>
+    </div>
+    <div class="rule">
+      <h3 data-en="Internet access schedule">Расписание доступа</h3>
+      <small id="routerTime"></small>
+    </div>
+    <div class="days"></div>
+    <div class="pair" id="window">
+      <label><span data-en="From">С</span><input type="time" name="start" required></label>
+      <label><span data-en="Until">До</span><input type="time" name="end" required></label>
+    </div>
+    <small data-en="Choose days to restrict access. Equal times allow the whole selected day. Overnight access starts on the selected day.">Без выбранных дней доступ постоянный. Одинаковое время разрешает доступ на весь выбранный день. Ночной интервал начинается в выбранный день.</small>
+    <p id="unsynced" class="notice" data-en="Scheduled clients have no Internet access until the router clock synchronizes.">До синхронизации времени клиенты с расписанием останутся без интернета.</p>
+    <p id="policyError" role="alert" class="notice error" hidden></p>
+    <div class="actions flex">
+      <button type="button" id="removePolicy" class="btn danger" data-en="Delete rule">Удалить правило</button>
+      <button class="btn primary" data-en="Save">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+<script>
+'use strict';
+const $ = selector => document.querySelector(selector);
+const all = selector => Array.from(document.querySelectorAll(selector));
+const text = (id,value) => { document.getElementById(id).textContent = value === '' || value == null ? '—' : value; };
+const icons = {
+  brand:'M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  clients:'M15 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3M6 21h6m-3-4v4M15 9h7v12h-7zM18 18h1',
+  sliders:'M3 6h3m4 0h11M3 18h3m4 0h11M3 12h11m4 0h3M6 4h4v4H6zM14 10h4v4h-4zM6 16h4v4H6z',
+  activity:'M2 12h5l3-9 4 18 3-9h5',
+  exit:'M10 4H4v16h6m6-13 5 5-5 5M9 12h12',
+  refresh:'M20 10a8 8 0 0 0-14-4l-2 3m0-6v6h6M4 14a8 8 0 0 0 14 4l2-3m0 6v-6h-6',
+  wifi:'M2 8q10-9 20 0M5 12q7-6 14 0M8.5 15.5q3.5-3 7 0M12 19h.01',
+  qr:'M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM14 13v3h4v5M21 13v3M14 21v-1M21 21h.1',
+  right:'M9 6l6 6-6 6',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l4 2',
+  down:'M12 3v17m-7-7 7 7 7-7',
+  up:'M12 21V4m-7 7 7-7 7 7',
+  cpu:'M5 5h14v14H5zM9 9h6v6H9zM8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3',
+  ram:'M2 5h20v12H2zM6 9v4m4-4v4m4-4v4m4-4v4M5 17v2h5v-2m4 0v2h5v-2',
+  plus:'M12 4v16M4 12h16',
+  close:'M5 5l14 14M19 5 5 19',
+  wan:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q8 10 0 20-8-10 0-20z',
+  signal:'M4 20v-3m5 3v-7m6 7V8m5 12V4',
+  filter:'M12 2l9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6'
+};
+const icon = name => '<svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[name]+'"/></svg>';
+all('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
+$('.days').innerHTML = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map((day,n) =>
+  '<label><input type="checkbox" value="'+(1<<n)+'"><span data-en="'+['Mo','Tu','We','Th','Fr','Sa','Su'][n]+'">'+day+'</span></label>'
+).join('');
+
+let state, english = false, dirty = false, busy = false, rebooting = false, authRequired = false;
+let page, pollTimer, fetching = false, messageTimer, lastUpdate, revision = 0;
+const tr = (ru,en) => english ? en : ru;
+const net = $('#networkForm').elements;
+const rule = $('#policyForm').elements;
+const pages = {
+  overview:['Обзор сети','Network overview'], clients:['Клиенты','Clients'],
+  network:['Настройки сети','Network settings'], system:['Система','System']
+};
+function navigate() {
+  const hash = location.hash.slice(1);
+  page = Object.keys(pages).includes(hash) ? hash : 'overview';
+  all('[data-page]').forEach(el => el.hidden = el.dataset.page !== page);
+  all('nav a').forEach(el => {
+    if(el.hash === '#'+page) el.setAttribute('aria-current','page');
+    else el.removeAttribute('aria-current');
+  });
+  text('title',tr(...pages[page]));
+  document.title = $('#title').textContent + ' · ESP32 Router';
+  if(state) render();
+}
+function language(lang) {
+  english = lang === 'en';
+  document.documentElement.lang = english ? 'en' : 'ru';
+  all('.lang button').forEach(button => button.setAttribute('aria-pressed', button.lang === document.documentElement.lang));
+  all('[data-en]').forEach(el => {
+    if(!el.dataset.ru) el.dataset.ru = el.textContent;
+    el.textContent = tr(el.dataset.ru,el.dataset.en);
+  });
+  all('[data-title]').forEach(el => {
+    el.title = tr(...el.dataset.title.split('|'));
+    el.setAttribute('aria-label',el.title);
+  });
+  if(!$('#connection').hidden) connectionError();
+  if(rebooting) rebootNotice();
+  navigate();
+}
+all('.lang button').forEach(button => button.onclick = () => {
+  language(button.lang);
+  try { localStorage.setItem('router-language',button.lang); } catch {}
+});
+window.onhashchange = () => { navigate(); window.scrollTo(0,0); };
+function message(value) {
+  clearTimeout(messageTimer);
+  text('toast',value);
+  $('#toast').hidden = false;
+  messageTimer = setTimeout(() => $('#toast').hidden = true,4500);
+}
+const num = (value,digits=0) => value.toLocaleString(tr('ru-RU','en-US'),{maximumFractionDigits:digits});
+const pad = n => String(n).padStart(2,'0');
+function bytes(n) {
+  if(n == null) return '—';
+  const units = tr(['Б','КиБ','МиБ','ГиБ','ТиБ'],['B','KiB','MiB','GiB','TiB']);
+  let i = 0;
+  while(n >= 1024 && i < units.length-1) { n /= 1024; i++; }
+  return num(n,n<100 ? 1 : 0)+' '+units[i];
+}
+function duration(s) {
+  const d = Math.floor(s/86400), h = Math.floor(s/3600)%24, m = Math.floor(s/60)%60;
+  return (d ? d+tr(' д ',' d ') : '')+pad(h)+':'+pad(m)+':'+pad(s%60);
+}
+function wanName(mode) {
+  return ({eth:'Ethernet',wifi:'Wi-Fi',ppp:'USB · PPP',rndis:'USB · RNDIS',ecm:'USB · CDC-ECM'})[mode] || tr('Нет канала','No link');
+}
+function otaState(value) {
+  const states = {
+    valid:['Рабочая версия','Valid firmware'],
+    pending:['Проверка новой прошивки','Testing new firmware'],
+    confirmed:['Обновление подтверждено','Update confirmed'],
+    'rolled back':['Откат к предыдущей версии','Rolled back'],
+    'rolling back':['Выполняется откат','Rolling back'],
+    'no fallback':['Нет резервной версии','No fallback'],
+    'bootloader incompatible':['Несовместимый загрузчик','Incompatible bootloader'],
+    disabled:['Выключена','Disabled'],
+    unknown:['Неизвестно','Unknown']
+  };
+  return tr(...(states[value] || states.unknown));
+}
+function health(ok) {
+  return ok == null ? tr('Нет данных','Unknown') : ok ? tr('Доступен','Reachable') : tr('Недоступен','Unreachable');
+}
+function check(id,address,ok) {
+  text(id,(address ? address+' · ' : '')+health(ok));
+  $('#'+id).className = ok == null ? '' : ok ? 'rx' : 'danger';
+}
+function render() {
+  const s = state, cfg = s.settings;
+  const backup = cfg.backup !== 'off' && s.mode === cfg.backup;
+  const link = wanName(s.mode)+(backup ? tr(' · резерв',' · backup') : '');
+  text('updated',lastUpdate.toTimeString().slice(0,8));
+  $('#updated').dateTime = lastUpdate.toISOString();
+  text('build',s.version);
+  $('#trial').hidden = !['pending','rolled back','rolling back'].includes(s.ota);
+  text('trial',otaState(s.ota));
+  if(page === 'overview') {
+    text('mode',link);
+    $('.hero').classList.toggle('down',!s.connected || s.internet === false);
+    $('.hero').classList.toggle('warn',s.connected && s.internet == null);
+    text('health',!s.connected ? tr('Нет подключения','Disconnected') :
+      s.internet == null ? tr('Канал подключён','Link connected') :
+      s.internet ? tr('Интернет доступен','Internet online') : tr('Нет интернета','No Internet'));
+    text('uptime',duration(s.uptime));
+    text('apTitle',cfg.guest ? tr('Гостевой Wi-Fi','Guest Wi-Fi') : tr('Сеть Wi-Fi','Wi-Fi network'));
+    ['ip','ssid','apIp'].forEach(k => text(k,s[k]));
+    text('free',s.history.length ? bytes(s.free) : '—');
+    $('#ssid').title = s.ssid;
+    text('count',s.clients.length);
+    ['cpu','ram'].forEach(k => text(k,s[k] == null || !s.history.length ? '—' : num(s[k])+'%'));
+    ['rx','tx'].forEach(k => text(k === 'rx' ? 'totalRx' : 'totalTx', tr('Всего ','Total ')+bytes(s[k])));
+    charts(s.history);
+    clients();
+  } else if(page === 'clients') {
+    clients();
+  } else if(page === 'system') {
+    text('wan',link);
+    text('wanIp',s.ip);
+    check('dns',s.dns,s.dnsOk);
+    check('gateway',s.gateway,s.gatewayOk);
+    check('internet','',s.internet);
+    ['operator','network','version'].forEach(k => text(k,s[k]));
+    text('blockedDns',num(s.blockedDns));
+    text('signal',s.rssi == null ? '—' : s.rssi+tr(' дБм',' dBm'));
+    text('watchdog',cfg.watchdog ? tr('Включён','On') : tr('Выключен','Off'));
+    text('ota',otaState(s.ota));
+    text('zone',cfg.tz || tr('Системный','System default'));
+    text('clock',s.clock ? tr('Синхронизировано','Synchronized') : tr('Ожидание','Waiting'));
+  }
+}
+
+// The router supplies five-second samples, oldest first. The host time is
+// used only for the refresh timestamp. Chart tick marks are relative.
+let rates = [], unit = '';
+function plot(id,series,max) {
+  const width = document.getElementById(id).clientWidth;
+  const height = document.getElementById(id).clientHeight;
+  const svg = series.map(([key,values]) => {
+    if(!width || values.length < 2 || !values.every(Number.isFinite)) return '';
+    const color = ['rx','cpu'].includes(key) ? '#009e7b' : '#7964ed';
+    const points = values.map((n,i) => (width*i/(values.length-1)).toFixed(1)+','+((1-n/max)*height).toFixed(1)).join(' ');
+    return '<defs><linearGradient id="'+key+'Fill" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".22"/><stop offset="1" stop-color="'+color+'" stop-opacity=".01"/></linearGradient></defs>'+
+      '<polygon points="0,'+height+' '+points+' '+width+','+height+'" fill="url(#'+key+'Fill)"/>'+
+      '<polyline points="'+points+'" fill="none" stroke="'+color+'" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>';
+  }).join('');
+  return '<svg aria-hidden="true" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none">'+svg+'</svg>';
+}
+function period(s) {
+  return (s>=60 ? Math.floor(s/60)+tr(' мин',' min') : '')+
+    (s%60 ? (s>=60 ? ' ' : '')+(s%60)+tr(' с',' s') : '');
+}
+function charts(history) {
+  for(const key of ['cpu','ram']) {
+    const data = history.map(row => row[key]);
+    $('#'+key+'Plot').innerHTML = plot(key+'Plot',[[key,data]],100);
+  }
+  const peak = Math.max(0,...history.map(row => Math.max(row.rx,row.tx)*8));
+  const scale = peak >= 1000000 ? 1000000 : 1000;
+  unit = scale === 1000 ? tr('кбит/с','kbit/s') : tr('Мбит/с','Mbit/s');
+  all('.unit').forEach(el => el.textContent = unit);
+  rates = history.map(row => ({rx:row.rx*8/scale,tx:row.tx*8/scale}));
+  for(const key of ['rx','tx']) text(key,rates.length ? num(rates[rates.length-1][key],2) : '—');
+  const ready = rates.length >= 2;
+  $('#noHistory').hidden = ready;
+  $('#hint').hidden = true;
+  const span = (rates.length-1)*5;
+  text('period',ready ? period(span) : '—');
+  const box = $('#ratePlot');
+  if(!ready) { box.replaceChildren(); $('#axis').replaceChildren(); return; }
+  const raw = Math.max(1,peak/scale);
+  const step = Math.pow(10,Math.floor(Math.log10(raw/4)));
+  const max = 4*step*Math.ceil(raw/(4*step));
+  const lines = [0,1,2,3,4].map(n =>
+    '<i style="bottom:'+(25*n)+'%"><span>'+num(max*n/4,1)+'</span></i>').join('');
+  box.innerHTML = lines + plot('ratePlot',['rx','tx'].map(key => [key,rates.map(row => row[key])]),max);
+  box.setAttribute('aria-label',tr('Скорость за ','Traffic over ')+period(span)+', '+unit);
+  const ticks = Math.min(rates.length-1,box.clientWidth < 380 ? 3 : 5);
+  const labels = [];
+  for(let i=ticks;i>0;i--) {
+    const offset = 5*Math.round((rates.length-1)*i/ticks);
+    labels.push('−'+Math.floor(offset/60)+':'+pad(offset%60));
+  }
+  labels.push(tr('Сейчас','Now'));
+  $('#axis').innerHTML = labels.map(v => '<span>'+v+'</span>').join('');
+}
+$('#ratePlot').onpointermove = event => {
+  if(rates.length < 2) return;
+  const box = $('#ratePlot').getBoundingClientRect();
+  const n = Math.round(Math.max(0,Math.min(1,(event.clientX-box.left)/box.width))*(rates.length-1));
+  const rate = rates[n], tip = $('#hint'), delta = (rates.length-1-n)*5;
+  tip.firstElementChild.textContent = (delta ? '−'+period(delta) : tr('Сейчас','Now'))+
+    '\n↓ '+num(rate.rx,2)+' '+unit+'\n↑ '+num(rate.tx,2)+' '+unit;
+  tip.style.left = (34 + n*box.width/(rates.length-1))+'px';
+  tip.classList.toggle('flip',n>(rates.length-1)/2);
+  tip.hidden = false;
+};
+$('#ratePlot').onpointerdown = $('#ratePlot').onpointermove;
+$('#ratePlot').onpointerleave = () => $('#hint').hidden = true;
+window.onresize = () => { if(state && page === 'overview') charts(state.history); };
+
+function clientRule(mac) {
+  return state.policies.find(item => item.mac.toUpperCase() === mac.toUpperCase());
+}
+function policyLabel(p) {
+  if(!p) return tr('Без ограничений','Unrestricted');
+  if(p.blocked) return tr('Заблокирован','Blocked');
+  const flags = [];
+  if(p.days) flags.push(tr('Расписание','Schedule'));
+  if(p.down || p.up) flags.push(tr('Скорость','Rate'));
+  if(p.daily || p.monthly) flags.push(tr('Лимит','Quota'));
+  return flags.join(' · ') || tr('Без ограничений','Unrestricted');
+}
+// Update text in place so a five-second refresh preserves keyboard focus.
+function clientList(id,items,online) {
+  const box = $('#'+id);
+  const keys = items.map(item => item.mac).join(',');
+  if(box.dataset.keys !== keys) {
+    box.dataset.keys = keys;
+    box.replaceChildren();
+    if(!items.length) {
+      box.innerHTML = '<div class="empty"></div>';
+    }
+    items.forEach(({mac}) => {
+      const button = document.createElement('button');
+      button.className = 'entry';
+      button.type = 'button';
+      button.onclick = () => edit(mac);
+      button.innerHTML = '<span class="iconbox">'+icon('clients')+'</span>'+
+        '<b></b><span class="address"><span></span><small></small></span>'+
+        '<span class="usage"><span class="rx">'+icon('down')+' <span></span></span>'+
+        '<span class="tx">'+icon('up')+' <span></span></span></span>'+
+        '<span class="policy"></span>'+icon('right');
+      box.append(button);
+    });
+  }
+  if(!items.length) box.firstElementChild.textContent = tr('Нет подключённых устройств','No devices connected');
+  items.forEach((item,i) => {
+    const el = box.children[i], p = clientRule(item.mac);
+    el.querySelector('b').textContent = online ? item.name || tr('Устройство','Device') : tr('Не в сети','Offline');
+    el.querySelector('.address span').textContent = online ? item.ip || tr('Ожидание IP','Waiting for IP') : '';
+    el.querySelector('small').textContent = item.mac;
+    el.querySelector('.usage').hidden = !online;
+    for(const k of ['rx','tx']) el.querySelector('.'+k+' span').textContent = bytes(item[k]);
+    const label = el.querySelector('.policy');
+    label.textContent = policyLabel(p);
+    label.className = 'policy small '+(p ? p.blocked ? 'danger' : 'rx' : '');
+    el.title = tr('Настроить доступ','Edit access');
+    el.disabled = authRequired || rebooting;
+  });
+}
+function clients() {
+  if(page === 'overview') {
+    clientList('sample',state.clients.slice(0,3),true);
+    return;
+  }
+  const online = state.clients.map(c => c.mac.toUpperCase());
+  const offline = state.policies.filter(p => !online.includes(p.mac.toUpperCase()));
+  text('online',online.length);
+  text('policyCount',tr('Правил по MAC ','MAC rules ')+state.policies.length+' / 16');
+  clientList('connected',state.clients,true);
+  clientList('offline',offline,false);
+  $('#offlineCard').hidden = !offline.length;
+}
+const timeInput = value => pad(Math.floor(value/60))+':'+pad(value%60);
+const minutes = field => field.valueAsNumber/60000;
+const days = () => all('.days :checked').reduce((mask,day) => mask | Number(day.value),0);
+function schedule() {
+  $('#window').hidden = !days();
+  $('#unsynced').hidden = state.clock || !days();
+}
+$('.days').onchange = schedule;
+function edit(mac) {
+  const p = clientRule(mac) || {};
+  if(!p.mac && state.policies.length >= 16) {
+    message(tr('Достигнут лимит в 16 правил. Удалите одно из них.','All 16 rules are in use. Remove a rule first.'));
+    return;
+  }
+  rule.mac.readOnly = !!mac;
+  rule.mac.value = mac;
+  rule.mac.setCustomValidity('');
+  rule.blocked.checked = !!p.blocked;
+  for(const key of ['down','up','daily','monthly']) rule[key].value = p[key] || 0;
+  for(const key of ['dayBytes','monthBytes']) text(key,tr('Использовано ','Used ')+bytes(p[key] || 0));
+  for(const key of ['start','end']) rule[key].value = timeInput(p[key] || 0);
+  all('.days input').forEach(day => day.checked = !!(p.days & Number(day.value)));
+  text('routerTime',tr('Часовой пояс роутера ','Router time zone ')+(state.settings.tz || tr('по умолчанию','default')));
+  schedule();
+  $('#removePolicy').hidden = !p.mac;
+  $('#policyError').hidden = true;
+  $('#editor').showModal();
+  $('#editor').scrollTop = 0;
+}
+$('#newPolicy').onclick = () => edit('');
+rule.mac.oninput = () => {
+  const mac = rule.mac.value;
+  let issue = '';
+  if(mac.length === 17) {
+    if((parseInt(mac.slice(0,2),16) & 1) || mac === '00:00:00:00:00:00') issue = tr('Укажите индивидуальный MAC-адрес устройства.','Use a unicast device MAC address.');
+    else if(clientRule(mac)) issue = tr('Правило уже есть. Откройте его в списке клиентов.','This rule exists. Open it in the client list.');
+  }
+  rule.mac.setCustomValidity(issue);
+};
+$('#policyForm').onsubmit = event => {
+  event.preventDefault();
+  action({action:'policy',mac:rule.mac.value.toUpperCase(),blocked:rule.blocked.checked,
+    down:+rule.down.value,up:+rule.up.value,daily:+rule.daily.value,monthly:+rule.monthly.value,
+    days:days(),start:minutes(rule.start),end:minutes(rule.end)});
+};
+$('#removePolicy').onclick = () => {
+  if(confirm(tr('Удалить правило и счётчики трафика для ','Delete the rule and usage counters for ')+rule.mac.value+'?'))
+    action({action:'policy',mac:rule.mac.value,remove:true});
+};
+
+const settingsFields = ['mode','backup','apn','watchdog','wifiSsid','wifiOpen','guest','guestSsid','guestMinutes','adblock','domains','tz'];
+function fillSettings() {
+  if(!state) return;
+  for(const key of settingsFields) {
+    const field = net[key];
+    if(field.type === 'checkbox') field.checked = !!state.settings[key];
+    else field.value = state.settings[key] ?? '';
+    field.setCustomValidity('');
+  }
+  for(const key of ['wifiPassword','guestPassword']) {
+    net[key].value = '';
+    net[key].setCustomValidity('');
+  }
+  dirty = false;
+  $('#settingsError').hidden = true;
+  dependencies();
+}
+function dependencies() {
+  $('#ethPane').disabled = $('#ethPane').hidden = net.mode.value !== 'eth';
+  $('#wifiPane').disabled = $('#wifiPane').hidden = net.mode.value !== 'wifi';
+  net.wifiPassword.disabled = net.wifiOpen.checked;
+  net.guestSsid.required = net.guest.checked;
+}
+function validateField(input) {
+  let issue = '';
+  if(input.dataset.bytes) {
+    const value = input.value, size = new TextEncoder().encode(value).length;
+    if(size > Number(input.dataset.bytes))
+      issue = tr('Максимум байт в UTF-8 — ','Maximum UTF-8 bytes — ')+input.dataset.bytes;
+    else if(input.type === 'password' && size && size < 8)
+      issue = tr('Пароль должен занимать от 8 до 63 байт.','Enter a password of 8–63 bytes.');
+    else if(input === net.domains) {
+      const invalid = value.split('\n').findIndex(line => {
+        const domain = line.trim().replace(/\.$/,'');
+        return line.trim() && (domain.length > 253 || domain.split('.').some(part =>
+          !/^[\da-z](?:[\da-z-]{0,61}[\da-z])?$/i.test(part)));
+      });
+      if(invalid >= 0) issue = tr('Проверьте домен в строке ','Check domain on line ')+(invalid+1);
+    } else if(input === net.guestSsid && value && value === state.ssid && net.guest.checked)
+      issue = tr('Гостевая сеть должна отличаться от домашней.','Use a different name for the guest network.');
+  }
+  input.setCustomValidity(issue);
+}
+$('#networkForm').oninput = event => {
+  dirty = true;
+  $('#settingsError').hidden = true;
+  dependencies();
+  validateField(event.target);
+  if(event.target === net.guest) validateField(net.guestSsid);
+};
+$('#undo').onclick = fillSettings;
+$('#networkForm').onsubmit = event => {
+  event.preventDefault();
+  const data = {action:'save'};
+  for(const key of settingsFields) {
+    const field = net[key];
+    data[key] = field.type === 'checkbox' ? field.checked : field.value;
+  }
+  if(data.mode !== 'eth') data.backup = 'off';
+  if(data.mode !== 'wifi') {
+    data.wifiSsid = state.settings.wifiSsid;
+    data.wifiOpen = state.settings.wifiOpen;
+  }
+  data.guestMinutes = +data.guestMinutes;
+  data.guestPassword = net.guestPassword.value;
+  data.wifiPassword = data.mode === 'wifi' && !data.wifiOpen ? net.wifiPassword.value : '';
+  const warning = data.guest ? tr(
+    'Включить гостевой режим? Домашняя сеть и панель управления будут недоступны до окончания таймера или перезагрузки.',
+    'Start guest mode? The home network and admin panel will be unavailable until the timer expires or the router reboots.'
+  ) : tr('Сохранить настройки и перезагрузить роутер?','Save settings and reboot the router?');
+  if(confirm(warning)) action(data);
+};
+$('#diagnose').onclick = () => action({action:'diagnose'});
+$('#restartModem').onclick = () => {
+  if(confirm(tr('Перезапустить модем? Мобильное соединение прервётся.','Restart the modem? Mobile data will disconnect.')))
+    action({action:'restartModem'});
+};
+all('.close').forEach(button => button.onclick = () => button.closest('dialog').close());
+let qrURL;
+$('#qr').onclose = () => {
+  $('#code').removeAttribute('src');
+  if(qrURL) URL.revokeObjectURL(qrURL);
+  qrURL = null;
+};
+async function qr(guest) {
+  const ssid = guest ? net.guestSsid.value : state.ssid;
+  if(guest) {
+    net.guestSsid.required = true;
+    const valid = net.guestSsid.reportValidity() && net.guestPassword.reportValidity();
+    dependencies();
+    if(!valid) return;
+  }
+  const box = $('#qr'), img = $('#code');
+  text('qrName',ssid);
+  text('qrStatus',tr('Загрузка…','Loading…'));
+  $('#qrStatus').hidden = false;
+  img.hidden = true;
+  box.showModal();
+  img.onload = () => { img.hidden = false; $('#qrStatus').hidden = true; };
+  img.onerror = () => text('qrStatus',tr(
+    'Не удалось получить QR-код. Для защищённой сети задайте пароль администратора в панели управления.',
+    'Could not load the QR code. For a protected network, set an admin password in the admin panel.'
+  ));
+  if(!guest) {
+    img.src = '/router/qr.svg';
+    return;
+  }
+  const abort = new AbortController();
+  box.addEventListener('close',() => abort.abort(),{once:true});
+  try {
+    const response = await fetch('/router/qr.svg',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ssid,password:net.guestPassword.value}),signal:abort.signal,cache:'no-store'});
+    if(!response.ok) throw Error();
+    const svg = await response.blob();
+    if(!abort.signal.aborted) img.src = qrURL = URL.createObjectURL(svg);
+  } catch {
+    if(!abort.signal.aborted) text('qrStatus',tr(
+      'Проверьте имя и пароль гостевой сети. Для QR-кода с сохранённым паролем нужен пароль администратора.',
+      'Check guest credentials. To reuse the saved guest password for a QR code, set an admin password.'
+    ));
+  }
+}
+$('#share').onclick = () => qr(false);
+$('#guestQR').onclick = () => qr(true);
+
+function controls() {
+  const locked = !state || authRequired || rebooting || busy;
+  $('#settings').disabled = locked;
+  $('#newPolicy').disabled = locked || state.policies.length >= 16;
+  $('#restartModem').disabled = locked ||
+    (state.settings.backup === 'off' && ['eth','wifi'].includes(state.settings.mode));
+  $('#share').disabled = $('#diagnose').disabled = locked;
+  $('#refresh').disabled = busy || fetching;
+  all('#editor button').forEach(button => button.disabled = busy);
+}
+function connectionError() {
+  $('#connection').hidden = false;
+  $('#connection a').href = authRequired ? '/?auth_required=1' : '/';
+  $('#connection span').textContent = authRequired
+    ? tr('Войдите в панель управления и вернитесь на эту страницу.','Sign in to the admin panel, then return to this page.')
+    : tr('Нет связи с роутером. Данные могут быть устаревшими.','Router unavailable. Displayed data may be out of date.');
+}
+function rebootNotice() {
+  $('#connection').hidden = false;
+  $('#connection span').textContent = net.guest.checked ?
+    tr('Настройки сохранены. Дождитесь возврата домашней сети и подключитесь к ней.','Saved. Reconnect to the home network when it returns.') :
+    tr('Настройки сохранены. Роутер перезагружается. Подключитесь к Wi-Fi снова.','Saved. The router is restarting. Reconnect to Wi-Fi.');
+}
+async function api(path,body) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(),12000);
+  try {
+    const request = {cache:'no-store',signal:abort.signal};
+    if(body) {
+      request.method = 'POST';
+      request.headers = {'Content-Type':'application/json'};
+      request.body = JSON.stringify(body);
+    }
+    const response = await fetch('/router/'+path,request);
+    if(response.status === 401 || response.status === 403 || response.redirected) {
+      authRequired = true;
+      connectionError();
+      throw Error();
+    }
+    const result = await response.json();
+    if(!response.ok || result.error) {
+      const error = Error();
+      if(typeof result.error === 'string') error.detail = result.error;
+      throw error;
+    }
+    return result;
+  } finally { clearTimeout(timer); }
+}
+function later(delay = 5000) {
+  clearTimeout(pollTimer);
+  if(!document.hidden && !authRequired) pollTimer = setTimeout(refresh,delay);
+}
+async function refresh() {
+  if(busy || fetching || document.hidden) return;
+  fetching = true;
+  controls();
+  try {
+    const requested = revision;
+    const data = await api('status');
+    if(busy || requested !== revision) return;
+    if(!data.settings || !Array.isArray(data.history) || !Array.isArray(data.policies) || !Array.isArray(data.clients)) throw Error();
+    if(rebooting) { rebooting = false; dirty = false; }
+    lastUpdate = new Date();
+    state = data;
+    authRequired = false;
+    $('#connection').hidden = true;
+    if(!dirty) fillSettings();
+    if($('#editor').open) schedule();
+    render();
+  } catch {
+    if(!rebooting || authRequired) connectionError();
+  } finally {
+    fetching = false;
+    controls();
+    later();
+  }
+}
+async function action(data) {
+  if(busy || rebooting || authRequired) return;
+  busy = true;
+  revision++;
+  controls();
+  clearTimeout(pollTimer);
+  const errorBox = data.action === 'policy' ? $('#policyError') : data.action === 'save' ? $('#settingsError') : null;
+  if(errorBox) errorBox.hidden = true;
+  try {
+    const result = await api('action',data);
+    if(!result.ok) throw Error();
+    switch(data.action) {
+      case 'save':
+        rebooting = true;
+        dirty = false;
+        net.wifiPassword.value = net.guestPassword.value = '';
+        rebootNotice();
+        window.scrollTo(0,0);
+        break;
+      case 'policy':
+        $('#editor').close();
+        message(data.remove ? tr('Правило удалено','Rule deleted') : tr('Правило сохранено','Rule saved'));
+        break;
+      case 'diagnose':
+        message(tr('Проверка запущена. Результаты обновятся автоматически.','Checks started. Results will update automatically.'));
+        break;
+      case 'restartModem':
+        message(tr('Команда перезапуска отправлена','Modem restart requested'));
+    }
+  } catch(error) {
+    const errors = {
+      'Service unavailable during startup or trial':tr('Дождитесь завершения запуска или проверки прошивки.','Wait for startup or the firmware test to finish.'),
+      'Invalid settings':tr('Проверьте настройки. При первом подключении к защищённой сети укажите пароль.','Check settings. A protected network needs a password on first use.'),
+      'Unable to apply settings':tr('Роутеру не удалось применить настройки.','The router could not apply these settings.')
+    };
+    const issue = authRequired ? $('#connection span').textContent :
+      errors[error.detail] || tr('Не удалось выполнить запрос. Проверьте данные и соединение.','Request failed. Check the fields and connection.');
+    if(errorBox) {
+      errorBox.textContent = issue;
+      errorBox.hidden = false;
+      errorBox.scrollIntoView({block:'nearest'});
+    } else message(issue);
+  } finally {
+    busy = false;
+    controls();
+    later(rebooting ? 8000 : 250);
+  }
+}
+$('#refresh').onclick = refresh;
+document.onvisibilitychange = () => {
+  clearTimeout(pollTimer);
+  if(!document.hidden) refresh();
+};
+let lang = 'ru';
+try { lang = localStorage.getItem('router-language') || lang; } catch {}
+language(lang);
+refresh();
+</script>
+</body>
+</html>

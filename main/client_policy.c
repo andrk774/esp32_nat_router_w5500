@@ -1,0 +1,318 @@
+/* Rate limiting, usage accounting and scheduled Internet access for SoftAP. */
+#include <stdatomic.h>
+#include <stdio.h>
+#include <time.h>
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "lwip/pbuf.h"
+#include "nvs.h"
+#include "client_policy.h"
+#include "policy_core.h"
+#include "router_config.h"
+#include "wifi_config.h"
+
+#define POLICY_COUNT 16
+#define CHECKPOINT_US (300LL * 1000000)
+_Static_assert(sizeof(policy_record_t) == 56, "Update the policy1 NVS format");
+
+static const char *TAG = "client_policy";
+static policy_slot_t slots[POLICY_COUNT];
+static atomic_int slot_limit;
+static policy_time_t wall_clock;
+static int64_t last_checkpoint;
+
+/* The mutex serializes configuration, clock updates and NVS writes.
+ * The packet path takes only the spinlock and never waits for flash or JSON. */
+static StaticSemaphore_t mutex_buffer;
+static SemaphoreHandle_t mutex;
+static portMUX_TYPE packet_lock = portMUX_INITIALIZER_UNLOCKED;
+
+/* MACs change only while both locks are held. A zero MAC marks an empty slot.
+ * Don't parse frames or lock the packet path if no rules are configured. */
+static void refresh_slot_limit(void)
+{
+    int n = POLICY_COUNT;
+    while (n && !policy_valid_mac(slots[n-1].record.rule.mac)) --n;
+    atomic_store(&slot_limit, n);
+}
+
+static int find_slot(const uint8_t mac[6], int count)
+{
+    for (int i = 0; i < count; ++i) {
+        if (!memcmp(slots[i].record.rule.mac, mac, 6)) return i;
+    }
+    return -1;
+}
+
+bool client_policy_allow(const struct pbuf *p, bool download)
+{
+    int count = atomic_load(&slot_limit);
+    if (!count || !p || p->tot_len < POLICY_HEADER_LEN) return true;
+    uint8_t hdr[POLICY_HEADER_LEN];
+    const uint8_t *frame = pbuf_get_contiguous(p, hdr, sizeof(hdr), sizeof(hdr), 0);
+    if (!frame) return true;
+    const uint8_t *mac = policy_frame_mac(frame, download, my_ap_ip);
+    if (!mac || !policy_valid_mac(mac)) return true;
+
+    bool allowed = true;
+    uint64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&packet_lock);
+    int i = find_slot(mac, count);
+    if (i >= 0) allowed = policy_accept(&slots[i], wall_clock, download, p->tot_len, now_us);
+    portEXIT_CRITICAL(&packet_lock);
+    return allowed;
+}
+
+static policy_time_t local_clock(void)
+{
+    time_t now = time(NULL);
+    struct tm tm;
+    /* Match the clock readiness shown by router_status (2024-01-01 UTC). */
+    if (now < 1704067200 || !localtime_r(&now, &tm)) return (policy_time_t){0};
+    return (policy_time_t){
+        .date = (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday,
+        .minute = tm.tm_hour * 60 + tm.tm_min,
+        .weekday = (tm.tm_wday + 6) % 7,
+    };
+}
+
+/* A separate record per MAC keeps a checkpoint of one active client small. */
+static esp_err_t save_record(unsigned index, const policy_record_t *record, bool checkpoint)
+{
+    char key[20];
+    snprintf(key, sizeof(key), "policy1_%02u", index);
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(PARAM_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) return err;
+    if (checkpoint) {
+        /* A factory reset or restored configuration may precede esp_restart().
+         * Do not recreate deleted rules or overwrite changed settings. */
+        policy_record_t old;
+        size_t size = sizeof(old);
+        err = nvs_get_blob(nvs, key, &old, &size);
+        if (err == ESP_OK && (size != sizeof(old) ||
+                             memcmp(&old.rule, &record->rule, sizeof(old.rule))))
+            err = ESP_ERR_INVALID_STATE;
+    }
+    if (err == ESP_OK) {
+        err = record ? nvs_set_blob(nvs, key, record, sizeof(*record)) : nvs_erase_key(nvs, key);
+        if (err == ESP_OK) err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+    return err;
+}
+
+static void save_dirty(bool all)
+{
+    for (unsigned i = 0; i < POLICY_COUNT; ++i) {
+        policy_slot_t *slot = &slots[i];
+        policy_record_t snapshot;
+        portENTER_CRITICAL(&packet_lock);
+        bool save = slot->dirty && (all || slot->urgent);
+        if (save) {
+            snapshot = slot->record;
+            /* Traffic during a write will set dirty again. */
+            slot->dirty = slot->urgent = false;
+        }
+        portEXIT_CRITICAL(&packet_lock);
+        if (!save) continue;
+        esp_err_t err = save_record(i, &snapshot, true);
+        if (err != ESP_OK) {
+            portENTER_CRITICAL(&packet_lock);
+            slot->dirty = true;
+            portEXIT_CRITICAL(&packet_lock);
+            ESP_LOGW(TAG, "Usage checkpoint %u failed: %s", i, esp_err_to_name(err));
+        }
+    }
+}
+
+static void save_on_restart(void)
+{
+    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        save_dirty(true);
+        xSemaphoreGive(mutex);
+    }
+}
+
+void client_policy_tick(void)
+{
+    if (!mutex) return;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    policy_time_t now = local_clock();
+    portENTER_CRITICAL(&packet_lock);
+    wall_clock = now;
+    for (int i = 0; i < POLICY_COUNT; ++i) {
+        if (policy_valid_mac(slots[i].record.rule.mac)) policy_rollover(&slots[i], now.date);
+    }
+    portEXIT_CRITICAL(&packet_lock);
+    int64_t us = esp_timer_get_time();
+    bool due = us - last_checkpoint >= CHECKPOINT_US;
+    if (due) last_checkpoint = us;
+    save_dirty(due);
+    xSemaphoreGive(mutex);
+}
+
+static bool valid_record(const policy_record_t *p)
+{
+    const policy_rule_t *r = &p->rule;
+    return policy_valid_mac(r->mac) && find_slot(r->mac, POLICY_COUNT) < 0 &&
+           r->up <= POLICY_MAX_RATE && r->down <= POLICY_MAX_RATE &&
+           r->daily <= INT32_MAX && r->monthly <= INT32_MAX &&
+           r->days <= 127 && r->start < 1440 && r->end < 1440 && r->blocked <= 1 &&
+           p->undated_bytes <= p->day_bytes && p->day_bytes <= p->month_bytes &&
+           p->month_bytes <= INT32_MAX * POLICY_MIB;
+}
+
+void client_policy_init(void)
+{
+    if (mutex) return;
+    mutex = xSemaphoreCreateMutexStatic(&mutex_buffer);
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(PARAM_NAMESPACE, NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        for (unsigned i = 0; i < POLICY_COUNT; ++i) {
+            char key[20];
+            snprintf(key, sizeof(key), "policy1_%02u", i);
+            policy_record_t record;
+            size_t size = sizeof(record);
+            err = nvs_get_blob(nvs, key, &record, &size);
+            if (err == ESP_ERR_NVS_NOT_FOUND) continue;
+            if (err != ESP_OK || size != sizeof(record) || !valid_record(&record)) {
+                ESP_LOGW(TAG, "Invalid policy record %u", i);
+                continue;
+            }
+            slots[i].record = record;
+        }
+        nvs_close(nvs);
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGE(TAG, "Reading policies failed: %s", esp_err_to_name(err));
+    }
+    client_policy_tick();
+    refresh_slot_limit();
+    if (esp_register_shutdown_handler(save_on_restart) != ESP_OK)
+        ESP_LOGW(TAG, "Restart checkpoint unavailable");
+}
+
+static bool read_number(const cJSON *obj, const char *name, uint32_t max, uint32_t *value)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, name);
+    if (!item) return true;
+    if (!cJSON_IsNumber(item) || item->valuedouble != item->valueint ||
+        item->valueint < 0 || (uint32_t)item->valueint > max) return false;
+    *value = item->valueint;
+    return true;
+}
+
+static bool update_rule(policy_rule_t *r, const cJSON *obj)
+{
+    uint32_t days = r->days, start = r->start, end = r->end;
+    const cJSON *blocked = cJSON_GetObjectItemCaseSensitive(obj, "blocked");
+    if (blocked && !cJSON_IsBool(blocked)) return false;
+    if (!read_number(obj, "down", POLICY_MAX_RATE, &r->down) ||
+        !read_number(obj, "up", POLICY_MAX_RATE, &r->up) ||
+        !read_number(obj, "daily", INT32_MAX, &r->daily) ||
+        !read_number(obj, "monthly", INT32_MAX, &r->monthly) ||
+        !read_number(obj, "days", 127, &days) ||
+        !read_number(obj, "start", 1439, &start) ||
+        !read_number(obj, "end", 1439, &end)) return false;
+    r->days = days;
+    r->start = start;
+    r->end = end;
+    if (blocked) r->blocked = cJSON_IsTrue(blocked);
+    return true;
+}
+
+esp_err_t client_policy_set(const cJSON *obj)
+{
+    if (!mutex) return ESP_ERR_INVALID_STATE;
+    if (!cJSON_IsObject(obj)) return ESP_ERR_INVALID_ARG;
+    uint8_t mac[6];
+    const cJSON *addr = cJSON_GetObjectItemCaseSensitive(obj, "mac");
+    const cJSON *remove = cJSON_GetObjectItemCaseSensitive(obj, "remove");
+    if (!policy_parse_mac(cJSON_GetStringValue(addr), mac) ||
+        (remove && !cJSON_IsBool(remove))) return ESP_ERR_INVALID_ARG;
+
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    int i = find_slot(mac, POLICY_COUNT);
+    bool erase = cJSON_IsTrue(remove);
+    if (i < 0 && !erase) i = find_slot((const uint8_t[6]){0}, POLICY_COUNT);
+    if (i < 0) {
+        xSemaphoreGive(mutex);
+        return erase ? ESP_OK : ESP_ERR_NO_MEM;
+    }
+    policy_slot_t *slot = &slots[i];
+    portENTER_CRITICAL(&packet_lock);
+    policy_record_t next = slot->record;
+    portEXIT_CRITICAL(&packet_lock);
+    if (!policy_valid_mac(next.rule.mac)) next.date = wall_clock.date;
+    memcpy(next.rule.mac, mac, 6);
+    if (!erase && !update_rule(&next.rule, obj)) {
+        xSemaphoreGive(mutex);
+        return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = save_record(i, erase ? NULL : &next, false);
+    if (err == ESP_OK) {
+        portENTER_CRITICAL(&packet_lock);
+        if (erase) {
+            *slot = (policy_slot_t){0};
+        } else {
+            /* Preserve bytes accepted while NVS was busy and unchanged buckets. */
+            if (slot->record.rule.down != next.rule.down) slot->down = (policy_bucket_t){0};
+            if (slot->record.rule.up != next.rule.up) slot->up = (policy_bucket_t){0};
+            slot->record.rule = next.rule;
+            slot->record.date = next.date;
+            if (slot->record.day_bytes == next.day_bytes)
+                slot->dirty = slot->urgent = false;
+        }
+        refresh_slot_limit();
+        portEXIT_CRITICAL(&packet_lock);
+    }
+    xSemaphoreGive(mutex);
+    return err;
+}
+
+static bool append_record(cJSON *list, const policy_record_t *p)
+{
+    const policy_rule_t *r = &p->rule;
+    char mac[18];
+    snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+             r->mac[0], r->mac[1], r->mac[2], r->mac[3], r->mac[4], r->mac[5]);
+    cJSON *obj = cJSON_CreateObject();
+    if (!obj || !cJSON_AddItemToArray(list, obj)) {
+        cJSON_Delete(obj);
+        return false;
+    }
+    return cJSON_AddStringToObject(obj, "mac", mac) &&
+           cJSON_AddNumberToObject(obj, "down", r->down) &&
+           cJSON_AddNumberToObject(obj, "up", r->up) &&
+           cJSON_AddNumberToObject(obj, "daily", r->daily) &&
+           cJSON_AddNumberToObject(obj, "monthly", r->monthly) &&
+           cJSON_AddNumberToObject(obj, "dayBytes", p->day_bytes) &&
+           cJSON_AddNumberToObject(obj, "monthBytes", p->month_bytes) &&
+           cJSON_AddNumberToObject(obj, "days", r->days) &&
+           cJSON_AddNumberToObject(obj, "start", r->start) &&
+           cJSON_AddNumberToObject(obj, "end", r->end) &&
+           cJSON_AddBoolToObject(obj, "blocked", r->blocked);
+}
+
+cJSON *client_policy_list(void)
+{
+    cJSON *list = cJSON_CreateArray();
+    if (!list || !mutex) return list;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    for (int i = 0; i < POLICY_COUNT; ++i) {
+        portENTER_CRITICAL(&packet_lock);
+        policy_record_t p = slots[i].record;
+        portEXIT_CRITICAL(&packet_lock);
+        if (policy_valid_mac(p.rule.mac) && !append_record(list, &p)) {
+            cJSON_Delete(list);
+            list = NULL;
+            break;
+        }
+    }
+    xSemaphoreGive(mutex);
+    return list;
+}

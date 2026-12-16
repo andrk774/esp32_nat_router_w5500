@@ -14,6 +14,12 @@ WIZnet W5500).
 и проверять состояние сети. В [инструкции 2.5](ROUTER_2_5_RU.md) описаны
 установка, гостевой режим, автоматическое восстановление и тесты.
 
+[![Обзор сети ESP32 Router с тестовыми данными на компьютере](docs/screenshots/desktop-overview.png)](docs/screenshots/desktop-overview.png)
+
+[Вид на телефоне](README.md#как-выглядит-панель) ·
+[Настройки сети](docs/screenshots/desktop-network.png) ·
+[Ограничения для клиента](docs/screenshots/mobile-limits.png)
+
 ## Ethernet через W5500
 
 Апстрим умеет Ethernet только через встроенный RMII-контроллер оригинального ESP32 (WT32-ETH01,

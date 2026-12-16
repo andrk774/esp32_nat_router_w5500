@@ -15,6 +15,25 @@ ESP32-S3-POE-ETH(-M): ESP32-S3R8, **16 МБ flash и 8 МБ octal PSRAM**.
 гостевого режима и проверки на плате см. в [инструкции 2.5](ROUTER_2_5_RU.md).
 Это кандидат в релиз, аппаратные испытания этой версии ещё предстоят.
 
+## Как выглядит панель
+
+На компьютере видны активное подключение, скорость передачи данных,
+загрузка процессора и расход памяти. Скриншоты сделаны в браузере
+с тестовыми данными. Нажмите на изображение, чтобы увеличить его.
+
+[![Обзор сети на компьютере с графиками трафика, загрузки процессора и памяти](docs/screenshots/desktop-overview.png)](docs/screenshots/desktop-overview.png)
+
+**На телефоне** слева направо показаны обзор сети, подключённые устройства и диагностика модема.
+
+<p align="center">
+  <a href="docs/screenshots/mobile-overview.png"><img src="docs/screenshots/mobile-overview.png" width="32%" alt="Обзор сети на телефоне с графиком скорости и кнопкой QR-кода"></a>
+  <a href="docs/screenshots/mobile-clients.png"><img src="docs/screenshots/mobile-clients.png" width="32%" alt="Подключённые устройства, их адреса, трафик и ограничения"></a>
+  <a href="docs/screenshots/mobile-system.png"><img src="docs/screenshots/mobile-system.png" width="32%" alt="Проверка шлюза, DNS и интернета, оператор и уровень сигнала LTE"></a>
+</p>
+
+[Резервный канал и гостевой Wi-Fi](docs/screenshots/desktop-network.png) ·
+[Лимиты трафика и расписание доступа](docs/screenshots/mobile-limits.png)
+
 ## 1. Что понадобится
 
 - Указанная плата, USB-кабель с передачей данных и стабильное питание.
@@ -328,6 +347,8 @@ No license has been chosen yet for the changes added here.
 
 Target hardware: **Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M)** (ESP32-S3R8, 8 MB octal
 PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_RU.md).
+
+[View desktop and mobile dashboard screenshots](#как-выглядит-панель) with sample data.
 
 ## What this adds
 

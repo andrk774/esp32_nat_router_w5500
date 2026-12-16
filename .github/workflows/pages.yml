@@ -1,0 +1,75 @@
+name: RouterBox Pages
+
+# The github-pages environment accepts deployments from master only.
+# Use the published release as the single source of firmware and site files.
+on:
+  workflow_run:
+    workflows: ['RouterBox S3']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag, e.g. v2.6.0-rc1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify and extract the published site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-rc[0-9]+)?$ ]]
+          # Only publish releases whose commit is already on master.
+          relation=$(gh api "repos/$GH_REPO/compare/$TAG...$GITHUB_SHA" --jq '.status')
+          [[ "$relation" == ahead || "$relation" == identical ]]
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == false ]]
+          version=${TAG#v}
+          site="routerbox-site-$version.zip"
+          image="esp32-s3-router-$version.bin"
+          gh release download "$TAG" --dir published -p SHA256SUMS -p "$site" -p "$image"
+          cd published
+          for asset in "$site" "$image"; do
+            grep -Fqx "$(sha256sum "$asset")" SHA256SUMS
+          done
+          unzip -q "$site" -d ../site
+          cmp "$image" ../site/install/"$version"-*/firmware.bin
+          cd ../site/install/"$version"-*/
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/
+          retention-days: 7
+
+  pages:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the demo and installer
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

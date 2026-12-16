@@ -41,7 +41,10 @@ Disconnect power before changing the wiring.
 flashing.** When upgrading from 2.5, also record the network settings,
 rules and quotas separately. Older exports may omit the universal profile.
 
-Download `routerbox-site-2.6.0-rc1.zip` from
+[Open the demo](https://andrk774.github.io/esp32_nat_router_w5500/) or
+[install via USB](https://andrk774.github.io/esp32_nat_router_w5500/install/).
+
+To run locally, download `routerbox-site-2.6.0-rc1.zip` from
 [Releases](https://github.com/andrk774/esp32_nat_router_w5500/releases)
 and extract it. Start a Python 3 server in the directory that contains `index.html`.
 
@@ -51,10 +54,7 @@ python3 -m http.server --bind 127.0.0.1 8000
 
 On Windows you can use `py -3` in place of `python3`. Open the
 [demo](http://127.0.0.1:8000/) or [installer](http://127.0.0.1:8000/install/)
-on the same computer. Press Ctrl+C to stop the server. Once GitHub Pages
-is published, the [demo](https://andrk774.github.io/esp32_nat_router_w5500/)
-and [installer](https://andrk774.github.io/esp32_nat_router_w5500/install/)
-will also be available online.
+on the same computer. Press Ctrl+C to stop the server.
 
 - **Demo.** The simulator uses sample data and runs independently of your router.
   Use fictional settings only. Supported browsers can install the demo as a

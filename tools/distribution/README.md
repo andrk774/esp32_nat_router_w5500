@@ -5,15 +5,17 @@
 запуск на ветке дают артефакт `routerbox-s3`. Сборка сверяет разметку и адреса,
 проверяет образы через esptool и сравнивает панель и файлы PWA с прошивкой.
 
-Для публикации выберите **Settings → Pages → Source → GitHub Actions**
-и разрешите развёртывание тегов в окружении `github-pages`. Потребуются
-права `contents: write` для релиза и `pages: write`, `id-token: write` для Pages.
-Отправьте тег, соответствующий `PROJECT_VER`, например `v2.6.0-rc1`.
-Только запуск на теге публикует релиз и сайт из одной сборки.
-Метка `-rcN` означает предварительный релиз. Если развёртывание сайта
-прервалось, выберите **Re-run failed jobs** в том же запуске. При повторном
-запуске на том же теге сборка проверяет и использует архив сайта из релиза.
-Опубликованные файлы сохраняются.
+В **Settings → Pages → Source** выберите **GitHub Actions**. Оставьте
+развёртывание в окружении `github-pages` за веткой `master`. Отправьте тег,
+соответствующий `PROJECT_VER`, например `v2.6.0-rc1`. Сборка создаст релиз.
+Метка `-rcN` означает предварительный релиз.
+
+После успешной сборки тега [RouterBox Pages](../../.github/workflows/pages.yml)
+запускается из `master`. Он проверяет, что коммит версии есть в этой ветке,
+сверяет контрольные суммы архива сайта, OTA и образов для USB, затем публикует
+демо и установщик. Для повторной публикации откройте **Actions → RouterBox
+Pages → Run workflow**, выберите ветку `master` и введите тег опубликованного
+релиза. Прошивка и файлы релиза сохранятся без изменений.
 
 ## Локальная проверка
 
@@ -50,10 +52,12 @@ python3 -m http.server --bind 127.0.0.1 --directory "$out/site" 8000
 
 Pull requests, pushes to `master` and manual runs on branches produce a
 `routerbox-s3` artifact. A tag matching `v` plus `PROJECT_VER` publishes the
-release and deploys the same build to GitHub Pages. Tags ending in `-rcN`
-create prereleases. Enable Actions as the Pages source and allow tags to
-deploy to `github-pages`. If deployment fails, rerun the failed jobs
-to reuse the release artifacts.
+release. Tags ending in `-rcN` create prereleases. Enable GitHub Actions as
+the Pages source and allow `master` to deploy to `github-pages`. RouterBox
+Pages runs on `master` after a successful tag build. It requires the tagged
+commit to be part of `master` and checks the published site and firmware
+against their SHA-256 sums. To deploy again, select **Actions → RouterBox Pages
+→ Run workflow**, choose `master` and enter the published release tag.
 
 The commands above run locally with PlatformIO, Node and Chromium.
 Use a fresh site directory each time. The browser test simulates a serial

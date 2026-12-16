@@ -25,8 +25,7 @@ WIZnet W5500).
 и обновление прошивки. Сохранена [инструкция 2.5](ROUTER_2_5_RU.md).
 Обе версии требуют проверки на плате.
 
-После публикации GitHub Pages будут доступны
-[демо](https://andrk774.github.io/esp32_nat_router_w5500/) и
+Откройте [демо](https://andrk774.github.io/esp32_nat_router_w5500/) и
 [установщик](https://andrk774.github.io/esp32_nat_router_w5500/install/).
 [Запустить сайт локально](ROUTER_2_6_RU.md#site) можно из архива релиза.
 

@@ -2,7 +2,8 @@
 
 **[Руководство 2.6 на русском](ROUTER_2_6_RU.md) · [English guide](ROUTER_2_6_EN.md)**
 
-[Демо и прошивка через браузер](ROUTER_2_6_RU.md#site) ·
+[Открыть демо](https://andrk774.github.io/esp32_nat_router_w5500/) ·
+[Прошить через USB](https://andrk774.github.io/esp32_nat_router_w5500/install/) ·
 [Скачать прошивку](https://github.com/andrk774/esp32_nat_router_w5500/releases) ·
 [Схема подключения](docs/wiring.svg) · [USB-модемы](ROUTER_2_6_RU.md#usb)
 
@@ -14,11 +15,9 @@ Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем �
 с ESP32-S3R8, **16 МБ flash, 8 МБ octal PSRAM и W5500**.
 Это кандидат в релиз. Проверка на физической плате ещё предстоит.
 
-1. [Запустите демо и установщик локально](ROUTER_2_6_RU.md#site) из архива
-   сайта в релизе. После публикации GitHub Pages будут доступны
-   [демо](https://andrk774.github.io/esp32_nat_router_w5500/) и
-   [установщик](https://andrk774.github.io/esp32_nat_router_w5500/install/) онлайн.
-   В демо используйте вымышленные данные.
+1. [Откройте демо](https://andrk774.github.io/esp32_nat_router_w5500/)
+   с тестовыми данными. Демо и установщик также можно
+   [запустить локально](ROUTER_2_6_RU.md#site) из архива сайта.
 2. Для установки сохраните настройки, отсоедините модем и откройте установщик
    на компьютере в Chrome или Edge. Для сборки из исходников выполните
    `pio run -e esp32-s3-router -t upload`.
@@ -35,8 +34,9 @@ Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем �
 
 **English** · The [universal firmware](ROUTER_2_6_EN.md) for Waveshare ESP32-S3
 boards with a W5500 supports Ethernet, Wi-Fi and USB modems.
-[Run the simulator and installer locally](ROUTER_2_6_EN.md#site)
-using the site archive from [this project's releases](https://github.com/andrk774/esp32_nat_router_w5500/releases).
+[Try the simulator](https://andrk774.github.io/esp32_nat_router_w5500/),
+[install via USB](https://andrk774.github.io/esp32_nat_router_w5500/install/)
+or [run both locally](ROUTER_2_6_EN.md#site).
 The original upstream README below covers different firmware.
 
 ## Как выглядит панель

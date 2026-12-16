@@ -98,38 +98,3 @@ jobs:
 
           Back up your settings and working firmware. Use esp32-s3-router-*.zip for a first install or the .bin file for compatible OTA. The demo and USB installer are in routerbox-site-*.zip." \
             esp32-s3-router-*.zip esp32-s3-router-*.bin routerbox-site-*.zip SHA256SUMS
-
-      - name: Verify and extract the published site
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release download "$GITHUB_REF_NAME" --dir published
-          cd published
-          sha256sum --check SHA256SUMS
-          version=${GITHUB_REF_NAME#v}
-          site="routerbox-site-$version.zip"
-          grep -Fqx "$(sha256sum "$site")" SHA256SUMS
-          unzip -q "$site" -d ../site
-          cmp "esp32-s3-router-$version.bin" ../site/install/"$version"-*/firmware.bin
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: site/
-          retention-days: 7
-
-  pages:
-    needs: release
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy the demo and installer
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

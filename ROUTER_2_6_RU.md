@@ -41,7 +41,10 @@ ESP32-S3-ETH или ESP32-S3-POE-ETH(-M)** с W5500, ESP32-S3R8, 16 МБ flash
 При переходе с версии 2.5 запишите отдельно параметры подключения, правила
 и квоты. Старый экспорт может не содержать профиль универсальной сборки.
 
-Скачайте `routerbox-site-2.6.0-rc1.zip` со [страницы релизов](https://github.com/andrk774/esp32_nat_router_w5500/releases)
+Откройте [демо](https://andrk774.github.io/esp32_nat_router_w5500/)
+или [установщик](https://andrk774.github.io/esp32_nat_router_w5500/install/).
+
+Для локального запуска скачайте `routerbox-site-2.6.0-rc1.zip` со [страницы релизов](https://github.com/andrk774/esp32_nat_router_w5500/releases)
 и распакуйте его. В папке с `index.html` запустите сервер Python 3.
 
 ```sh
@@ -51,9 +54,6 @@ python3 -m http.server --bind 127.0.0.1 8000
 В Windows вместо `python3` можно использовать `py -3`. Откройте
 [демо](http://127.0.0.1:8000/) или [установщик](http://127.0.0.1:8000/install/)
 на том же компьютере. Для остановки сервера нажмите Ctrl+C.
-После публикации GitHub Pages эти страницы будут доступны и онлайн —
-[демо](https://andrk774.github.io/esp32_nat_router_w5500/) и
-[установщик](https://andrk774.github.io/esp32_nat_router_w5500/install/).
 
 - **Демо** работает с вымышленными данными и отдельно от роутера. Используйте
   только тестовые значения. Установка демо как приложения (PWA) доступна

@@ -14,3 +14,6 @@ dependencies.lock
 sdkconfig.old
 !sdkconfig.defaults
 !sdkconfig.defaults.*
+
+# Host OTA stub, independent of the generated board configuration.
+!tests/ota_stubs/sdkconfig.h

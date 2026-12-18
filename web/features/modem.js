@@ -52,6 +52,16 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
       <button class="btn" data-id="balance" type="button">${tr('Запросить баланс','Check balance')}</button>
       <button class="btn soft" data-id="save" type="button">${tr('Сохранить код','Save code')}</button>
     </div>
+    <label>${tr('Разовый запрос остатков по USSD','One-time data check via USSD')}
+      <select name="dataCode">
+        <option value="11">*100*1#</option>
+        <option value="12">*558#</option>
+        <option value="13">*155*0#</option>
+      </select>
+    </label>
+    <button class="btn soft" data-id="package" type="button">${tr('Проверить пакет','Check allowance')}</button>
+    <small>${tr('Проверьте код у оператора. При одном значении в МБ или ГБ панель покажет его в МиБ. Сверьте смысл с текстом ответа.',
+      'Check the code with your carrier. A single MB or GB value is shown in MiB. Check what it means against the original reply.')}</small>
     <strong>${tr('Входящие SMS','SMS inbox')}</strong>
     <small data-id="storage"></small>
     <div class="row wrapline">
@@ -205,6 +215,7 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     phone.disabled=body.disabled=locked || !state.at;
     el('sms').disabled=el('find').disabled=slot.disabled=locked || !state.slots;
     el('balance').disabled=locked || !state.at || !Number(preset.value);
+    el('package').disabled=locked || !state.at || !state.session;
     band.disabled=el('band').disabled=locked || !state.bands;
     el('save').disabled=locked || Number(preset.value)===state.preset;
   }
@@ -236,6 +247,12 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
       request('send',{phone:phone.value,text:body.value,confirm:true,session:state.session});
   };
   el('balance').onclick=()=>request('balance',{preset:Number(preset.value)});
+  el('package').onclick=()=>{
+    const selected=field('dataCode');
+    if(confirm(selected.selectedOptions[0].text+' · '+tr('Проверили код у оператора? Возможны расходы. Отправить USSD?',
+      'Verified this code with your carrier? Charges may apply. Send USSD?')))
+      request('package',{preset:Number(selected.value),session:state.session,confirm:true});
+  };
   el('save').onclick=()=>send('save',{preset:Number(preset.value)});
   el('sms').onclick=()=>{ if(slot.reportValidity()) request('sms',{slot:Number(slot.value)}); };
   el('find').onclick=()=>{ if(slot.reportValidity()) request('sms',{slot:Number(slot.value),find:true}); };
@@ -260,8 +277,15 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
         ? tr('Пустая ячейка или неподдерживаемое SMS. Проверьте следующую ячейку.','Empty slot or unsupported SMS. Try the next slot.')
         : tr('Модем не подтвердил запрос. Проверьте поддержку команды и подключение SIM.','Request not confirmed. Check command support and the SIM connection.');
       else if(op==='band') text=tr('Диапазон сохранён в модеме.','Band saved on the modem.');
-      else if(op==='sms') text=result.from+(result.unread?tr(' · новое',' · new'):'')+'\n'+result.text;
-      else text=result.text;
+      else if(op==='sms'){
+        text=result.from+(result.unread?tr(' · новое',' · new'):'')+'\n'+result.text;
+        if(result.tariffChange) text+='\n\n'+tr('Возможно, условия тарифа изменились. Сверьте их с оператором.',
+          'Possible plan change. Verify the terms with your carrier.');
+      } else {
+        text=result.text;
+        if(Number.isFinite(result.dataBytes)) text+='\n\n'+tr('Распознан объём, МиБ','Detected data, MiB')+
+          ' · '+Number((result.dataBytes/1048576).toFixed(2));
+      }
       if(op==='sms' && result?.slot){
         text=tr('Ячейка ','Slot ')+result.slot+' · '+text;
         if(find) slot.value=String(result.slot>=state.slots?1:result.slot+1);

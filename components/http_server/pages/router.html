@@ -356,6 +356,266 @@ footer .link{font-size:13px}
  .tool .mapNode .address{flex:1 1 calc(100% - 45px)}
  #widgets label:has(#palette){width:100%}
  #updatedLabel{display:none}#title{font-size:21px}.heading{flex-wrap:wrap;gap:4px}}
+.simple :is(#find,#shortcuts,.help){display:none!important}
+#find{display:flex;gap:8px;width:auto;padding:0 8px;border-radius:11px;font-weight:600}
+#find span{font-size:14px}
+#shortcuts{margin-bottom:var(--gap)}
+#shortcuts .btn{min-height:36px;padding:6px 10px;font-size:13px}
+#finder{width:min(580px,100% - 20px)}
+#results{overflow:auto;max-height:50vh;overscroll-behavior:contain}
+#results .row{border-bottom:1px solid var(--line)}
+#results .row:last-child{border:0}
+#results [data-open]{flex:1;text-align:left;padding:9px 5px;font-weight:600}
+#results [data-open]:is(:hover,:focus){color:var(--green);background:var(--mint);border-radius:8px}
+#results small{display:block;font-weight:400}
+#results :focus-visible{outline-offset:-3px}
+.help{display:inline-grid;vertical-align:middle;width:30px;height:30px;margin:-4px 0 -4px 3px}
+.help svg{width:17px;height:17px}
+.tool>summary .help,#widgets summary .help{float:right}
+.topic{scroll-margin:14px}
+.topic:focus{outline:2px solid var(--green);outline-offset:5px}
+[data-pin][aria-pressed=true],#pinTopic[aria-pressed=true]{color:var(--green)}
+[data-pin][aria-pressed=true] .i,#pinTopic[aria-pressed=true] .i,#shortcuts .i{fill:currentColor}
+.zoom{background:var(--bg);border-radius:9px;gap:1px}
+.zoom .plain{height:32px;width:32px;border-radius:9px}
+.zoom .i{width:16px}
+#comparison{padding-top:14px;border-top:1px solid var(--line)}
+#comparison summary{cursor:pointer;font-weight:650;color:var(--green);font-size:16px}
+#comparison .stack{gap:12px}
+#comparison>.stack{margin-top:14px}
+#compareRanges{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.compareTile{border-radius:12px;background:var(--bg);padding:12px;display:grid;gap:4px}
+.compareTile b{font-size:18px}
+.compareTile small{white-space:pre-line}
+#compareBars{display:flex;gap:2%;height:92px;border-bottom:1px solid var(--border)}
+#compareBars>div{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:2px}
+#compareBars i{width:46%;max-width:48px;border-radius:3px 3px 0 0;background:var(--green)}
+#compareBars i:first-child{background:var(--purple)}
+@media(max-width:599px){
+ #find span{display:none}
+ #find{width:34px;padding:0;justify-content:center}
+ #compareRanges{grid-template-columns:1fr 1fr;gap:8px}
+ #compareRanges label:first-child{grid-column:1/-1}
+ #compareRanges select{padding-inline:5px}
+ .compareTile{padding:9px}
+ .compareTile b{font-size:16px}
+ #comparison .pair{gap:8px}
+}
+@media(max-width:410px){
+ #last .plain{width:30px}
+ #last time{font-size:12px}
+}
+@media(max-width:355px){
+ #title{font-size:18px}
+ #last{gap:1px}
+}
+/* RouterBox S3 · shared surfaces and controls */
+:root{--ink:#15213d;--grey:#5a6984;--bg:#f3f6fc;--paper:#fff;--border:#ced8e9;--line:#e4e9f4;--ok:#00785e;--ok-bg:#dcf8ee;--shadow:0 5px 17px #18336907,0 2px 4px #18336903}
+:root.dark{--bg:#0a1123;--paper:#131e36;--ink:#f1f5ff;--grey:#abbad5;--border:#344665;--line:#263654;--ok:#6eefc8;--ok-bg:#133c3c;--shadow:0 4px 14px #02061620}
+:root[data-palette=indigo]{--accent:#365bf5;--bright:#92b5ff;--secondary:#008279;--pale:#4dddc8}
+body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+:focus-visible{outline-color:var(--green)}
+.card,dialog{border-radius:20px;box-shadow:var(--shadow)}
+dialog{box-shadow:0 24px 90px #091d4930}
+dialog::backdrop{background:#09173877;backdrop-filter:blur(4px)}
+.btn{transition:background .18s,border-color .18s,box-shadow .18s}
+.btn.primary{box-shadow:0 4px 9px color-mix(in srgb,var(--accent,#007960) 16%,transparent)}
+.btn:not(:disabled):hover{border-color:var(--green)}
+input:not([type=checkbox]):focus,select:focus,textarea:focus{border-color:var(--green);outline:3px solid var(--mint)}
+input:not([type=checkbox]):not([type=radio]),select,textarea{background-color:var(--bg);border-color:var(--line)}
+:root:not([data-palette]) :is(.tag,.hero) {--accent:#007960}
+.badge{border-radius:8px}
+#quality .badge,.wifiFoot .badge{background:var(--ok-bg);color:var(--ok)}
+h1{letter-spacing:-.045em}
+h2,h3{letter-spacing:-.026em}
+h2 .help{opacity:.8}
+.iconbox{border-radius:13px}
+.brand .i{background:linear-gradient(135deg,#6e97ff,#3155f3 60%,#2240d7);box-shadow:inset 0 1px 0 #ffffff45,0 4px 12px #254ed72b}
+#last{gap:8px}
+#last>.plain{background:var(--paper);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow)}
+#last .i{width:18px;height:18px}
+#last>.plain:hover,.entry:hover .iconbox{background:var(--mint);color:var(--green)}
+#find{padding-inline:13px;gap:10px}
+#find span{font-weight:500}
+#updatedLabel{margin-left:9px}
+#updated{font-variant-numeric:tabular-nums}
+#last #refresh{border:0;background:none;box-shadow:none}
+#last #refresh:hover{background:var(--mint)}
+#last #refresh:disabled svg{animation:spin .8s linear infinite}
+#demo .wrap{gap:4px 20px}
+nav a[aria-current]::after{display:none}
+nav a .i{width:21px;height:21px}
+.navVersion,.navCount,.quickNav{display:none}
+#healthDetail{margin-left:auto;font-size:13px;font-weight:600;white-space:nowrap;display:flex;gap:2px;align-items:center;color:var(--green)}
+#healthDetail .i{width:15px;height:15px}
+#healthDetail:hover{text-decoration:underline}
+.resources>div:first-child{grid-column:1/-1}
+@media(max-width:360px){#healthDetail span{display:none}#healthDetail .i{width:20px;height:20px}}
+@media(min-width:1060px) and (min-height:713px){
+ :root:not(.simple) .quickNav{display:grid;gap:3px;margin-top:26px;padding-top:22px;border-top:1px solid #ffffff1c}
+ .quickNav b{color:#93a6cc;font-size:11px;margin:0 14px 9px;text-transform:uppercase;letter-spacing:.09em}
+ .quickNav button{display:flex;align-items:center;gap:12px;padding:11px 14px;color:#c3d1ef;font-weight:500;border-radius:12px;text-align:left}
+ .quickNav button:hover{color:white;background:#ffffff12}
+ .quickNav .i{height:19px;width:19px}
+}
+#toolsList,.stack:has(>details.tool){gap:13px}
+.tool>summary{display:flex;gap:11px;align-items:center;list-style:none;letter-spacing:-.02em;line-height:1.3}
+.tool>summary::-webkit-details-marker{display:none}
+.tool>summary::after{content:'';width:8px;height:8px;flex:none;transform:rotate(45deg);border-right:1.8px solid var(--grey);border-bottom:1.8px solid var(--grey);margin:-4px 4px 0 auto}
+.tool[open]>summary::after{transform:rotate(225deg);margin-top:2px}
+.tool>summary>.help{order:1;margin-left:auto}
+.tool>summary:has(.help)::after{order:2;margin-left:0}
+.tool>summary>.iconbox{order:-1}
+.tool:not([open]){padding-block:13px}
+.tool:not([open]):hover{border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
+.tool[open] summary .iconbox{color:white;background:var(--accent,#007960)}
+/* Link card and throughput displays */
+.hero,:root[data-palette=indigo] .hero{
+ background:radial-gradient(ellipse at 79% 66%,#3a7efb 0,#2d51d1 23%,transparent 56%),linear-gradient(119deg,#101f49 5%,#18348d 63%,#395af2);
+ box-shadow:0 7px 20px #18357e22}
+:root:not([data-palette]) .hero{background:radial-gradient(ellipse at 80% 60%,#189a84,transparent 55%),linear-gradient(115deg,#0d2c3d,#105c56)}
+.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(#d1edff44 .85px,transparent 1px) 50% 50%/13px 13px;mask-image:linear-gradient(115deg,transparent 38%,#000b);z-index:-2}
+.hero>svg{overflow:visible;width:48%;right:0}
+.hero .tag{font-size:13px;font-weight:600;background:#ffffff15;border-color:#e2f4ff33;padding:5px 13px;gap:10px}
+.hero .dot{width:8px;height:8px;box-shadow:0 0 0 4px #4cf2bc22,0 0 14px #4cf2bcaa}
+.hero.warn .dot,.hero.down .dot{box-shadow:none}
+.hero h2{max-width:61%;font-weight:700;letter-spacing:-.044em}
+.hero dl>div+div{padding-left:20px;border-left:1px solid #ffffff35}
+.hero dl{gap:20px}
+.hero dt,:root[data-palette] .hero dt{color:#e2edffdb;font-size:13px}
+.hero dd{letter-spacing:.005em}
+.hero.down .led{fill:#ff987d}
+.hero.warn .led{fill:#ffe3a2}
+.wifi{grid-template-columns:minmax(0,1fr);justify-content:space-between}
+.wifiInfo h2{letter-spacing:-.035em;line-height:1.2}
+.wifi .iconbox{width:43px;height:43px}
+.wifi .iconbox .i{height:25px;width:25px}
+.wifi .row.small,.resources .row.small{color:var(--grey)}
+.wifi .row.small b,.resources .row.small b{color:var(--ink)}
+.wifiFoot .i{color:var(--grey)}
+.wifiFoot .badge{padding:2px 10px}
+#share:disabled{opacity:.68}
+.totals{gap:0;justify-content:start;margin:16px 0 20px}
+.speed{gap:4px}
+.speed+.speed{border-left:1px solid var(--line);padding-left:clamp(16px,4vw,42px);margin-left:clamp(16px,4vw,42px)}
+.speed .flex{gap:7px}
+.speed .i{height:18px;width:18px;background:var(--mint);border-radius:6px;padding:2px;stroke-width:2.6}
+.speed .tx .i{background:color-mix(in srgb,var(--purple) 12%,var(--paper))}
+.speed .metric{letter-spacing:-.045em}
+.metric small{font-size:13px}
+#ratePlot{border-bottom-color:var(--line)}
+#hint span{background:#132342eb;box-shadow:0 4px 12px #0b193429}
+#axis{margin-top:12px}
+#thermal{align-items:center}
+#thermal>div:first-child{flex-shrink:0}
+.resource .small{gap:7px}
+#settings h2>.i,.system h2>.i{color:var(--green)}
+.resource .small .i{color:var(--green)}
+.resource+.resource .small .i{color:var(--purple)}
+.meter{height:8px}
+.meter:not(.warn) span{background:linear-gradient(90deg,var(--green),color-mix(in srgb,var(--green) 64%,#72caff));border-radius:inherit}
+@media(min-width:880px){
+ .wrap{width:min(1220px,100% - 56px)}
+ .grid[data-page=overview]{grid-template-columns:minmax(0,1.78fr) minmax(316px,1fr)}
+ .heading{margin:26px 0 22px}
+ .hero{min-height:211px;padding:24px 27px}
+ .hero h2{font-size:clamp(25px,2.4vw,36px)}
+ .hero>svg{width:48%;right:0;top:-4%;height:108%}
+ .resources{gap:12px}
+ .resource+.resource{padding-top:9px}
+ .resource .metric{font-size:26px}
+ .spark{height:56px}
+ .speed .metric{font-size:32px}
+ #find{min-width:155px}
+ #find:after{content:'Ctrl K';margin-left:auto;border-radius:5px;font-size:11px;font-weight:500;background:var(--bg);padding:2px 5px}
+ .tool>summary>.iconbox{width:35px;height:35px}
+ .wifi>.row:first-child{gap:12px}
+ #share{font-size:13px;min-height:38px;padding:8px 11px}
+}
+@media(min-width:1060px){
+ :root{--rail:clamp(204px,16vw,246px);--gap:18px}
+ body:has(header:not([style*="none"])){padding-left:var(--rail)}
+ header{position:fixed;left:0;top:0;bottom:0;width:var(--rail);background:radial-gradient(ellipse at 0 10%,#233d7b66,transparent 48%),linear-gradient(175deg,#101e42,#101c3a 60%,#0c1731);border:0;z-index:6}
+ header>.wrap{width:100%;height:100%;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:26px 16px 20px;overflow:auto;gap:0}
+ header .brand{color:white;font-size:21px;letter-spacing:-.8px;gap:10px;padding:0 4px}
+ header .brand .i{width:37px;height:37px;flex:none;border-radius:12px}
+ header nav{margin-top:34px;display:flex;flex-direction:column;gap:7px;height:auto;background:none}
+ header nav a{flex:none;justify-content:flex-start;gap:13px;width:100%;color:#b9c7e4;font-weight:500;padding:0 14px;height:48px;border-radius:13px;font-size:15px}
+ header nav a .i{display:block}
+ header nav a:hover{background:#ffffff10;color:white}
+ header nav a[aria-current]{background:linear-gradient(110deg,var(--accent,#007960),color-mix(in srgb,var(--accent,#007960) 86%,white));box-shadow:0 5px 14px #050f372b;color:white;font-weight:600}
+ .navCount{display:block;margin-left:auto;font-size:12px;color:#d9e5ff;padding:1px 8px;background:#ffffff16;border-radius:8px}
+ .navVersion{display:flex;align-items:center;gap:11px;color:#edf4ff;font-weight:600;margin:auto 0 20px;padding:40px 6px 16px;border-bottom:1px solid #ffffff21}
+ .navVersion small{display:block;color:#acbfdf;font-size:12px;font-weight:400}
+ .navVersion .i{width:23px;height:23px;color:#8daeff}
+ header>.wrap>.flex{justify-content:space-between;gap:4px}
+ header .lang{background:#ffffff0d;border-color:#ffffff19}
+ header .plain,header .lang button{color:#cddbf6}
+ header .lang button[aria-pressed=true]{color:white;background:#ffffff22}
+ header .plain:hover{background:#ffffff14;color:white}
+ .wrap:not(header>.wrap){width:min(1240px,100% - clamp(44px,5.4vw,96px))}
+ .wifi .iconbox{display:flex}
+ #toolsList{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+@media(min-width:1060px) and (max-width:1200px){
+ .wifi .iconbox{display:none}
+ .card{--pad:18px}
+ .hero{padding:22px}
+ .hero h2{font-size:26px}
+ .entry .usage{display:grid;gap:2px}
+}
+@media(max-width:879px){
+ nav{box-shadow:0 -6px 25px #0a29610c}
+ nav a{gap:3px;font-size:11px}
+ nav a .i{height:29px;width:52px;border-radius:15px;padding:4px 15px}
+ nav a[aria-current] .i{background:var(--mint);stroke-width:2.1}
+ .hero{min-height:179px;gap:14px}
+ .hero>svg{top:-6%}
+ .hero dd{font-size:15px}
+ #last{gap:4px}
+ .resources .spark{height:48px}
+}
+@media(max-width:599px){
+ :root{--gap:13px;--pad:17px}
+ .wrap{width:calc(100% - 30px)}
+ .card{border-radius:17px}
+ .hero{padding:19px 18px;min-height:174px}
+ .hero>svg{right:-3%;width:48%;height:90%;top:-2%}
+ .hero h2{font-size:clamp(19px,5.35vw,28px);max-width:63%}
+ .hero .tag{font-size:12px;padding:4px 10px}
+ .hero dl{gap:14px}
+ .hero dl>div+div{padding-left:14px}
+ .hero dt,:root[data-palette] .hero dt{font-size:12px}
+ #last #find{padding:0}
+ #last .plain{height:32px;width:32px}
+ #last>#updated{display:none}
+ #updatedLabel{display:none}
+ #last #refresh{background:var(--paper);border:1px solid var(--line)}
+ #share{padding:8px 9px;gap:6px;min-height:37px}
+ .wifi .iconbox{width:36px;height:36px}
+ .speed{width:50%}
+ .speed+.speed{margin-left:0}
+ .metric{font-size:25px}
+ .speed small{font-size:12px}
+ .plot{height:136px}
+ .tool>summary{font-size:16px}
+ .tool>summary>.iconbox{height:30px;width:30px}
+}
+@media(max-width:370px){
+ :root{--pad:13px}
+ .wrap{width:calc(100% - 20px)}
+ .hero{padding:16px}
+ .hero>svg{right:-5%;width:46%;top:-4%}
+ .hero h2{font-size:18px}
+ .hero dl{gap:10px}
+ .hero dl>div+div{padding-left:10px}
+ .hero dd{font-size:13px}
+ .metric{font-size:21px}
+ .speed small{font-size:11px}
+ .tool>summary{font-size:15px;gap:7px}
+ .tool>summary>.iconbox{height:26px;width:26px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -364,11 +624,18 @@ footer .link{font-size:13px}
     <a class="brand" href="#overview"><i data-icon="brand"></i>RouterBox S3</a>
     <nav>
       <a href="#overview"><i data-icon="grid"></i><span data-en="Overview">Обзор</span></a>
-      <a href="#clients"><i data-icon="clients"></i><span data-en="Clients">Клиенты</span></a>
+      <a href="#clients"><i data-icon="clients"></i><span data-en="Clients">Клиенты</span><span id="navCount" class="navCount" hidden></span></a>
       <a href="#network"><i data-icon="sliders"></i><span data-en="Network">Сеть</span></a>
       <a href="#system"><i data-icon="activity"></i><span data-en="System">Система</span></a>
-      <a href="#tools"><i data-icon="grid"></i><span data-en="Tools">Ещё</span></a>
+      <a href="#tools"><i data-icon="tools"></i><span data-en="Tools">Ещё</span></a>
     </nav>
+    <div class="quickNav">
+      <b data-en="Quick access">Быстрый доступ</b>
+      <button data-quick="usage"><i data-icon="activity"></i><span data-en="Data usage">Трафик</span></button>
+      <button data-quick="guest"><i data-icon="wifi"></i><span data-en="Guest Wi-Fi">Гостевой Wi-Fi</span></button>
+      <button data-quick="diagnostics"><i data-icon="wan"></i><span data-en="Diagnostics">Диагностика</span></button>
+    </div>
+    <div class="navVersion"><i data-icon="cpu"></i><div>ESP32-S3<small id="navBuild"></small></div></div>
     <div class="flex">
       <div class="lang"><button lang="ru">RU</button><button lang="en">EN</button></div>
       <button class="plain" id="theme" data-title="Тёмная тема|Dark theme"><i data-icon="moon"></i><i data-icon="sun"></i></button>
@@ -387,6 +654,7 @@ footer .link{font-size:13px}
   <div class="row heading">
     <h1 id="title"></h1>
     <div class="flex small" id="last">
+      <button id="find" class="plain" data-title="Поиск и избранное|Search and favourites" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog"><i data-icon="search"></i><span data-en="Search">Поиск</span></button>
       <span id="updatedLabel" data-en="Updated">Обновлено</span>
       <time id="updated">—</time>
       <button id="bell" class="plain" data-title="Центр уведомлений|Notification center" aria-haspopup="dialog" hidden><i data-icon="bell"></i><span id="unread" aria-live="polite" hidden></span></button>
@@ -414,57 +682,75 @@ footer .link{font-size:13px}
     <p id="toolsNote" class="notice" hidden role="status"></p>
     <div id="toolsList" class="stack"></div>
   </section>
+  <div id="shortcuts" class="flex wrapline" hidden></div>
   <section class="grid" data-page="overview">
     <div class="card hero">
       <!-- Router illustration. Local coordinates for each visible face. -->
       <svg viewBox="0 0 340 210" aria-hidden="true">
         <defs>
+          <linearGradient id="stream" x1="0" x2="1" y1="0" y2="0">
+            <stop stop-color="#7acfff" stop-opacity="0"/><stop offset=".47" stop-color="#7acfff" stop-opacity=".5"/><stop offset="1" stop-color="#c3ecff" stop-opacity=".15"/>
+          </linearGradient>
+          <linearGradient id="rbShell" x2=".7" y2=".6">
+            <stop stop-color="#4b68b4"/><stop offset=".7" stop-color="#a1beff"/><stop offset="1" stop-color="#b8dcff"/>
+          </linearGradient>
+          <radialGradient id="underGlow"><stop stop-color="#8adfff" stop-opacity=".8"/><stop offset="1" stop-color="#3db4ff" stop-opacity="0"/></radialGradient>
+          <path id="wave" d="M-290 88C-150 4 -96 201 69 129S250 211 421 70" stroke="url(#stream)" stroke-width=".8" fill="none"/>
+          <g id="waveGroup"><use href="#wave"/><use href="#wave" y="4"/><use href="#wave" y="8"/><use href="#wave" y="12"/></g>
+        </defs>
+        <g opacity=".45" transform="rotate(-8 125 105)">
+          <use href="#waveGroup"/><use href="#waveGroup" y="16"/><use href="#waveGroup" y="32"/>
+        </g>
+        <ellipse cx="164" cy="155" rx="196" ry="75" fill="url(#underGlow)"/>
+        <g transform="translate(-4 4) scale(.98)">
+        <defs>
           <linearGradient id="top" x2="1" y2="1">
-            <stop stop-color="#b6e4da"/><stop offset=".45" stop-color="#f4fffc"/><stop offset="1" stop-color="#c5e7e0"/>
+            <stop stop-color="#d2e1ff"/><stop offset=".45" stop-color="#ffffff"/><stop offset="1" stop-color="#deeaff"/>
           </linearGradient>
           <linearGradient id="side">
-            <stop stop-color="#73aca6"/><stop offset=".93" stop-color="#bee2dc"/><stop offset="1" stop-color="#a9d9d1"/>
+            <stop stop-color="#94ade6"/><stop offset=".93" stop-color="#eef4ff"/><stop offset="1" stop-color="#cbdbff"/>
           </linearGradient>
           <linearGradient id="aerial">
-            <stop stop-color="#afd7d1"/><stop offset=".5" stop-color="#f0fffb"/><stop offset="1" stop-color="#86bbb6"/>
+            <stop stop-color="#a6c4ff"/><stop offset=".5" stop-color="#ffffff"/><stop offset="1" stop-color="#8aa8e8"/>
           </linearGradient>
           <g id="mast">
-            <rect x="-5" y="-7" width="10" height="15" rx="3" fill="#428582"/>
+            <rect x="-5" y="-7" width="10" height="15" rx="3" fill="#657ec5"/>
             <path d="M-7 -10 L-5 -67 Q0 -71 5 -67 L7 -10 Q0 -6 -7 -10" fill="url(#aerial)"/>
             <rect x="-7" y="-11" width="14" height="12" rx="4" fill="url(#aerial)"/>
           </g>
         </defs>
-        <g fill="none" stroke="#7ce6cd" opacity=".22">
+        <g fill="none" stroke="#c4e9ff" opacity=".32">
           <ellipse cx="166" cy="135" rx="195" ry="82"/>
           <ellipse cx="166" cy="135" rx="165" ry="70" stroke-dasharray="3 5"/>
           <ellipse cx="166" cy="135" rx="143" ry="60"/>
           <path d="M-52 115H5l72 31m-146-45H16l66 28m150-5 54-23h99m-144 33 53-23h89M19 185l87-39m187 43-88-39"/>
         </g>
-        <g fill="#83f3cf">
+        <g fill="#ccf3ff">
           <circle cx="15" cy="101" r="2.6" opacity=".25"/><circle cx="292" cy="111" r="2.6"/>
           <circle cx="53" cy="170" r="2.6"/><circle cx="292" cy="189" r="2.6"/>
         </g>
-        <ellipse cx="166" cy="148" rx="120" ry="47" fill="#022f2a" opacity=".35"/>
-        <ellipse cx="166" cy="146" rx="106" ry="40" fill="#002a26" opacity=".5"/>
-        <path d="M59 110v26q0 7 10 11l114 46q10 4 20-1l75-37q8-4 8-11v-27z" fill="#18453f"/>
-        <path d="M55 98v34q0 7 10 11l118 47q10 4 20-1l79-38q8-4 8-11v-29z" fill="#488b87"/>
+        <ellipse cx="166" cy="148" rx="120" ry="47" fill="#111d74" opacity=".35"/>
+        <ellipse cx="166" cy="146" rx="106" ry="40" fill="#101d62" opacity=".5"/>
+        <path d="M59 110v26q0 7 10 11l114 46q10 4 20-1l75-37q8-4 8-11v-27z" fill="#172f80"/>
+        <path d="M55 98v34q0 7 10 11l118 47q10 4 20-1l79-38q8-4 8-11v-29z" fill="url(#rbShell)"/>
         <path d="M55 98v34q0 7 10 11l118 47q6 2 11 2v-40Z" fill="url(#side)"/>
-        <rect x="0" y="0" width="142" height="115" rx="16" transform="matrix(1 .4 -.86 .42 150 54)" fill="url(#top)" stroke="#dcfff9" stroke-width="2"/>
+        <rect x="0" y="0" width="142" height="115" rx="16" transform="matrix(1 .4 -.86 .42 150 54)" fill="url(#top)" stroke="#f5fbff" stroke-width="2"/>
         <use href="#mast" transform="translate(156 67) rotate(-8) scale(1 .81)"/>
         <use href="#mast" transform="translate(258 107) rotate(8) scale(1 .81)"/>
         <g transform="matrix(1 .4 -.86 .42 150 54)">
-          <path d="M47 52q24-20 48 0 M55 61q16-14 32 0 M64 70q7-6 14 0" fill="none" stroke="#458b82" stroke-width="5" stroke-linecap="round"/>
-          <circle cx="71" cy="78" r="3" fill="#458b82"/>
+          <path d="M47 52q24-20 48 0 M55 61q16-14 32 0 M64 70q7-6 14 0" fill="none" stroke="#4261cf" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="71" cy="78" r="3" fill="#4261cf"/>
         </g>
         <g transform="matrix(1 .4 0 1 66 110)">
-          <rect width="117" height="24" rx="6" fill="#244d4c"/>
-          <rect x="2" y="2" width="113" height="20" rx="5" fill="#113c37"/>
-          <g fill="#55ffbd">
+          <rect width="117" height="24" rx="6" fill="#435d9d"/>
+          <rect x="2" y="2" width="113" height="20" rx="5" fill="#142859"/>
+          <g class="led" fill="#55ffbd">
             <circle cx="15" cy="12" r="2.7"/><circle cx="26" cy="12" r="2.7"/><circle cx="37" cy="12" r="2.7"/>
           </g>
-          <path d="M59 7v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10" stroke="#55928c" stroke-width="2" stroke-linecap="round"/>
+          <path d="M59 7v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10m5-10v10" stroke="#6880b0" stroke-width="2" stroke-linecap="round"/>
         </g>
-        <path d="M207 165v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15" stroke="#225a57" stroke-width="3" stroke-linecap="round"/>
+        <path d="M207 165v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15m6-18v15" stroke="#3c5795" stroke-width="3" stroke-linecap="round"/>
+        </g>
       </svg>
       <span class="tag"><span class="dot"></span><span id="mode">—</span></span>
       <h2 id="health">…</h2>
@@ -487,8 +773,14 @@ footer .link{font-size:13px}
     </div>
     <div class="card">
       <div class="row">
-        <h2 data-en="Traffic">Трафик</h2>
-        <div class="flex small"><i data-icon="clock"></i><span id="period">—</span></div>
+        <h2 data-topic="speed"><span data-en="Traffic">Трафик</span></h2>
+        <div class="flex small">
+          <span id="period">—</span>
+          <div class="zoom flex">
+            <button class="plain" id="zoomOut" data-title="Отдалить график|Zoom out" disabled><i data-icon="minus"></i></button>
+            <button class="plain" id="zoomIn" data-title="Приблизить график|Zoom in" disabled><i data-icon="plus"></i></button>
+          </div>
+        </div>
       </div>
       <div class="totals">
         <div class="speed">
@@ -510,7 +802,9 @@ footer .link{font-size:13px}
       </div>
     </div>
     <div class="card resources">
-      <h2 data-en="System resources">Ресурсы системы</h2>
+      <div class="row wrapline"><h2 data-topic="resources"><span data-en="System resources">Ресурсы системы</span></h2>
+        <button id="healthDetail" hidden data-title="Память и связь|Memory and connection"><span data-en="Details">Подробнее</span><i data-icon="right"></i></button>
+      </div>
       <div class="resource">
         <div><div class="flex small"><i data-icon="cpu"></i><span data-en="CPU">Процессор</span></div><strong class="metric" id="cpu">—</strong></div>
         <div class="spark" id="cpuPlot"></div>
@@ -527,7 +821,7 @@ footer .link{font-size:13px}
     </div>
     <div class="card stack" id="quality" hidden>
       <div class="row wrapline">
-        <h2 data-en="Link quality">Качество связи</h2>
+        <h2 data-topic="quality"><span data-en="Link quality">Качество связи</span></h2>
         <a href="#network" class="link flex"><span id="smartState"></span><i data-icon="right"></i></a>
       </div>
       <table class="table">
@@ -540,7 +834,7 @@ footer .link{font-size:13px}
       <small data-en="TCP latency and ICMP packet loss to the gateway cover up to 12 samples each. Stability covers one minute.">Задержка TCP и потери пакетов ICMP до шлюза рассчитаны по последним 12 замерам. Стабильность показана за минуту.</small>
     </div>
     <div class="card" id="mobile" hidden>
-      <h2 class="flex"><i data-icon="signal"></i><span data-en="Mobile data">Мобильный трафик</span></h2>
+      <h2 class="flex" data-topic="mobile"><i data-icon="signal"></i><span data-en="Mobile data">Мобильный трафик</span></h2>
       <div class="small" id="billingLabel" data-en="This month, in both directions">За месяц в обе стороны</div>
       <div class="row"><b class="metric" id="mobileUsed"></b><b id="mobilePercent" class="small"></b></div>
       <div class="meter" hidden><span></span></div>
@@ -549,7 +843,7 @@ footer .link{font-size:13px}
     </div>
     <div id="usage" class="card stack wide" hidden>
       <div class="stack">
-        <div class="row wrapline"><h2 data-en="Data usage">Расход трафика</h2>
+        <div class="row wrapline"><h2 data-topic="usage"><span data-en="Data usage">Расход трафика</span></h2>
           <button id="csv" class="btn soft" data-title="Выгрузить трафик по дням|Download daily traffic"><i data-icon="down"></i>CSV</button>
         </div>
         <table class="table">
@@ -577,6 +871,33 @@ footer .link{font-size:13px}
         </div>
         <small id="noDaily"></small>
       </div>
+      <details id="comparison" class="wide" hidden>
+        <summary data-en="Compare periods">Сравнить периоды</summary>
+        <div class="stack">
+          <div id="compareRanges">
+            <label><span data-en="Period length">Длина периода</span>
+              <select id="duration">
+                <option value="1" data-en="1 day">1 день</option>
+                <option value="3" data-en="3 days">3 дня</option>
+                <option value="7" data-en="7 days" selected>7 дней</option>
+                <option value="14" data-en="14 days">14 дней</option>
+              </select>
+            </label>
+            <label class="tx"><span data-en="A ends on">Конец A</span><select id="earlier"></select></label>
+            <label class="rx"><span data-en="B ends on">Конец B</span><select id="later"></select></label>
+          </div>
+          <small id="compareNote" role="status" hidden></small>
+          <div id="comparisonData" class="stack" aria-live="polite">
+            <div class="pair">
+              <div class="compareTile tx" id="rangeA"><strong></strong><b></b><small></small></div>
+              <div class="compareTile rx" id="rangeB"><strong></strong><b></b><small></small></div>
+            </div>
+            <div id="compareBars" aria-hidden="true"></div>
+            <div class="row wrapline"><span data-en="Total change from A to B">Изменение от A к B</span><b id="change"></b></div>
+            <small data-en="Bars show each day’s download plus upload. Today’s totals can still change.">Столбцы показывают сумму загрузки и отдачи за день. Итоги текущего дня ещё меняются.</small>
+          </div>
+        </div>
+      </details>
     </div>
     <div class="card wide">
       <div class="row">
@@ -586,11 +907,12 @@ footer .link{font-size:13px}
       <div class="list" id="sample"></div>
     </div>
     <details id="widgets" class="card wide">
-      <summary data-en="Customize overview">Настроить обзор</summary>
+      <summary data-topic="widgets"><span data-en="Customize overview">Настроить обзор</span></summary>
       <div class="stack">
         <div class="row wrapline">
           <label class="row"><span data-en="Color theme">Цветовая тема</span>
             <select id="palette">
+              <option value="indigo" data-en="Indigo">Индиго</option>
               <option value="mint" data-en="Mint">Мята</option>
               <option value="ocean" data-en="Ocean">Океан</option>
               <option value="berry" data-en="Berry">Ягода</option>
@@ -618,13 +940,13 @@ footer .link{font-size:13px}
   <section class="stack" data-page="clients" hidden>
     <div class="card">
       <div class="row wrapline">
-        <h2 class="flex"><span data-en="Connected">В сети</span><span class="badge" id="online">—</span></h2>
+        <h2 class="flex" data-topic="clients"><span data-en="Connected">В сети</span><span class="badge" id="online">—</span></h2>
         <button id="newPolicy" class="btn soft" disabled><i data-icon="plus"></i><span data-en="Add by MAC">Добавить по MAC</span></button>
       </div>
       <div class="list" id="connected"></div>
     </div>
     <div class="card" id="offlineCard" hidden>
-      <h2 data-en="Rules for offline clients">Правила для отключённых устройств</h2>
+      <h2 data-topic="offline"><span data-en="Rules for offline clients">Правила для отключённых устройств</span></h2>
       <div id="offline" class="list"></div>
     </div>
     <div class="row wrapline small"><span id="policyCount"></span><a class="link" href="/mappings" data-en="DHCP and port mappings">DHCP и проброс портов</a></div>
@@ -633,7 +955,7 @@ footer .link{font-size:13px}
     <fieldset id="settings" class="grid" disabled>
       <div class="stack">
         <div class="card stack">
-          <h2 class="flex"><i data-icon="wan"></i><span data-en="Internet connection">Подключение к интернету</span></h2>
+          <h2 class="flex" data-topic="wan"><i data-icon="wan"></i><span data-en="Internet connection">Подключение к интернету</span></h2>
           <label><span data-en="Primary connection">Основной канал</span>
             <select id="primary" name="mode">
               <option value="eth">Ethernet · W5500</option><option value="wifi">Wi-Fi</option>
@@ -666,7 +988,7 @@ footer .link{font-size:13px}
           <a class="link" href="/config" data-en="Main access point and IP settings">Домашняя точка доступа и IP-адреса</a>
         </div>
         <div class="card stack">
-          <h2 class="flex"><i data-icon="signal"></i><span data-en="USB modem">USB-модем</span></h2>
+          <h2 class="flex" data-topic="usb"><i data-icon="signal"></i><span data-en="USB modem">USB-модем</span></h2>
           <label>APN · PPP<input name="apn" maxlength="63" pattern="[a-zA-Z0-9.\-]*" placeholder="internet" spellcheck="false" autocapitalize="off">
             <small data-en="Use the APN from your carrier. Allowed characters are A–Z, a–z, digits, periods and hyphens.">Укажите APN оператора. Допустимы латинские буквы, цифры, точки и дефисы.</small>
           </label>
@@ -677,7 +999,7 @@ footer .link{font-size:13px}
           </label>
         </div>
         <div class="card stack">
-          <h2 class="flex"><i data-icon="clock"></i><span data-en="Router clock">Время роутера</span></h2>
+          <h2 class="flex" data-topic="clock"><i data-icon="clock"></i><span data-en="Router clock">Время роутера</span></h2>
           <label><span data-en="Time zone (POSIX)">Часовой пояс (POSIX)</span>
             <input name="tz" maxlength="63" data-bytes="63" placeholder="MSK-3" spellcheck="false" pattern="[ -~]*">
             <small data-en="Schedules and quotas follow router time. For example, MSK-3 means UTC+3.">Расписание и лимиты зависят от времени роутера. Например, MSK-3 означает UTC+3.</small>
@@ -692,7 +1014,7 @@ footer .link{font-size:13px}
         </div>
         <div class="card stack" id="channels" hidden>
           <div class="row wrapline">
-            <h2 class="flex"><i data-icon="signal"></i><span data-en="Wi-Fi channels">Каналы Wi-Fi</span></h2>
+            <h2 class="flex" data-topic="channels"><i data-icon="signal"></i><span data-en="Wi-Fi channels">Каналы Wi-Fi</span></h2>
             <button type="button" class="btn soft" id="scan"><i data-icon="refresh"></i><span data-en="Scan">Сканировать</span></button>
           </div>
           <small data-en="Find a quieter channel for your 2.4 GHz network. With a Wi-Fi uplink, the router follows that network’s channel.">Проверьте загруженность каналов 2,4 ГГц. При подключении к интернету по Wi-Fi роутер использует канал внешней сети.</small>
@@ -703,7 +1025,7 @@ footer .link{font-size:13px}
       </div>
       <div class="stack">
         <div class="card stack">
-          <h2 class="flex"><i data-icon="wifi"></i><span data-en="Guest Wi-Fi">Гостевой Wi-Fi</span></h2>
+          <h2 class="flex" data-topic="guest"><i data-icon="wifi"></i><span data-en="Guest Wi-Fi">Гостевой Wi-Fi</span></h2>
           <label class="row"><span data-en="Start guest mode after saving">Включить гостевой режим после сохранения</span><input name="guest" type="checkbox"></label>
           <p class="small" data-en="Guest Wi-Fi replaces your home network for one device. It has no access to the LAN or admin panel. Home Wi-Fi returns when the timer expires or the router restarts. Save other changes separately.">Гостевой Wi-Fi временно заменит домашнюю сеть. Подключиться сможет одно устройство без доступа к локальной сети и панели управления. Домашняя сеть вернётся по таймеру или после перезагрузки. Сохраните другие изменения отдельно.</p>
           <label><span data-en="Guest network name (SSID)">Имя гостевой сети (SSID)</span>
@@ -719,7 +1041,7 @@ footer .link{font-size:13px}
           <button type="button" id="guestQR" class="btn soft"><i data-icon="qr"></i><span data-en="Preview guest QR code">Показать гостевой QR-код</span></button>
         </div>
         <div class="card stack">
-          <h2 class="flex"><i data-icon="filter"></i><span data-en="DNS filtering">DNS-фильтр</span></h2>
+          <h2 class="flex" data-topic="filter"><i data-icon="filter"></i><span data-en="DNS filtering">DNS-фильтр</span></h2>
           <label class="row"><span data-en="Block ads and listed domains">Блокировать рекламу и домены из списка</span><input name="adblock" type="checkbox"></label>
           <label><span data-en="Additional domains">Дополнительные домены</span>
             <textarea name="domains" rows="4" maxlength="1024" spellcheck="false" autocapitalize="off" data-bytes="1024" placeholder="ads.example.org"></textarea>
@@ -727,7 +1049,7 @@ footer .link{font-size:13px}
           </label>
         </div>
         <div class="card stack" id="telegram" hidden>
-          <h2 class="flex"><i data-icon="bell"></i><span data-en="Telegram alerts">Уведомления в Telegram</span></h2>
+          <h2 class="flex" data-topic="alerts"><i data-icon="bell"></i><span data-en="Telegram alerts">Уведомления в Telegram</span></h2>
           <label class="row"><span data-en="Send router alerts">Отправлять уведомления</span><input name="telegramEnabled" type="checkbox"></label>
           <p id="telegramStatus" class="small"></p>
           <fieldset class="stack private" id="telegramFields">
@@ -754,7 +1076,7 @@ footer .link{font-size:13px}
   <section class="grid system" data-page="system" hidden>
     <div class="card stack">
       <div class="row wrapline">
-        <h2 class="flex"><i data-icon="activity"></i><span data-en="Diagnostics">Диагностика</span></h2>
+        <h2 class="flex" data-topic="diagnostics"><i data-icon="activity"></i><span data-en="Diagnostics">Диагностика</span></h2>
         <button class="btn soft" id="diagnose" disabled><i data-icon="refresh"></i><span data-en="Run checks">Проверить</span></button>
       </div>
       <dl class="checks">
@@ -767,7 +1089,7 @@ footer .link{font-size:13px}
       </dl>
     </div>
     <div class="card stack">
-      <h2 class="flex"><i data-icon="signal"></i><span data-en="Mobile network">Мобильная сеть</span></h2>
+      <h2 class="flex" data-topic="signal"><i data-icon="signal"></i><span data-en="Mobile network">Мобильная сеть</span></h2>
       <dl class="checks">
         <div class="row"><dt data-en="Carrier">Оператор</dt><dd id="operator">—</dd></div>
         <div class="row"><dt data-en="Network">Тип сети</dt><dd id="network">—</dd></div>
@@ -777,7 +1099,7 @@ footer .link{font-size:13px}
       <button class="btn" id="restartModem" disabled><i data-icon="refresh"></i><span data-en="Restart modem">Перезапустить модем</span></button>
     </div>
     <div class="card stack">
-      <h2 class="flex"><i data-icon="cpu"></i><span data-en="Firmware and time">Прошивка и время</span></h2>
+      <h2 class="flex" data-topic="firmware"><i data-icon="cpu"></i><span data-en="Firmware and time">Прошивка и время</span></h2>
       <dl class="checks">
         <div class="row"><dt data-en="Version">Версия</dt><dd id="version">—</dd></div>
         <div class="row"><dt data-en="OTA trial">Проверка OTA</dt><dd id="ota">—</dd></div>
@@ -793,12 +1115,12 @@ footer .link{font-size:13px}
       <a class="link" href="/config" data-en="Firmware update and backup">Обновление прошивки и резервная копия</a>
     </div>
     <div class="card stack" id="log" hidden>
-      <h2 class="flex"><i data-icon="clock"></i><span data-en="Outages and link changes">Журнал сбоев и переключений</span></h2>
+      <h2 class="flex" data-topic="outages"><i data-icon="clock"></i><span data-en="Outages and link changes">Журнал сбоев и переключений</span></h2>
       <div id="outages" class="timeline"></div>
       <small data-en="Times are shown in this device’s time zone.">Время событий показано в часовом поясе этого устройства.</small>
     </div>
     <div class="card stack">
-      <h2 class="flex"><i data-icon="sliders"></i><span data-en="Advanced settings">Расширенные настройки</span></h2>
+      <h2 class="flex" data-topic="advanced"><i data-icon="sliders"></i><span data-en="Advanced settings">Расширенные настройки</span></h2>
       <button class="btn soft" id="setup" hidden disabled data-en="Setup wizard">Мастер настройки</button>
       <p class="small" id="demoSettings" hidden data-en="The simulator includes the main dashboard. Firmware tools and advanced settings require a real router.">В симуляторе доступна основная панель. Для работы с прошивкой и расширенными настройками нужен роутер.</p>
       <a class="row quick" href="/status"><span data-en="Local connection status">Состояние сети для гостей</span><i data-icon="right"></i></a>
@@ -809,7 +1131,7 @@ footer .link{font-size:13px}
       <a class="row quick" href="/vpn">VPN<i data-icon="right"></i></a>
     </div>
     <div class="card stack">
-      <h2 class="flex"><i data-icon="brand"></i><span data-en="RouterBox S3 app">Приложение RouterBox S3</span></h2>
+      <h2 class="flex" data-topic="install"><i data-icon="brand"></i><span data-en="RouterBox S3 app">Приложение RouterBox S3</span></h2>
       <p id="installInfo" class="small" data-en="Open the browser menu and choose Install app or Add to Home Screen. On iOS open the Share menu.">В меню браузера выберите «Установить приложение» или «На главный экран». В iOS откройте меню «Поделиться».</p>
       <p id="insecure" class="notice" data-en="Installation requires HTTPS. On HTTP you can bookmark this page.">Для установки нужен HTTPS. На HTTP можно сохранить страницу в закладках.</p>
       <button class="btn soft" id="installApp" hidden data-en="Install app">Установить приложение</button>
@@ -818,6 +1140,29 @@ footer .link{font-size:13px}
   <footer class="row small"><span>RouterBox S3 <span id="build"></span></span><a href="/" class="link" data-en="Admin panel">Панель управления</a></footer>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="finder" aria-labelledby="findHeading">
+  <div class="stack">
+    <div class="row">
+      <h2 id="findHeading" data-en="Search and favourites">Поиск и избранное</h2>
+      <button class="plain close" data-title="Закрыть|Close"><i data-icon="close"></i></button>
+    </div>
+    <input type="search" id="query" data-title="Найти настройку или инструмент|Find a setting or tool" maxlength="90" autofocus autocomplete="off" spellcheck="false">
+    <small data-en="Star sections for quick access in this browser.">Нажмите звезду, чтобы закрепить раздел в этом браузере.</small>
+    <small id="indexNote" role="status" hidden></small>
+    <div id="results"></div>
+    <p id="emptySearch" role="status" class="empty" data-en="No matching sections" hidden>Разделы не найдены</p>
+  </div>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="stack">
+    <div class="row">
+      <h2 id="guideTitle"></h2>
+      <button class="plain close" data-title="Закрыть|Close"><i data-icon="close"></i></button>
+    </div>
+    <p id="guideText"></p>
+    <button id="pinTopic" class="btn"><i data-icon="star"></i><span></span></button>
+  </div>
+</dialog>
 <dialog id="notifications" aria-labelledby="noticeHeading">
   <div class="stack">
     <div class="row">
@@ -934,10 +1279,15 @@ const $ = selector => document.querySelector(selector);
 const all = selector => Array.from(document.querySelectorAll(selector));
 const text = (id,value) => { document.getElementById(id).textContent = value === '' || value == null ? '—' : value; };
 const icons = {
+  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
+  help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1.2 1-2 1-2 2.8m0 3h.01',
+  star:'M12 2l3 6.3 7 1-5 5 1.2 6.9L12 18l-6.2 3.2L7 14.3l-5-5 7-1z',
+  minus:'M4 12h16',
   moon:'M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z',
   sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2',
   bell:'M18 9A6 6 0 0 0 6 9c0 5-2 6-3 8h18c-1-2-3-3-3-8M9 20q3 4 6 0M12 2v1',
   brand:'M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
+  tools:'M5 13h.01M12 13h.01M19 13h.01M4 13a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 13a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 13a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   clients:'M15 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3M6 21h6m-3-4v4M15 9h7v12h-7zM18 18h1',
   sliders:'M3 6h3m4 0h11M3 18h3m4 0h11M3 12h11m4 0h3M6 4h4v4H6zM14 10h4v4h-4zM6 16h4v4H6z',
@@ -984,11 +1334,219 @@ const pages = {
   network:['Настройки сети','Network settings'], system:['Система','System'],
   tools:['Инструменты','Tools']
 };
+// Keep the search index local and restricted to built-in copy. Never index
+// form values, client names, service responses or generated tool content.
+const tips={
+  speed:['Приблизьте последние замеры кнопкой «+». Нажмите на кривую, чтобы увидеть скорость в обе стороны.','Use + to zoom in on recent samples. Touch the plot to inspect download and upload speed.','трафик скорость график zoom rate'],
+  resources:['Если свободная память постоянно убывает, проверьте её историю в разделе «Память и связь».','If free memory keeps falling, check its history under Memory and connection.','RAM CPU температура'],
+  quality:['Если растут задержка или потери, сравните основной и резервный каналы. Прочерк означает отсутствие замеров.','When latency or loss rises, compare the primary and backup links. A dash means there are no measurements.','ping пинг'],
+  mobile:['Счётчик учитывает оба направления. Сверьте день обновления пакета с тарифом оператора.','Usage includes both directions. Check your renewal day against the carrier’s plan.','тариф SIM forecast прогноз'],
+  usage:['Сравните два периода одинаковой длины. Выберите последние дни A и B включительно. Пропущенные дни нельзя считать нулевыми.','Compare two equal periods. Select the last day of each, inclusive. Missing days are unknown.','csv сравнение статистика история traffic history'],
+  widgets:['Отключите ненужные виджеты. Для возврата из простого режима нажмите «Все функции».','Hide unused widgets. Choose Full dashboard to leave simple mode.','палитра тема theme'],
+  clients:['Выберите устройство, чтобы ограничить скорость, задать квоту или расписание. Правило привязано к MAC-адресу.','Select a client to set a speed limit, quota or schedule. Rules use its MAC address.','блокировка клиент устройства policy'],
+  offline:['Правило действует при повторном подключении с тем же MAC. Откройте его для изменения или удаления.','Rules resume when the same MAC reconnects. Open a rule to edit or delete it.'],
+  wan:['Для резерва выберите Ethernet основным каналом и укажите режим USB-модема. После смены сети заново откройте панель.','To use a backup, select Ethernet as primary and choose a USB modem mode. Reopen the dashboard after changing networks.','WAN PPP ECM RNDIS W5500'],
+  usb:['Уточните APN для PPP у оператора. Лимит в МиБ задаёт пороги предупреждений о расходе трафика.','Ask the carrier for its PPP APN. The MiB allowance sets traffic warning thresholds.','APN watchdog'],
+  clock:['Для UTC+3 введите MSK-3. Проверьте синхронизацию в разделе «Система» перед настройкой расписания.','For UTC+3 enter MSK-3. Verify clock sync under System before setting a schedule.','NTP timezone'],
+  channels:['Запустите сканирование и проверьте рекомендацию для 2,4 ГГц. При подключении через Wi-Fi канал задаёт внешняя сеть.','Scan for a recommended 2.4 GHz channel. A Wi-Fi uplink determines its own channel.','scan'],
+  guest:['Подготовьте гостевой QR-код до включения режима. Домашняя сеть вернётся по таймеру или при перезапуске.','Prepare the guest QR code before enabling this mode. The home network returns on timeout or restart.','гости'],
+  filter:['Введите по одному домену в строке без https и пути. Клиент с собственным DNS может обойти фильтр.','Enter one bare domain per line. Devices using their own DNS may bypass filtering.','ads adblock реклама'],
+  alerts:['Задайте пароль администратора. Для проверки Telegram убедитесь, что часы синхронизированы и бот может писать в чат.','Set an admin password. For Telegram, check clock sync and make sure the bot can post in the chat.','bot'],
+  diagnostics:['Начните со шлюза. Если он доступен, а DNS нет, проверьте настройки DNS и время роутера.','Check the gateway first. If it works but DNS fails, check DNS settings and router time.','ping dns'],
+  signal:['Чем ближе отрицательное значение дБм к нулю, тем сильнее сигнал. При перезапуске модема связь прервётся.','A negative dBm value closer to zero indicates stronger signal. Restarting the modem interrupts service.','RSSI LTE'],
+  firmware:['Проверка обновлений требует верного времени. Не отключайте питание во время установки и проверки OTA.','Update checks require accurate time. Keep power connected during OTA installation and testing.','версия'],
+  outages:['Сопоставьте начало сбоя со сменой канала. Журнал использует часовой пояс браузера.','Match outage times to link changes. The log uses the browser’s time zone.','log журнал'],
+  advanced:['Перед сменой адреса точки доступа сохраните настройки и запишите новый адрес панели.','Back up settings and note the new dashboard address before changing the access point IP.','VPN firewall'],
+  install:['Для установки откройте панель по HTTPS. В iOS используйте меню «Поделиться».','Open the dashboard over HTTPS to install. On iOS use the Share menu.','PWA'],
+  'tool-system':['Выберите устройство на карте сети, чтобы дать ему имя или приоритет. Смена MAC создаёт другую запись.','Select a device on the network map to assign a name or priority. Changing its MAC creates a different entry.','карта календарь история подключений приоритет трафик calendar history 4G'],
+  'tool-modem':['Проверьте поддержку AT-команд перед запросом баланса или SMS. Оператор может взимать плату.','Check AT command support before balance or SMS requests. Carrier charges may apply.','USSD RSRP SINR band диапазоны'],
+  'tool-network':['Перед включением DNS-over-HTTPS проверьте часы. Если защищённый сервер недоступен, запросы DNS завершатся ошибкой.','Check the clock before enabling DNS-over-HTTPS. DNS requests fail when the secure server is unreachable.','DoH DuckDNS DDNS Wake-on-LAN WOL родительский контроль parental controls Cloudflare Quad9'],
+  'tool-routes':['Выберите сохранённый туннель и проверьте список устройств перед применением VPN.','Choose a saved tunnel and check the device list before applying VPN settings.','WireGuard AmneziaWG tunnel SSID'],
+  'tool-telegram':['Давайте права только доверенным ID. Если бот не отвечает, проверьте часы и подключение к интернету.','Grant access only to trusted IDs. If the bot is silent, check clock sync and the Internet link.','бот команды bot commands'],
+  'tool-hardware':['Проверьте назначение GPIO и подключение модулей до включения питания.','Check GPIO assignments and module wiring before powering up.','INA219 INA226 RGB RTC TFT SD UPS кнопки питание'],
+  'tool-update':['Перед обновлением сохраните копию настроек и проверьте тег версии. Убедитесь, что есть стабильное питание.','Back up settings and check the release tag before updating. Use stable power.','подпись OTA signature backup restore восстановление'],
+  'tool-access':['Храните резервные коды TOTP отдельно от телефона. Перед включением списка разрешённых IP добавьте свой адрес.','Keep TOTP recovery codes away from your phone. Include your own IP before enabling the allowlist.','HTTPS TLS сертификат сеансы сотрудники пароль наблюдатель ключ сервера token staff sessions observer password certificate fleet'],
+  'tool-rules':['При ограничении доступа через резервный канал укажите MAC всех нужных устройств, включая свой.','When restricting the backup link, include the MAC of every device you need, including your own.','временный пароль гостевая скорость 4G guest temporary password'],
+  'tool-maintenance':['Проверьте результаты диагностики запуска перед восстановлением локальной копии.','Review startup diagnostics before restoring a local backup.','поиск неполадок ночная установка обновление billing day troubleshooting night installation'],
+  'tool-health':['Сравните минимум свободной памяти и заполнение NAT под нагрузкой. Проверка скорости расходует трафик.','Compare minimum free memory and NAT usage under load. Speed tests consume data.','RAM PSRAM DNS jitter speed latency стабильность скорость задержка сброс'],
+  'tool-radio':['Сверьте тариф и счётчики каждой SIM с данными оператора. Проверьте поддержку модемом перед переключением.','Check each SIM plan and usage against carrier records. Verify modem support before switching.','LTE-A CA оператор соты баланс cell carrier roaming USSD SMS'],
+  'tool-family':['Проверьте часы роутера и MAC-адреса детей перед применением семейного расписания.','Check the router clock and children’s MAC addresses before applying a family schedule.','ваучер дети группы родительский контроль лимит vouchers groups parental controls quota'],
+  'tool-sensors':['Перед подключением сверьте выводы платы и напряжение датчиков. Обесточьте плату для монтажа.','Check board pins and sensor voltage. Disconnect power before wiring.','GPS ГЛОНАСС GLONASS BLE ESP-NOW Modbus RS-485 батарея контакты GPIO']
+};
+const topics=new Map();
+const normalize=label=>label.toLowerCase().replace(/ё/g,'е').replace(/[\s/–‑-]+/g,' ').trim();
+let pins=new Set(),pendingTopic;
+try {
+  const saved=JSON.parse(localStorage.getItem('router-favourites'));
+  if(Array.isArray(saved)) pins=new Set(saved.filter(key=>typeof key==='string' && Object.hasOwn(tips,key)));
+} catch {}
+function pinLabel(key) {
+  return pins.has(key)?tr('Убрать из избранного','Remove from favourites'):tr('В избранное','Add to favourites');
+}
+function togglePin(key) {
+  if(pins.has(key)) pins.delete(key);
+  else pins.add(key);
+  try {localStorage.setItem('router-favourites',JSON.stringify([...pins]));} catch {}
+  shortcuts();
+}
+function indexTopic(key,topic,labels=[]) {
+  topic.title=normalize(topic.names.join(' '));
+  topic.index=normalize([...topic.names,...pages[topic.page],...tips[key],...labels].join(' '));
+  topics.set(key,topic);
+}
+function labelHelp(button) {
+  button.title=tr('Справка','Help')+' · '+tr(...topics.get(button.dataset.help).names);
+  button.setAttribute('aria-label',button.title);
+}
+function helpButton(key) {
+  const button=document.createElement('button');
+  button.className='plain help';
+  button.type='button';
+  button.dataset.help=key;
+  button.innerHTML=icon('help');
+  labelHelp(button);
+  button.setAttribute('aria-haspopup','dialog');
+  button.onclick=event=>{
+    event.preventDefault();
+    text('guideTitle',tr(...topics.get(key).names));
+    text('guideText',tr(...tips[key]));
+    const pin=$('#pinTopic');
+    const update=()=>{
+      pin.setAttribute('aria-pressed',pins.has(key));
+      pin.querySelector('span').textContent=pinLabel(key);
+    };
+    pin.onclick=()=>{togglePin(key);update();};
+    update();
+    $('#guide').showModal();
+  };
+  return button;
+}
+for(const heading of all('[data-topic]')) {
+  const key=heading.dataset.topic,card=heading.closest('.card'),label=heading.querySelector('[data-en]');
+  const labels=[...card.querySelectorAll('[data-en]')].map(el=>el.textContent+' '+el.dataset.en);
+  indexTopic(key,{card,names:[label.textContent,label.dataset.en],page:heading.closest('[data-page]').dataset.page},labels);
+  heading.append(helpButton(key));
+}
+function openButton(key) {
+  const topic=topics.get(key);
+  const button=document.createElement('button');
+  button.dataset.open=key;
+  button.textContent=tr(...topic.names);
+  button.onclick=()=>{
+    $('#finder').close();
+    pendingTopic=key;
+    if(page!==topic.page) location.hash=topic.page;
+    else if(!topic.name || !toolsReading || toolViews.has(topic.name)) focusTopic();
+  };
+  return button;
+}
+for(const button of all('[data-quick]')) button.onclick=()=>{
+  if(!authRequired && state && !busy && !rebooting) openButton(button.dataset.quick).click();
+};
+$('#healthDetail').onclick=async()=>{
+  if(authRequired || busy || rebooting) return;
+  try {
+    await featureScript();
+    if(!topics.has('tool-health')) throw Error();
+    openButton('tool-health').click();
+  } catch { message(tr('Не удалось загрузить инструменты.','Could not load tools.')); }
+};
+function shortcuts() {
+  const bar=$('#shortcuts');
+  bar.replaceChildren();
+  for(const key of pins) {
+    if(!topics.has(key)) continue;
+    const button=openButton(key);
+    button.className='btn soft';
+    button.insertAdjacentHTML('afterbegin',icon('star'));
+    bar.append(button);
+  }
+  bar.hidden=!bar.childElementCount;
+}
+function focusTopic() {
+  const topic=topics.get(pendingTopic);
+  pendingTopic=null;
+  if(!topic || topic.page!==page || authRequired) return;
+  let card=topic.card || toolViews.get(topic.name)?.details;
+  if(card?.classList.contains('widgetOff')) {
+    message(tr('Включите виджет в настройках обзора.','Enable the widget under Customize overview.'));
+    card=$('#widgets');
+  }
+  if(!card || card.hidden) {
+    message(tr('Раздел сейчас недоступен.','Section unavailable right now.'));
+    return;
+  }
+  if(card.matches('details')) card.open=true;
+  card.tabIndex=-1;
+  card.classList.add('topic');
+  card.focus({preventScroll:true});
+  card.scrollIntoView({block:'start'});
+}
+function results() {
+  const list=$('#results'),words=normalize($('#query').value).split(' ');
+  list.replaceChildren();
+  const matches=[...topics].filter(([,item])=>words.every(word=>item.index.includes(word)));
+  const rank=([key,item])=>Number(pins.has(key))+2*Number(words.every(word=>item.title.includes(word)));
+  matches.sort((a,b)=>rank(b)-rank(a));
+  for(const [key,item] of matches) {
+    const row=document.createElement('div'),open=openButton(key),pin=document.createElement('button');
+    row.className='row';
+    const small=document.createElement('small');
+    small.textContent=tr(...pages[item.page]);
+    open.prepend(small);
+    pin.className='plain';
+    pin.innerHTML=icon('star');
+    pin.dataset.pin=key;
+    const update=()=>{
+      pin.title=pinLabel(key);
+      pin.setAttribute('aria-label',pin.title+' · '+tr(...item.names));
+      pin.setAttribute('aria-pressed',pins.has(key));
+    };
+    pin.onclick=()=>{togglePin(key);update();};
+    update();
+    row.append(open,pin);
+    list.append(row);
+  }
+  $('#emptySearch').hidden=!!list.childElementCount;
+}
+$('#query').oninput=results;
+$('#query').onkeydown=e=>{
+  if(e.key==='Enter' && !e.isComposing) $('#results [data-open]')?.click();
+};
+$('#find').onclick=async()=>{
+  if(authRequired || $('#simple').checked || $('dialog[open]')) return;
+  $('#query').value='';
+  $('#query').placeholder=tr('Например, DNS или VPN','Try DNS or VPN');
+  $('#indexNote').hidden=true;
+  results();
+  $('#results').scrollTop=0;
+  $('#finder').showModal();
+  if(!demo && !state?.adminSet) return;
+  try {
+    await featureScript();
+    shortcuts();
+    if($('#finder').open) results();
+  } catch {
+    text('indexNote',tr('Не удалось загрузить инструменты.','Could not load tools.'));
+    $('#indexNote').hidden=false;
+  }
+};
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey) && e.code==='KeyK' && !authRequired && !$('#simple').checked && !$('dialog[open]')) {
+    e.preventDefault();
+    $('#find').click();
+  }
+});
+
 // Feature panels load only on demand. The public simulator has the same
 // rendering code inline, but cannot send device actions.
 const modules27 = new Map();
 const RB = window.RB = {
-  add:(name,ru,en,mount,sample={}) => modules27.set(name,{ru,en,mount,sample})
+  add:(name,ru,en,mount,sample={}) => {
+    modules27.set(name,{ru,en,mount,sample});
+    const key='tool-'+name;
+    if(tips[key]) indexTopic(key,{name,page:'tools',names:[ru,en]});
+  }
 };
 let toolsLoad, toolsLanguage, toolSignature, toolsReading=false, toolsEpoch=0;
 const toolViews = new Map();
@@ -1007,6 +1565,8 @@ function lockTools() {
   const locked=busy || authRequired || rebooting || state?.updating ||
     state?.trial?.pending || state?.ota==='pending';
   for(const view of toolViews.values()) {
+    const help=view.details.querySelector('.help');
+    if(help) help.disabled=!!locked;
     view.fields.disabled=!!locked || (demo && view.name!=='system');
   }
 }
@@ -1065,7 +1625,14 @@ async function renderTools() {
         details.className='card tool';
         details.dataset.module=name;
         const title=document.createElement('summary');
+        const glyph={network:'wan',system:'cpu',health:'activity',routes:'sliders',family:'clients',hardware:'ram',
+          access:'filter',update:'down',maintenance:'clock',telegram:'bell',modem:'signal',radio:'signal',rules:'filter',sensors:'activity'};
         title.textContent=tr(mod.ru,mod.en);
+        const mark=document.createElement('span');
+        mark.className='iconbox';
+        mark.innerHTML=icon(glyph[name]||'grid');
+        title.prepend(mark);
+        if(topics.has('tool-'+name)) title.prepend(helpButton('tool-'+name));
         const fields=document.createElement('fieldset');
         const box=document.createElement('div');
         box.className='stack';
@@ -1081,6 +1648,7 @@ async function renderTools() {
       toolsLanguage=english; toolSignature=signature;
     }
     for(const view of toolViews.values()) view.update?.(data[view.name]);
+    focusTopic();
     if(demo) all('#toolsList input[type=password]').forEach(input=>input.disabled=true);
     note.hidden=!demo && !state.updating;
     note.textContent=demo ? tr('Демо с тестовыми данными. Команды роутеру отключены.','Sample data. Device commands are disabled.') :
@@ -1113,7 +1681,7 @@ for(const input of widgets) {
 function theme(dark) {
   document.documentElement.classList.toggle('dark',dark);
   $('#theme').setAttribute('aria-pressed',dark);
-  $('meta[name=theme-color]').content = dark ? '#16272c' : '#ffffff';
+  $('meta[name=theme-color]').content = dark ? '#131e36' : '#ffffff';
   if(state && page === 'overview') charts(state.history);
 }
 $('#theme').onclick = () => {
@@ -1177,6 +1745,8 @@ function language(lang) {
     el.title = tr(...el.dataset.title.split('|'));
     el.setAttribute('aria-label',el.title);
   });
+  all('.help').forEach(labelHelp);
+  shortcuts();
   if(!$('#connection').hidden) connectionError();
   if(rebooting) rebootNotice();
   navigate();
@@ -1186,7 +1756,11 @@ all('.lang button').forEach(button => button.onclick = () => {
   language(lang);
   try { localStorage.setItem('router-language',lang); } catch {}
 });
-window.onhashchange = () => { navigate(); window.scrollTo(0,0); };
+window.onhashchange = () => {
+  navigate();
+  window.scrollTo(0,0);
+  if(page!=='tools') focusTopic();
+};
 function message(value) {
   clearTimeout(messageTimer);
   text('toast',value);
@@ -1425,6 +1999,63 @@ function renderNotices() {
   text('unread',unread);
 }
 $('#bell').onclick=()=>{$('#notifications').showModal();renderNotices();};
+// Dates are router calendar keys. UTC arithmetic keeps adjacent days one
+// day apart through changes of DST, local time zone, month or year.
+function compareDays(days) {
+  $('#comparison').hidden=!days.length;
+  if(!days.length) return;
+  const length=Number($('#duration').value);
+  const [a,b]=[$('#earlier'),$('#later')];
+  const dates=days.map(d=>d.date);
+  const signature=[english,length,...dates].join(',');
+  if(a.dataset.signature!==signature) {
+    a.dataset.signature=signature;
+    for(const [i,select] of [a,b].entries()) {
+      const saved=select.value;
+      select.replaceChildren(...dates.map(date=>new Option(dayLabel(date)+tr('.','/')+String(date).slice(0,4),date)));
+      select.value=dates.includes(+saved) && select.dataset.length===String(length) ?
+        saved : dates[i ? dates.length-1 : Math.max(0,dates.length-1-length)];
+      select.dataset.length=length;
+    }
+  }
+  const utc=d=>Date.UTC(Math.floor(d/10000),Math.floor(d/100)%100-1,d%100);
+  const windows=[a,b].map(el=>days.slice(Math.max(0,el.selectedIndex+1-length),el.selectedIndex+1));
+  const complete=windows.every(rows=>rows.length===length &&
+    rows.every((d,i)=>utc(d.date)===utc(rows[0].date)+86400000*i));
+  const ordered=windows[0].at(-1).date<windows[1][0].date;
+  $('#comparisonData').hidden=!(complete && ordered);
+  $('#compareNote').hidden=complete && ordered;
+  if(!complete || !ordered) {
+    text('compareNote',!complete ?
+      tr('Не хватает данных за выбранные дни. Сократите период или сдвиньте даты.','Some days are missing. Shorten the period or change the dates.') :
+      tr('Период A должен завершиться до начала B.','Period A must end before B starts.'));
+    return;
+  }
+  const totals=windows.map((rows,i)=>{
+    const key=i?'B':'A',tile=$('#range'+key);
+    const sum=field=>rows.reduce((v,d)=>v+d[field],0);
+    const rx=sum('rx'),tx=sum('tx');
+    tile.querySelector('strong').textContent=key+' · '+dayLabel(rows[0].date)+(length===1?'':' – '+dayLabel(rows.at(-1).date));
+    tile.querySelector('b').textContent=bytes(rx+tx);
+    tile.querySelector('small').textContent='↓ '+bytes(rx)+'\n↑ '+bytes(tx);
+    return rx+tx;
+  });
+  const delta=totals[1]-totals[0],sign=delta<0?'−':delta>0?'+':'';
+  text('change',sign+bytes(Math.abs(delta))+(totals[0]?' · '+sign+num(100*Math.abs(delta)/totals[0],1)+'%':''));
+  const max=Math.max(1,...windows.flat().map(d=>d.rx+d.tx));
+  $('#compareBars').replaceChildren(...windows[0].map((_,i)=>{
+    const group=document.createElement('div');
+    for(const rows of windows) {
+      const d=rows[i],bar=document.createElement('i');
+      bar.style.height=(100*(d.rx+d.tx)/max)+'%';
+      bar.title=dayLabel(d.date)+' · '+bytes(d.rx+d.tx);
+      group.append(bar);
+    }
+    return group;
+  }));
+}
+$('#compareRanges').onchange=()=>compareDays(state.traffic.daily);
+
 function renderUsage() {
   const t = state.traffic;
   $('#usage').hidden = !t;
@@ -1448,6 +2079,7 @@ function renderUsage() {
     text(name+'Tx',bytes(t[name]?.tx));
   }
   const days = t.daily || [];
+  compareDays(days);
   $('#dailyChart').hidden = $('#dailyDetail').hidden = !days.length;
   $('#noDaily').hidden = !!days.length;
   if(!days.length) {
@@ -1591,6 +2223,9 @@ function render() {
   text('updated',lastUpdate.toTimeString().slice(0,8));
   $('#updated').dateTime = lastUpdate.toISOString();
   text('build',s.version);
+  text('navBuild',s.version);
+  $('#navCount').hidden=!Array.isArray(s.clients);
+  text('navCount',s.clients?.length);
   renderNotices();
   $('#safeMode').hidden=!s.safeMode;
   $('#quotaStop').hidden=!s.mobileBlocked;
@@ -1618,6 +2253,7 @@ function render() {
     text('uptime',duration(s.uptime));
     text('apTitle',cfg.guest ? tr('Гостевой Wi-Fi','Guest Wi-Fi') : tr('Сеть Wi-Fi','Wi-Fi network'));
     ['ip','ssid','apIp'].forEach(k => text(k,s[k]));
+    $('#healthDetail').hidden=!(demo || s.adminSet);
     text('free',s.history.length ? bytes(s.free) : '—');
     $('#thermal').hidden = !('temperature' in s);
     text('temperature',s.temperature == null ? '—' : num(s.temperature,1)+' °C');
@@ -1674,11 +2310,18 @@ function period(s) {
   return (s>=60 ? Math.floor(s/60)+tr(' мин',' min') : '')+
     (s%60 ? (s>=60 ? ' ' : '')+(s%60)+tr(' с',' s') : '');
 }
+let zoom=1;
+$('#zoomIn').onclick=()=>{zoom*=2; charts(state.history);};
+$('#zoomOut').onclick=()=>{zoom/=2; charts(state.history);};
 function charts(history) {
   for(const key of ['cpu','ram']) {
     const data = history.map(row => row[key]);
     $('#'+key+'Plot').innerHTML = plot(key+'Plot',[[key,data]],100);
   }
+  while(zoom>1 && Math.ceil(history.length/zoom)<2) zoom/=2;
+  history=history.slice(-Math.ceil(history.length/zoom));
+  $('#zoomIn').disabled=history.length<3;
+  $('#zoomOut').disabled=zoom===1;
   const peak = Math.max(0,...history.map(row => Math.max(row.rx,row.tx)*8));
   const scale = peak >= 1000000 ? 1000000 : 1000;
   unit = scale === 1000 ? tr('кбит/с','kbit/s') : tr('Мбит/с','Mbit/s');
@@ -2069,6 +2712,7 @@ function controls() {
   const locked = !state || authRequired || rebooting || busy || state.updating;
   const trial = state?.trial;
   const changesLocked = locked || trial?.pending || state.ota === 'pending';
+  $('#find').disabled=!state || authRequired;
   $('#setup').hidden = state?.adminSet !== false;
   $('#setup').disabled = changesLocked;
   all('#wizard button').forEach(button => button.disabled = busy);
@@ -2132,11 +2776,19 @@ function rebootNotice() {
     tr('Роутер перезагружается. Подключитесь к Wi-Fi и подтвердите настройки в течение 3 минут.',
       'Restarting. Reconnect to Wi-Fi and confirm the settings within 3 minutes.');
 }
+// Automatic refresh must not keep an unattended admin session alive.
+let panelActivity=false;
+for(const event of ['pointerdown','keydown','wheel','touchstart'])
+  document.addEventListener(event,e=>{if(e.isTrusted) panelActivity=true;},{passive:true});
 async function api(path,body) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(),12000);
   try {
     const request = {cache:'no-store',signal:abort.signal};
+    if(panelActivity && !body && path==='status') {
+      request.headers={'X-Router-Activity':'1'};
+      panelActivity=false;
+    }
     if(body) {
       request.method = 'POST';
       request.headers = {'Content-Type':'application/json'};
@@ -2145,9 +2797,14 @@ async function api(path,body) {
     const response = await fetch('/router/'+path,request);
     if(response.status === 401 || response.status === 403 || response.redirected) {
       authRequired = true;
-      $('#notifications').close();
-      $('#bell').hidden=true;
+      all('dialog[open]').forEach(dialog=>dialog.close());
+      clearTools();
+      all('input[type=password]').forEach(input=>input.value='');
+      all('main > :not(#connection):not(.heading),header').forEach(item=>item.style.display='none');
+      $('#find').hidden=$('#bell').hidden=true;
+      $('#refresh').onclick=()=>location.replace('/?auth_required=1');
       connectionError();
+      window.scrollTo(0,0);
       throw Error();
     }
     if(response.status===429) {
@@ -2183,9 +2840,12 @@ async function refresh() {
       clearTools();
       dirty=false;
     } else measureClients(data);
+    const initial=!state;
     state = data;
     if(data.demo && !demo) { demo = true; showDemo(); }
     authRequired = false;
+    if(initial && (demo || state.adminSet) && [...pins].some(key=>key.startsWith('tool-')))
+      featureScript().then(shortcuts).catch(()=>{});
     $('#connection').hidden = true;
     if(!dirty) fillSettings();
     if($('#editor').open) schedule();
@@ -2302,7 +2962,7 @@ try {
   lang = localStorage.getItem('router-language') || lang;
   dark = localStorage.getItem('router-theme') === 'dark';
   const palette=localStorage.getItem('router-palette');
-  if(['mint','ocean','berry','amber','custom'].includes(palette)) $('#palette').value=palette;
+  if(['indigo','mint','ocean','berry','amber','custom'].includes(palette)) $('#palette').value=palette;
   const accent=localStorage.getItem('router-accent');
   if(/^#[a-f0-9]{6}$/i.test(accent)) $('#accentColor').value=accent;
   $('#simple').checked=localStorage.getItem('router-simple')==='1';

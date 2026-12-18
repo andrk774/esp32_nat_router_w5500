@@ -55,6 +55,7 @@ static bool checkpoint(void)
 {
     if (resetting || storage_error) return false;
     rb27_history_checkpoint();
+    rb29_radio_checkpoint();
     nvs_handle_t h;
     traffic_book_t *book = &monitor.traffic;
     esp_err_t err = nvs_open(STATS_NAMESPACE, NVS_READWRITE, &h);
@@ -85,6 +86,7 @@ void rb_monitor_reset(void)
 {
     if (lock) xSemaphoreTake(lock, portMAX_DELAY);
     rb27_history_reset();
+    rb29_radio_reset();
     resetting = true; // block any subsequent tick or shutdown checkpoint
     nvs_handle_t h;
     esp_err_t err = nvs_open(STATS_NAMESPACE, NVS_READWRITE, &h);
@@ -172,7 +174,8 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     const unsigned previous=book->live.warning;
     unsigned day=rb28_billing_day();
     unsigned old_first=billing_cycle(book,(telemetry_clock_t){0},day).first;
-    bool rollover = traffic_record(book, now, traffic_sample(&meter, mode, rx, tx));
+    usage_t delta=traffic_sample(&meter,mode,rx,tx);
+    bool rollover = traffic_record(book, now, delta);
     archive_dirty |= rollover;
     billing_t cycle=billing_cycle(book,now,day);
     if (rollover) book->live.warning=cycle.first==old_first ? previous : 0;
@@ -191,6 +194,10 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     }
     xSemaphoreGive(lock);
 
+    if (!rb27_safe_mode() && !rb27_mini())
+        rb29_radio_tick(delta.mobile, reason!=RB_OK && reason!=RB_UNKNOWN);
+    rb29_health_tick();
+    if (!rb27_safe_mode()) rb_access_flush_notice();
     report_changes(change, mode, reason, warning);
     if (!restart) rb28_maintenance_tick();
     if (restart && !rb_trial_pending()) {

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+set(IDF_TARGET esp32p4)
+set(PROJECT_VER "2.9.0-rc1")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(routerbox_pro)
+include(../common/filter.cmake)

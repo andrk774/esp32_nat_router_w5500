@@ -3,6 +3,8 @@ token_env = "RB_PANEL"
 port = 8787
 interval = 60
 # ha_token_env = "RB_HA"
+# monitor_token_env = "RB_MONITOR"
+# metrics_token_env = "RB_METRICS"  # requires [ops]
 
 [routers.home]
 url = "https://router.home.arpa"
@@ -37,3 +39,13 @@ timezone = "Europe/Moscow"
 # url = "https://ntfy.home.arpa/routerbox"
 # token_env = "RB_NTFY"
 # ca_file = "/etc/routerbox/ntfy-ca.pem"
+
+# [ops]
+# fleet = false
+# monthly_pdf = true
+# alerts = false
+# spike_mib = 100
+
+# [ops.providers.home]
+# eth = "ISP 1"
+# ppp = "ISP 2"

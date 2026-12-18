@@ -42,6 +42,7 @@
 #include "router_runtime.h"
 #include "rb_services.h"
 #include "rb27.h"
+#include "rb27_family.h"
 #include "rb27_routes.h"
 #include "rb27_hardware_pins.h"
 #include "rb27_access.h"
@@ -421,6 +422,8 @@ void * led_status_thread(void * p)
 #if CONFIG_ROUTER_UNIVERSAL
                     rb28_reset_plan();
                     rb27_access_reset();
+                    rb29_vouchers_reset();
+                    rb29_health_reset();
                     rb27_update_forget_key();
                     recovery_reset();
                     rb_monitor_reset();
@@ -630,6 +633,7 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
         client_stats_on_connect(event->mac);
 #if CONFIG_ROUTER_UNIVERSAL
         rb27_client_event(event->mac,true);
+        rb29_family_event(event->mac,true);
 #endif
         const char* name = lookup_device_name_by_mac(event->mac);
         if (name) {
@@ -653,6 +657,7 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
             connect_count--;
 #if CONFIG_ROUTER_UNIVERSAL
             rb27_client_event(event->mac,false);
+            rb29_family_event(event->mac,false);
 #endif
         }
         const char* name = lookup_device_name_by_mac(event->mac);
@@ -1621,6 +1626,8 @@ void app_main(void)
                     if (erased) {
                         rb28_reset_plan();
                         rb27_access_reset();
+                        rb29_vouchers_reset();
+                        rb29_health_reset();
                         rb27_update_forget_key();
                         recovery_reset();
                         rb_monitor_reset();
@@ -2099,7 +2106,11 @@ void app_main(void)
     // that interface's own IP address. So <hostname>.local resolves to the
     // STA/ETH address from the uplink side and to the AP address from
     // downstream clients with no per-netif binding code.
-    if (hostname && hostname[0]) {
+    if (hostname && hostname[0]
+#if CONFIG_ROUTER_UNIVERSAL
+        && !router_guest_active()
+#endif
+    ) {
         esp_err_t merr = mdns_init();
         if (merr == ESP_OK) {
             mdns_hostname_set(hostname);

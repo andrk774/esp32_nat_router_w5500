@@ -1,12 +1,14 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 
 typedef struct cJSON cJSON;
 
 // Check after NVS init, then mount /data and call recovery_boot before reading settings.
 bool recovery_allow_format(void);
+bool rb29_settings_valid(void);
 // On failure settings may be partial. Retry before starting any network services.
 esp_err_t recovery_boot(void);
 void recovery_reset(void); // Explicit factory reset only.
@@ -24,6 +26,7 @@ esp_err_t recovery_confirm(void);
 char *recovery_export(bool full);
 esp_err_t recovery_import(const char *json, bool full);
 cJSON *recovery_parse_json(const char *json);
+cJSON *recovery_parse_action_json(const char *json);
 
 // A separate local copy survives a successful OTA and subsequent settings trials.
 // Restoring the copy starts a normal, reversible settings trial.
@@ -34,3 +37,16 @@ esp_err_t recovery_restore_ota_backup(void);
 
 bool recovery_has_version(unsigned i);
 esp_err_t recovery_version(unsigned i, bool load);
+
+// The order and width of these numeric fields are part of the v1 job format.
+// Selector 3 is the live source for a comparison, or a manual target for edits.
+#define RECOVERY_FIELDS 5
+#define RECOVERY_LIVE 3
+typedef struct {
+    uint16_t mask, before[RECOVERY_FIELDS], after[RECOVERY_FIELDS];
+} recovery_patch_t;
+esp_err_t recovery_prepare(unsigned from, unsigned slot, const cJSON *fields, cJSON *out,
+                           recovery_patch_t *patch);
+bool recovery_patch_rows(const recovery_patch_t *patch, cJSON *rows);
+bool recovery_patch_valid(const recovery_patch_t *patch);
+esp_err_t recovery_apply_patch(const recovery_patch_t *patch);

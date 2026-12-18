@@ -303,6 +303,9 @@ static inline bool modem28_qeng(const char *reply, modem27_radio_t *r)
     r->cell_id = cell;
     r->pci = pci;
     r->earfcn = channel;
+    unsigned band;
+    char delimiter;
+    r->band = sscanf(p+n, " %3u%c", &band, &delimiter)==2 && delimiter==',' && band<=88 ? band : 0;
     return true;
 }
 

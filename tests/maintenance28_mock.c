@@ -6,6 +6,7 @@
 #include <time.h>
 #include "nvs.h"
 #include "rb27.h"
+#include "recovery.h"
 #define CONFIG_IDF_TARGET_ESP32S3 1
 #define CONFIG_ESPTOOLPY_FLASHSIZE_16MB 1
 #define CONFIG_SPIRAM_MODE_OCT 1
@@ -37,10 +38,29 @@ static const struct {char version[16];} app={"2.8.0-rc1"};
 static time_t wall=1797638400;
 static int64_t monotonic;
 static bool fail_erase, online, restarting, trial, trial_supported=true;
-static unsigned attempts;
+static size_t stored;
+static unsigned attempts, edits, reboots;
+static bool synchronized, stale;
+bool rb29_time_synced(void) {return synchronized;}
+void rb27_reboot_after_update(void) {reboots++;}
+int recovery_prepare(unsigned from,unsigned slot,const cJSON *fields,cJSON *out,recovery_patch_t *p) {
+    assert(from==3 && slot==0 && cJSON_IsArray(fields));
+    *p=(recovery_patch_t){.mask=1,.before={6},.after={1}};
+    cJSON_AddNumberToObject(out,"revision",4294967290u);
+    return ESP_OK;
+}
+bool recovery_patch_rows(const recovery_patch_t *p,cJSON *rows) {
+    assert(p->after[0]==1 && rows);
+    return cJSON_AddItemToArray(rows,cJSON_CreateNumber(p->after[0]));
+}
+bool recovery_patch_valid(const recovery_patch_t *p) {return p->mask==1 && p->after[0]==1;}
+int recovery_apply_patch(const recovery_patch_t *p) {
+    assert(recovery_patch_valid(p) && !stored && !restarting && !trial);
+    edits++;
+    return stale ? ESP_ERR_INVALID_STATE : ESP_OK;
+}
 static void (*work)(void*);
 static uint8_t storage[128];
-static size_t stored;
 #define time(ptr) wall
 #define esp_timer_get_time() monotonic
 static int httpd_queue_work(void *h,void (*fn)(void*),void *arg) {
@@ -89,7 +109,7 @@ int recovery_migrate_ota(void) {abort();}
 bool recovery_has_version(unsigned i) {return false;}
 int recovery_version(unsigned i,bool load) {return ESP_FAIL;}
 void rb27_request_reboot(void) {abort();}
-void rb27_record_notice(const char *msg) {abort();}
+void rb27_record_notice(const char *msg) {assert(msg && *msg);}
 int rb27_update_action(const char *op,const cJSON *body,cJSON *out) {
     assert(!stored && !strcmp(op,"install") && online && !restarting);
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(body,"tag")),"v2.8.0"));
@@ -107,6 +127,65 @@ static void pump(void) {
         work=NULL;
         fn(NULL);
     }
+}
+static int schedule_change(time_t at, bool confirmed, double rev) {
+    cJSON *in=cJSON_Parse("{\"fields\":[\"ap_channel\"],\"slot\":0}"), *out=cJSON_CreateObject();
+    cJSON_AddNumberToObject(in,"at",at);
+    cJSON_AddNumberToObject(in,"revision",rev);
+    cJSON_AddBoolToObject(in,"confirmed",confirmed);
+    int err=rb27_maintenance_action("scheduleSettings",in,out);
+    cJSON_Delete(in);
+    cJSON_Delete(out);
+    return err;
+}
+static void change_tests(void) {
+    double rev=4294967290u;
+    assert(schedule_change(wall+120,true,rev)!=ESP_OK && !stored);
+    synchronized=true;
+    assert(schedule_change(wall-120,true,rev)!=ESP_OK);
+    assert(schedule_change(wall+31*86400,true,rev)!=ESP_OK);
+    assert(schedule_change(wall+120,false,rev)!=ESP_OK);
+    assert(schedule_change(wall+120,true,rev-1)!=ESP_OK && !stored);
+    assert(schedule_change(wall+120,true,rev)==ESP_OK && stored);
+    assert(schedule_change(wall+120,true,rev)!=ESP_OK);
+    assert(rb27_maintenance_action("cancelSettings",NULL,NULL)==ESP_OK && !stored);
+    assert(schedule_change(wall+120,true,rev)==ESP_OK && pending);
+    pending=false;
+    plan=(ticket_t){0};
+    synchronized=false;
+    online=false;
+    rb27_maintenance_init();
+    assert(pending);
+    cJSON *out=cJSON_CreateObject();
+    rb27_maintenance_status(out);
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(out,"settingsRows"))==1);
+    assert(cJSON_GetObjectItem(out,"settingsDue")->valuedouble==wall+120);
+    assert(!cJSON_HasObjectItem(out,"tag") && !cJSON_HasObjectItem(out,"due"));
+    cJSON_Delete(out);
+    assert(rb27_maintenance_action("cancel",NULL,NULL)!=ESP_OK && pending);
+    wall+=120;
+    pump();
+    assert(!edits && stored);
+    synchronized=true;
+    fail_erase=true;
+    pump();
+    assert(!edits && stored);
+    fail_erase=false;
+    pump();
+    assert(edits==1 && reboots==1 && !pending && !stored);
+    rb27_maintenance_init();
+    pump();
+    assert(edits==1);
+    assert(schedule_change(wall+120,true,rev)==ESP_OK);
+    wall+=120;
+    stale=true;
+    pump();
+    pump();
+    assert(edits==2 && reboots==1 && !pending && !stored);
+    assert(schedule_change(wall+120,true,rev)==ESP_OK);
+    wall+=420;
+    pump();
+    assert(edits==2 && !pending && !stored);
 }
 int main(void) {
     setenv("TZ","UTC0",1);
@@ -149,5 +228,6 @@ int main(void) {
     assert(rb27_maintenance_action("schedule",in,NULL)==ESP_OK);
     assert(rb27_maintenance_action("cancel",NULL,NULL)==ESP_OK && !pending && !stored);
     cJSON_Delete(in);
-    puts("Night update persistence, restart, offline, missed window and single attempt passed");
+    change_tests();
+    puts("Timed settings, night update persistence, restart, offline, missed window and single attempt passed");
 }

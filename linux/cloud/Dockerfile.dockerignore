@@ -1,0 +1,17 @@
+**
+!companion/requirements.txt
+!companion/service.py
+!companion/router.py
+!companion/chats.py
+!companion/iot.py
+!companion/iot_net.py
+!companion/ops.py
+!companion/index.html
+!companion/panel.css
+!companion/panel.js
+!companion/ops.html
+!companion/ops.css
+!companion/ops.js
+!companion/iot.html
+!companion/iot.css
+!companion/iot.js

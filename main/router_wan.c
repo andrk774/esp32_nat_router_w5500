@@ -31,6 +31,10 @@
 #include "rb_services.h"
 #include "rb_display.h"
 #include "rb27.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "rb29_health.h"
+#include "rb27_family.h"
 #include "rb27_rules.h"
 #include "rb27_modem.h"
 #include "rb27_modem_ppp.h"
@@ -61,6 +65,10 @@ typedef struct {
     atomic_uint subnet, mask;
 } link_t;
 static link_t links[2];
+static rb29_window_t latency_history[2];
+static atomic_int jitter[2]={-1,-1},idle_ms[2]={-1,-1},load_ms[2]={-1,-1},throughput[2];
+static atomic_bool speed_busy,hold_active;
+static rb29_guard_t guard;
 /* Exactly one diagnostic batch at a time. The worker owns the requests
  * from DIAGNOSE until PROBES_DONE. The monitor owns all route decisions. */
 typedef struct {
@@ -162,6 +170,8 @@ bool router_guest_allows(const struct pbuf *p)
         if (port==67 && (dst==UINT32_MAX || dst==my_ap_ip)) return true;
         if (port==53 && dst==my_ap_ip) return true;
     }
+    if (dst==my_ap_ip && frame[23]==6 && p->tot_len>=38 && !(frame[20]&0x3f) && !frame[21] &&
+        frame[36]==0 && frame[37]==80 && rb29_portal_enabled()) return true;
     if (!guest_destination(ntohl(dst)) || ((dst^my_ap_ip)&htonl(0xffffff00u))==0) return false;
     for (int i=0;i<2;i++) {
         uint32_t mask=atomic_load(&links[i].mask);
@@ -296,6 +306,103 @@ static int internet_check(probe_job_t *job, uint32_t address)
     return ok;
 }
 
+// One explicit, metered HTTPS sample bound to the selected link. DNS
+// bootstrap uses the system resolver. The stream itself cannot fail over.
+static bool sample_allowed(unsigned i)
+{
+    int mode=i?router_profile.backup:router_profile.mode;
+    return mode!=WAN_NONE && links[i].netif && atomic_load(&links[i].subnet) &&
+        rb29_test_allowed(mode>=WAN_PPP,mode==selected_mode,rb27_mobile_blocked()) && !rb_trial_pending() &&
+        !rb27_safe_mode() && !router_guest_active() && time(NULL)>=1704067200;
+}
+
+static int tcp_sample(unsigned i)
+{
+    probe_job_t probe={.netif=links[i].netif};
+    return internet_check(&probe,rb29_endpoint(0))==1 ? probe.latency : -1;
+}
+static void load_test(void *arg)
+{
+    unsigned i=(uintptr_t)arg;
+    struct ifreq iface={0};
+    int result=-2;
+    uint32_t ip=atomic_load(&links[i].subnet);
+    idle_ms[i]=load_ms[i]=-1;
+    if (sample_allowed(i) && esp_netif_get_netif_impl_name(links[i].netif,iface.ifr_name)==ESP_OK) {
+        idle_ms[i]=tcp_sample(i);
+        esp_http_client_config_t cfg={
+            .url="https://speed.cloudflare.com/__down?bytes=524288",
+            .crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=6000,
+            .disable_auto_redirect=true,.if_name=&iface,.addr_type=HTTP_ADDR_TYPE_INET
+        };
+        esp_http_client_handle_t c=esp_http_client_init(&cfg);
+        if (c && sample_allowed(i) && esp_http_client_open(c,0)==ESP_OK &&
+            esp_http_client_fetch_headers(c)>=0 && esp_http_client_get_status_code(c)==200) {
+            char block[1024];
+            int64_t start=esp_timer_get_time(),pause=0;
+            int total=0;
+            while (total<524288 && sample_allowed(i) && esp_timer_get_time()-start<30000000 &&
+                   atomic_load(&links[i].subnet)==ip) {
+                int n=esp_http_client_read(c,block,524288-total<1024?524288-total:1024);
+                if (n<=0) break;
+                total+=n;
+                if (!pause && total>=65536) {
+                    int64_t t=esp_timer_get_time();
+                    load_ms[i]=tcp_sample(i);
+                    pause=esp_timer_get_time()-t;
+                }
+            }
+            int64_t elapsed=esp_timer_get_time()-start-pause;
+            if (total==524288 && elapsed>0) result=(int)(8000LL*total/elapsed);
+        }
+        if (c) esp_http_client_cleanup(c);
+    }
+    throughput[i]=result;
+    speed_busy=false;
+    vTaskDelete(NULL);
+}
+
+esp_err_t rb29_speed(unsigned slot)
+{
+    if (slot>1 || !sample_allowed(slot) || atomic_exchange(&speed_busy,true))
+        return ESP_ERR_INVALID_STATE;
+    throughput[slot]=-1;
+    if (xTaskCreate(load_test,"rb_load",12288,(void*)(uintptr_t)slot,2,NULL)!=pdPASS) {
+        throughput[slot]=-2;
+        speed_busy=false;
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+void rb29_wan_status(cJSON *out)
+{
+    uint32_t a=atomic_load(&links[0].subnet),b=atomic_load(&links[1].subnet);
+    uint32_t ma=atomic_load(&links[0].mask),mb=atomic_load(&links[1].mask);
+    uint32_t lan=htonl(0xffffff00u);
+    cJSON_AddBoolToObject(out,"conflict",rb29_overlap(a,ma,b,mb) ||
+        rb29_overlap(a,ma,my_ap_ip,lan) || rb29_overlap(b,mb,my_ap_ip,lan));
+    cJSON_AddBoolToObject(out,"flap",hold_active);
+    unsigned slot=router_profile.backup && selected_mode==router_profile.backup;
+    cJSON_AddNumberToObject(out,"jitter",jitter[slot]);
+    cJSON_AddNumberToObject(out,"baselineMs",idle_ms[slot]);
+    cJSON_AddNumberToObject(out,"loadMs",load_ms[slot]);
+    cJSON *rows=cJSON_AddArrayToObject(out,"links");
+    for (unsigned i=0;i<2;i++) {
+        int mode=i?router_profile.backup:router_profile.mode;
+        if (mode==WAN_NONE) continue;
+        cJSON *r=cJSON_CreateObject();
+        if (!r || !cJSON_AddItemToArray(rows,r)) { cJSON_Delete(r); break; }
+        cJSON_AddStringToObject(r,"mode",wan_name(mode));
+        cJSON_AddBoolToObject(r,"cgnat",rb29_cgnat(i?b:a));
+        cJSON_AddBoolToObject(r,"ready",!speed_busy && sample_allowed(i));
+        cJSON_AddNumberToObject(r,"kbps",throughput[i]);
+        cJSON_AddNumberToObject(r,"idle",idle_ms[i]);
+        cJSON_AddNumberToObject(r,"load",load_ms[i]);
+        cJSON_AddNumberToObject(r,"jitter",jitter[i]);
+    }
+}
+
 static bool inspect(link_t *l)
 {
     esp_netif_ip_info_t info={0};
@@ -316,6 +423,9 @@ static bool inspect(link_t *l)
         ++l->generation;
         l->probes=(health_t){0};
         quality_reconnect(&l->history);
+        int slot=(int)(l-links);
+        latency_history[slot].n=0;
+        jitter[slot]=-1;
         l->dns_ok=l->internet=-1;
         atomic_store(&l->gateway_ok,-1);
     }
@@ -341,8 +451,8 @@ static void diagnose(probe_job_t *job)
             }
         }
     }
-    job->internet=internet_check(job,inet_addr("1.1.1.1"));
-    if (job->internet==0) job->internet=internet_check(job,inet_addr("8.8.8.8"));
+    job->internet=internet_check(job,rb29_endpoint(0));
+    if (job->internet==0) job->internet=internet_check(job,rb29_endpoint(1));
 }
 
 static void accept_probes(void)
@@ -357,6 +467,10 @@ static void accept_probes(void)
         l->internet=job->internet;
         if (l->internet>=0) record_probe(&l->probes,l->internet==1);
         quality_probe(&l->history,l->internet,l->dns_ok,job->latency);
+        if (job->internet==1) {
+            rb29_observe(&latency_history[i],job->latency);
+            jitter[i]=rb29_jitter(&latency_history[i]);
+        }
     }
 }
 
@@ -584,6 +698,15 @@ static void monitor_task(void *arg)
         next=select_route(next,rb27_preference(),backup,router_profile.mode<WAN_PPP,
             links[0].up && a.failures<3,links[1].up && b.failures<3,
             rb27_roaming_blocked() || (rb27_mobile_blocked() && time(NULL)>=1704067200));
+        // Hold only discretionary changes. A failed link, a mobile cutoff
+        // or a manual selection always takes precedence over hysteresis.
+        if (active>=0 && next>=0 && active!=next) {
+            int current=active?router_profile.backup:router_profile.mode;
+            bool healthy=links[active].up && link_state(&links[active])==RB_OK &&
+                         (current<WAN_PPP || !rb27_mobile_blocked());
+            if (rb29_hold(&guard,sec,true,healthy,rb27_preference()>=0)) next=active;
+        }
+        hold_active=sec<guard.until;
         link_t *l=next>=0?&links[next]:NULL;
         uint32_t ip=l?l->info.ip.addr:0, dns=l?l->dns:0;
         if (next!=active || previous_ip!=ip || previous_dns!=dns) {

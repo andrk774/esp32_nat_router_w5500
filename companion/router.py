@@ -108,6 +108,10 @@ def project(s, extra):
     internet, mains = s["internet"], hw.get("mains")
     battery = hw.get("battery")
     return {
+        "ota": s.get("ota") if s.get("ota") in ("valid","pending","confirmed","rolled back","rolling back") else None,
+        "quality": [{**{k:numeric(item.get(k)) for k in ("latency","failedChecks","loss","stability")},
+                     "mode": label(item.get("mode")), "up": item.get("up") if type(item.get("up")) is bool else None}
+                    for item in s.get("quality", [])[:2]],
         "at": int(time.time()), "online": True, "version": label(s.get("version")),
         "uptime": s["uptime"], "mode": label(s.get("mode")),
         "internet": internet if type(internet) is bool else None,
@@ -173,6 +177,7 @@ class Router:
         require(type(self.lead) is int and 0 <= self.lead <= 365 and type(self.events) is bool,
                 "Invalid sim_days or events")
         self.state = {"online": False}
+        self.extra = {}
         self.lock = threading.Lock()
 
     def api(self, path, data=None):
@@ -181,8 +186,11 @@ class Router:
     def poll(self):
         with self.lock:
             try:
-                self.state = project(self.api("/router/status"), self.api("/router/extra"))
+                state, extra = self.api("/router/status"), self.api("/router/extra")
+                self.state = project(state, extra)
+                self.extra = extra
             except Exception:
+                self.extra = {}
                 self.state = {"online": False}
                 raise
             return self.state

@@ -1,6 +1,7 @@
 #include "sdkconfig.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "recovery.h"
+#include "router_settings.h"
 #include "cJSON.h"
 #include <errno.h>
 #include <inttypes.h>
@@ -46,7 +47,7 @@ static const char *TAG = "recovery";
 
 // NVS stores strings terminated by NUL. cJSON would silently truncate an
 // escaped NUL. Bound nesting before invoking its recursive parser on the MCU.
-cJSON *recovery_parse_json(const char *json)
+static cJSON *parse_bounded(const char *json,unsigned limit)
 {
     unsigned depth = 0;
     bool quoted = false;
@@ -56,13 +57,24 @@ cJSON *recovery_parse_json(const char *json)
         } else if (*p == '"') {
             quoted = !quoted;
         } else if (!quoted && (*p == '[' || *p == '{')) {
-            if (++depth > 2) return NULL;
+            if (++depth > limit) return NULL;
         } else if (!quoted && (*p == ']' || *p == '}')) {
             if (!depth) return NULL;
             --depth;
         }
     }
     return cJSON_ParseWithOpts(json, NULL, true);
+}
+
+cJSON *recovery_parse_json(const char *json)
+{
+    return parse_bounded(json,2);
+}
+
+// Tool payloads can contain a list of SIM plan objects.
+cJSON *recovery_parse_action_json(const char *json)
+{
+    return parse_bounded(json,3);
 }
 
 static bool sensitive(const char *key, nvs_type_t type)
@@ -459,6 +471,25 @@ static esp_err_t seal_snapshot(const char *path, uint32_t *crc, char *json)
     return ESP_OK;
 }
 
+bool rb29_settings_valid(void)
+{
+    char *json=recovery_export(true);
+    if (!json) return false;
+    cJSON *array=parse_settings(json,true,true);
+    crypto_zero(json,strlen(json));
+    free(json);
+    bool valid=array!=NULL;
+    cJSON *entry;
+    cJSON_ArrayForEach(entry,array) {
+        if (!strcmp(entry_key(entry),"ap_ip")) {
+            const char *ip=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry,"val"));
+            if (!ip || !valid_ap_ipv4(ip)) valid=false;
+        }
+    }
+    cJSON_Delete(array);
+    return valid;
+}
+
 static esp_err_t write_snapshot(const char *path, uint32_t *crc)
 {
     return seal_snapshot(path,crc,recovery_export(true));
@@ -631,6 +662,192 @@ esp_err_t recovery_version(unsigned i, bool load)
         unlink(path);
     }
     return err;
+}
+
+// The allowlist is shared by preview, manual edits and scheduled application.
+// Zero is the boot default for each field, including absent keys. Never return
+// strings or opaque records, even when imported under a familiar key.
+static const struct {
+    const char *key;
+    uint16_t min_nonzero, max;
+} editable[RECOVERY_FIELDS] = {
+    {"ap_channel",1,13}, {"ap_hidden",1,1}, {"sta_ttl",1,255},
+    {"tx_power",2,20}, {"wd_s",60,65535}
+};
+
+static cJSON *settings_source(unsigned index)
+{
+    if (index == RECOVERY_LIVE) {
+        char *json = recovery_export(true);
+        if (!json) return NULL;
+        cJSON *array = parse_settings(json,true,true);
+        crypto_zero(json,strlen(json));
+        free(json);
+        return array;
+    }
+    uint64_t marker;
+    if (index >= 3 || read_marker(versions[index],&marker) != ESP_OK || !backup_path(marker))
+        return NULL;
+    char path[144];
+    version_path(path,sizeof(path),index,marker>>32);
+    return read_snapshot(path,(uint32_t)marker,false);
+}
+
+static int field_index(const char *key)
+{
+    if (key) for (unsigned i=0; i<RECOVERY_FIELDS; ++i)
+        if (!strcmp(key,editable[i].key)) return i;
+    return -1;
+}
+
+static const cJSON *find_entry(const cJSON *array, const char *key)
+{
+    const cJSON *entry;
+    cJSON_ArrayForEach(entry,array)
+        if (!strcmp(entry_key(entry),key)) return entry;
+    return NULL;
+}
+
+static bool allowed_number(unsigned i, int value)
+{
+    return value==0 || (value>=editable[i].min_nonzero && value<=editable[i].max);
+}
+
+static int field_value(unsigned i, const cJSON *entry)
+{
+    if (!entry) return 0;
+    if (cJSON_GetObjectItemCaseSensitive(entry,"type")->valueint != NVS_TYPE_I32) return -1;
+    int v = cJSON_GetObjectItemCaseSensitive(entry,"val")->valueint;
+    return allowed_number(i,v) ? v : -1;
+}
+
+// Count additions, removals and changes once, independently of iteration order.
+// Unknown keys can themselves contain private text, so only report a count.
+static unsigned hidden_changes(const cJSON *left, const cJSON *right)
+{
+    unsigned hidden=0;
+    const cJSON *a;
+    for (unsigned side=0; side<2; ++side) {
+        cJSON_ArrayForEach(a,(side ? right : left)) {
+            const cJSON *b = find_entry(side ? left : right,entry_key(a));
+            if (side && b) continue;
+            int i = field_index(entry_key(a));
+            if (i>=0 && field_value(i,a)>=0 && field_value(i,b)>=0) continue;
+            if (!b || !cJSON_Compare(a,b,true)) ++hidden;
+        }
+    }
+    return hidden;
+}
+
+static bool selected_mask(const cJSON *fields, bool manual, unsigned *mask)
+{
+    if (manual ? !cJSON_IsObject(fields) : !cJSON_IsArray(fields)) return false;
+    *mask=0;
+    const cJSON *v;
+    cJSON_ArrayForEach(v,fields) {
+        int i=field_index(manual ? v->string : cJSON_GetStringValue(v));
+        if (i<0 || (*mask & (1u<<i))) return false;
+        if (manual && (!cJSON_IsNumber(v) || v->valuedouble!=v->valueint ||
+                       !allowed_number(i,v->valueint))) return false;
+        *mask |= 1u<<i;
+    }
+    return *mask!=0;
+}
+
+bool recovery_patch_rows(const recovery_patch_t *patch, cJSON *rows)
+{
+    if (!rows) return false;
+    for (unsigned i=0; i<RECOVERY_FIELDS; ++i) {
+        if (!(patch->mask & (1u<<i))) continue;
+        cJSON *row=cJSON_CreateObject();
+        if (!row || !cJSON_AddItemToArray(rows,row)) {
+            cJSON_Delete(row);
+            return false;
+        }
+        if (!cJSON_AddStringToObject(row,"key",editable[i].key) ||
+            !cJSON_AddNumberToObject(row,"before",patch->before[i]) ||
+            !cJSON_AddNumberToObject(row,"after",patch->after[i])) return false;
+    }
+    return true;
+}
+
+esp_err_t recovery_prepare(unsigned from, unsigned slot, const cJSON *fields, cJSON *out,
+                           recovery_patch_t *patch)
+{
+    bool manual=slot==RECOVERY_LIVE;
+    unsigned mask=(1u<<RECOVERY_FIELDS)-1;
+    if (!out || !patch || from>RECOVERY_LIVE || slot>RECOVERY_LIVE ||
+        (fields ? (from!=RECOVERY_LIVE || !selected_mask(fields,manual,&mask))
+                : (manual || slot==from))) return ESP_ERR_INVALID_ARG;
+    *patch=(recovery_patch_t){0};
+    cJSON *left=settings_source(from);
+    cJSON *right=manual ? NULL : settings_source(slot);
+    esp_err_t err=ESP_FAIL;
+    if (!left || (!manual && !right)) goto done;
+    err=ESP_ERR_NO_MEM;
+    cJSON *rows=cJSON_AddArrayToObject(out,"rows");
+    if (!rows) goto done;
+    for (unsigned i=0; i<RECOVERY_FIELDS; ++i) {
+        if (!(mask & (1u<<i))) continue;
+        const char *key=editable[i].key;
+        int before=field_value(i,find_entry(left,key));
+        int after=manual ? cJSON_GetObjectItemCaseSensitive(fields,key)->valueint
+                         : field_value(i,find_entry(right,key));
+        if (before<0 || after<0) {
+            if (!fields) continue;
+            err=ESP_ERR_INVALID_ARG;
+            goto done;
+        }
+        if (before==after) continue;
+        patch->mask |= 1u<<i;
+        patch->before[i]=before;
+        patch->after[i]=after;
+    }
+    if (!recovery_patch_rows(patch,rows)) goto done;
+    if (!fields && !cJSON_AddNumberToObject(out,"hidden",hidden_changes(left,right))) goto done;
+    // An optimistic concurrency check over the approved public changes only.
+    uint32_t revision=esp_crc32_le(0,(const uint8_t *)patch,sizeof(*patch));
+    if (cJSON_AddNumberToObject(out,"revision",revision)) err=ESP_OK;
+done:
+    cJSON_Delete(left);
+    cJSON_Delete(right);
+    return err;
+}
+
+bool recovery_patch_valid(const recovery_patch_t *p)
+{
+    if (!p || !p->mask || p->mask >= (1u<<RECOVERY_FIELDS)) return false;
+    for (unsigned i=0; i<RECOVERY_FIELDS; ++i) {
+        if (!(p->mask & (1u<<i))) {
+            if (p->before[i] || p->after[i]) return false;
+        } else if (p->before[i]==p->after[i] || !allowed_number(i,p->before[i]) ||
+                   !allowed_number(i,p->after[i])) return false;
+    }
+    return true;
+}
+
+esp_err_t recovery_apply_patch(const recovery_patch_t *p)
+{
+    if (!recovery_patch_valid(p)) return ESP_ERR_INVALID_ARG;
+    cJSON *current=settings_source(RECOVERY_LIVE);
+    if (!current) return ESP_FAIL;
+    bool valid=true;
+    for (unsigned i=0; i<RECOVERY_FIELDS; ++i)
+        if ((p->mask & (1u<<i)) && p->before[i]!=field_value(i,find_entry(current,editable[i].key)))
+            valid=false;
+    cJSON_Delete(current);
+    if (!valid) return ESP_ERR_INVALID_STATE;
+    esp_err_t err=recovery_begin();
+    if (err!=ESP_OK) return err;
+    nvs_handle_t h;
+    err=nvs_open(PARAM_NAMESPACE,NVS_READWRITE,&h);
+    if (err==ESP_OK) {
+        for (unsigned i=0; i<RECOVERY_FIELDS && err==ESP_OK; ++i)
+            if (p->mask & (1u<<i)) err=nvs_set_i32(h,editable[i].key,p->after[i]);
+        if (err==ESP_OK) err=nvs_commit(h);
+        nvs_close(h);
+    }
+    return recovery_finish(err);
 }
 
 static void trial_expired(void *arg)

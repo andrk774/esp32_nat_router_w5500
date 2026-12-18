@@ -7,7 +7,7 @@
 
 В **Settings → Pages → Source** выберите **GitHub Actions**. Оставьте
 развёртывание в окружении `github-pages` за веткой `master`. Отправьте тег,
-соответствующий `PROJECT_VER`, например `v2.8.0-rc1`. Сборка создаст релиз.
+соответствующий `PROJECT_VER`, например `v2.9.0-rc1`. Сборка создаст релиз.
 Метка `-rcN` означает предварительный релиз.
 
 После успешной сборки тега [RouterBox Pages](../../.github/workflows/pages.yml)
@@ -34,7 +34,7 @@ out=$(mktemp -d)
 pio run -e esp32-s3-router
 npm ci --prefix web/installer --ignore-scripts
 node tools/demo.cjs "$out/site"
-python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v2.8.0-rc1
+python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v2.9.0-rc1
 (cd "$out/release" && sha256sum -c SHA256SUMS)
 export NODE_PATH="$PWD/web/installer/node_modules"
 node tests/dashboard.cjs
@@ -56,7 +56,7 @@ ZIP прошивки, файл OTA, архив Companion и контрольны
 проверяет запрос на сохранение данных, диалог стирания и загрузку файлов.
 Проверку записи на плату выполняйте отдельно.
 
-Если Actions недоступны, распакуйте `routerbox-site-2.8.0-rc1.zip` в корне
+Если Actions недоступны, распакуйте `routerbox-site-2.9.0-rc1.zip` в корне
 отдельной ветки сайта, например `gh-pages`. Сохраните `.nojekyll`.
 Выберите **Settings → Pages → Deploy from a branch** и корень этой ветки.
 Также можно разместить каталог на HTTPS-сервере или запустить его локально.

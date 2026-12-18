@@ -10,6 +10,7 @@
 #include "nvs.h"
 #include "rb27.h"
 #include "rb27_update.h"
+#include "rb27_network.h"
 // Only this wiring may publish or accept the layout markers in rb28_maintenance.h.
 #if !CONFIG_IDF_TARGET_ESP32S3 || !CONFIG_ESPTOOLPY_FLASHSIZE_16MB || !CONFIG_SPIRAM_MODE_OCT || \
     !CONFIG_ETH_PHY_SPI_W5500 || CONFIG_ETH_SPI_HOST != 1 || CONFIG_ETH_SPI_MISO_GPIO != 12 || \
@@ -25,12 +26,19 @@
 typedef struct {
     uint8_t version,day,testing,board;
 } preferences_t;
+// Reuse the OTA ticket. The first reserved byte was zero on 2.8.
+// Only approved numeric changes are stored, never passwords or raw copies.
+enum { OTA_JOB=0, SETTINGS_JOB=1 };
 typedef struct {
     int64_t due;
-    char tag[32];
-    uint8_t plain;
-    uint8_t reserved[7];
+    union {
+        char tag[32];
+        recovery_patch_t patch;
+    };
+    uint8_t plain, kind;
+    uint8_t reserved[6];
 } ticket_t;
+_Static_assert(sizeof(ticket_t)==48, "Preserve the 2.8 OTA job layout");
 
 static preferences_t options={.version=1,.day=1};
 static ticket_t plan;  // only touched before startup and on the HTTP task
@@ -77,7 +85,9 @@ static void selftest(void)
 
 static bool valid_plan(const ticket_t *p)
 {
-    return p->due>=1704067200 && p->plain<=1 && memchr(p->tag,0,sizeof(p->tag)) &&
+    if (p->due<1704067200 || p->due>=4102444800LL) return false;
+    if (p->kind==SETTINGS_JOB) return !p->plain && recovery_patch_valid(&p->patch);
+    return p->kind==OTA_JOB && p->plain<=1 && memchr(p->tag,0,sizeof(p->tag)) &&
            rb_new_tag(p->tag,esp_app_get_description()->version) &&
            (options.testing || !strstr(p->tag,"-rc"));
 }
@@ -127,6 +137,22 @@ static void start_window(void *unused)
     if (atomic_exchange(&migrate,false) && recovery_migrate_ota()!=ESP_OK)
         rb27_record_notice("OTA backup migration failed");
     if (!pending || now<plan.due || router_guest_active() || !is_web_password_set()) return;
+    if (plan.kind==SETTINGS_JOB) {
+        if (!rb29_time_synced()) return;
+        ticket_t saved=plan;
+        if (write_plan(NULL)!=ESP_OK) return;
+        if (now>=saved.due+300) {
+            last="settingsMissed";
+            rb27_record_notice("Settings window missed");
+        } else if (recovery_apply_patch(&saved.patch)==ESP_OK) {
+            last="settingsStarted";
+            rb27_reboot_after_update();
+        } else {
+            last="settingsFailed";
+            rb27_record_notice("Scheduled settings failed or changed");
+        }
+        return;
+    }
     if (now>=plan.due+3600) {
         if (write_plan(NULL)==ESP_OK) last="missed";
         return;
@@ -167,7 +193,11 @@ void rb27_maintenance_status(cJSON *out)
     cJSON_AddNumberToObject(out,"age",(esp_timer_get_time()-checked)/1000000);
     cJSON_AddStringToObject(out,"last",last);
     cJSON_AddStringToObject(out,"policy",rb28_update_permitted(false)?"signed":rb28_update_permitted(true)?"open":"blocked");
-    if (pending) {
+    cJSON_AddBoolToObject(out,"settingsClock",rb29_time_synced());
+    if (pending && plan.kind==SETTINGS_JOB) {
+        cJSON_AddNumberToObject(out,"settingsDue",plan.due);
+        recovery_patch_rows(&plan.patch,cJSON_AddArrayToObject(out,"settingsRows"));
+    } else if (pending) {
         cJSON_AddNumberToObject(out,"due",plan.due);
         cJSON_AddStringToObject(out,"tag",plan.tag);
     }
@@ -181,10 +211,50 @@ static int integer(const cJSON *in,const char *name,int max)
     return cJSON_IsNumber(i) && i->valueint==i->valuedouble && i->valueint>=0 && i->valueint<=max ? i->valueint : -1;
 }
 
+static esp_err_t change_settings(const cJSON *in,cJSON *out,bool preview,bool schedule)
+{
+    int slot=integer(in,"slot",RECOVERY_LIVE);
+    const cJSON *fields=cJSON_GetObjectItemCaseSensitive(in,"fields");
+    if (slot<0 || !fields) return ESP_ERR_INVALID_ARG;
+    if (!preview && (pending || rb27_safe_mode())) return ESP_ERR_INVALID_STATE;
+    ticket_t job={.kind=SETTINGS_JOB};
+    esp_err_t err=recovery_prepare(RECOVERY_LIVE,slot,fields,out,&job.patch);
+    if (err!=ESP_OK || preview) return err;
+    const cJSON *revision=cJSON_GetObjectItemCaseSensitive(in,"revision");
+    if (!cJSON_IsNumber(revision) || !recovery_patch_valid(&job.patch) ||
+        revision->valuedouble!=cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(out,"revision"))) {
+        cJSON_AddStringToObject(out,"error","Проверьте изменения ещё раз / Preview changes again");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (schedule) {
+        const cJSON *at=cJSON_GetObjectItemCaseSensitive(in,"at");
+        time_t now=time(NULL);
+        if (!rb29_time_synced()) return ESP_ERR_INVALID_STATE;
+        if (!cJSON_IsNumber(at) || !(at->valuedouble>=now+60 && at->valuedouble<=now+30*86400))
+            return ESP_ERR_INVALID_ARG;
+        job.due=(int64_t)at->valuedouble;
+        if (job.due!=at->valuedouble || !valid_plan(&job)) return ESP_ERR_INVALID_ARG;
+        return write_plan(&job);
+    }
+    err=recovery_apply_patch(&job.patch);
+    if (err==ESP_OK) rb27_request_reboot();
+    return err;
+}
+
 esp_err_t rb27_maintenance_action(const char *op,const cJSON *in,cJSON *out)
 {
     if (!strcmp(op,"check")) { selftest(); return ESP_OK; }
-    if (!strcmp(op,"cancel")) return write_plan(NULL);
+    bool cancel_settings=!strcmp(op,"cancelSettings");
+    if (!strcmp(op,"cancel") || cancel_settings) {
+        if (pending && (plan.kind==SETTINGS_JOB)!=cancel_settings)
+            return ESP_ERR_INVALID_STATE;
+        return write_plan(NULL);
+    }
+    if (!strcmp(op,"compare")) {
+        recovery_patch_t unused;
+        return recovery_prepare(integer(in,"from",RECOVERY_LIVE),integer(in,"slot",2),NULL,out,&unused);
+    }
+    if (!strcmp(op,"preview")) return change_settings(in,out,true,false);
     if (!strcmp(op,"settings")) {
         int board=integer(in,"board",2), day=integer(in,"day",31);
         const cJSON *testing=cJSON_GetObjectItemCaseSensitive(in,"testing");
@@ -194,6 +264,8 @@ esp_err_t rb27_maintenance_action(const char *op,const cJSON *in,cJSON *out)
         return rb27_save_record("x27_maint",&next,sizeof(next));
     }
     if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in,"confirmed"))) return ESP_ERR_INVALID_ARG;
+    if (!strcmp(op,"applySettings")) return change_settings(in,out,false,false);
+    if (!strcmp(op,"scheduleSettings")) return change_settings(in,out,false,true);
     if (!strcmp(op,"schedule")) {
         const char *tag=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(in,"tag"));
         const cJSON *plain=cJSON_GetObjectItemCaseSensitive(in,"allowUnsigned");

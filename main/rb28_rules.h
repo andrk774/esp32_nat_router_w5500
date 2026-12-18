@@ -77,6 +77,23 @@ static inline bool rb28_sleep(const rb28_settings_t *s, policy_time_t now, uint3
     return policy_in_window(&window,now);
 }
 
+// TTL zero for a captive portal so the synthetic answer expires immediately.
+static inline size_t rb29_local_answer(uint8_t *packet,size_t end,uint32_t ap_ip,
+                                      uint8_t octet,uint8_t ttl)
+{
+    // Retain the echoed question and sanitize any EDNS OPT before moving it.
+    size_t size=dns_error(packet,end,octet ? 0 : DNS_NXDOMAIN);
+    packet[2]|=4;
+    if (!octet || dns_read16(packet+end-4)!=1) return size;
+    memmove(packet+end+16,packet+end,size-end);
+    const uint8_t header[]={0xc0,12,0,1,0,1,0,0,0,ttl,0,4};
+    memcpy(packet+end,header,sizeof(header));
+    memcpy(packet+end+12,&ap_ip,3);
+    packet[end+15]=octet;
+    packet[7]=1;
+    return size+16;
+}
+
 // A validated IN question in a DNS_UDP_MAX buffer. The entire home.arpa
 // namespace stays local even if a name is missing or a guest asks for it.
 static inline size_t rb28_local(const rb28_settings_t *s,const char *name,uint32_t ap_ip,
@@ -93,15 +110,5 @@ static inline size_t rb28_local(const rb28_settings_t *s,const char *name,uint32
             break;
         }
     }
-    // Retain the echoed question and sanitize any EDNS OPT before moving it.
-    size_t size=dns_error(packet,end,octet ? 0 : DNS_NXDOMAIN);
-    packet[2]|=4;
-    if (!octet || dns_read16(packet+end-4)!=1) return size;
-    memmove(packet+end+16,packet+end,size-end);
-    const uint8_t header[]={0xc0,12,0,1,0,1,0,0,0,60,0,4};
-    memcpy(packet+end,header,sizeof(header));
-    memcpy(packet+end+12,&ap_ip,3);
-    packet[end+15]=octet;
-    packet[7]=1;
-    return size+16;
+    return rb29_local_answer(packet,end,ap_ip,octet,60);
 }

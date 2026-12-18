@@ -15,13 +15,14 @@
 #include "rb27_hardware.h"
 #include "rb27_modem.h"
 #include "usb_modem_uplink.h"
-#include "modem27_parse.h"
+#include "modem29_parse.h"
 
 #define RADIO_KEY "x27_radio"
 #define USSD_KEY "x27_ussd"
 #define CACHE_US INT64_C(60000000)
 
-typedef enum { READ_SMS, USSD, SET_BAND, SEND_SMS } operation_t;
+typedef enum { READ_SMS, USSD, SET_BAND, SEND_SMS, RADIO_TASK } operation_t;
+static void (*radio_work)(void);
 typedef struct {
     operation_t op;
     unsigned session, value, last, ticket;
@@ -93,7 +94,7 @@ void rb27_modem_link(bool up, int internet, int dns)
         dns==0 ? MOBILE_DNS : internet>0 && dns>0 ? MOBILE_OK : MOBILE_WAIT);
 }
 
-static const char *diagnosis(const modem27_radio_t *radio)
+const char *rb29_modem_diagnosis(const modem27_radio_t *radio)
 {
     int mode = router_profile.backup ? router_profile.backup : router_profile.mode;
     if (mode < WAN_PPP) return "disabled";
@@ -168,7 +169,7 @@ void rb27_modem_status(cJSON *out)
     cJSON_AddBoolToObject(out, "autoApn", policy.automatic);
     cJSON_AddBoolToObject(out, "manualApn", router_profile.apn[0]!=0);
     cJSON_AddBoolToObject(out, "roamingBlocked", rb27_roaming_blocked());
-    cJSON_AddStringToObject(out, "diagnosis", diagnosis(available ? &radio : NULL));
+    cJSON_AddStringToObject(out, "diagnosis", rb29_modem_diagnosis(available ? &radio : NULL));
     cJSON_AddBoolToObject(out, "power", rb27_modem_power_available());
     cJSON_AddNumberToObject(out, "backoff", atomic_load(&wait_seconds));
     cJSON_AddNumberToObject(out, "level", atomic_load(&retries));
@@ -216,8 +217,10 @@ static void run(void *unused)
     // While busy, only this task writes job.message. No cached contents go
     // into diagnostics, status polls, backup, NVS or system logs.
     esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (!rb_trial_pending() && !rb27_safe_mode()) {
+    if (job.op==RADIO_TASK) radio_work(); // reports skipped jobs too
+    else if (!rb_trial_pending() && !rb27_safe_mode()) {
         switch (job.op) {
+        case RADIO_TASK: break;
         case SEND_SMS: err = usb_modem_send(job.session, job.message.from, job.message.text); break;
         case READ_SMS: err = usb_modem_sms(job.session, job.value, job.last, &job.message); break;
         case USSD: err = usb_modem_balance(job.session, job.value, &job.message); break;
@@ -279,6 +282,22 @@ esp_err_t rb27_modem_balance(char *out, size_t size)
     return err;
 }
 
+esp_err_t rb29_modem_start(void (*operation)(void), bool sms)
+{
+    if (!operation || !atomic_load(&initialized) || rb_trial_pending() || rb27_safe_mode())
+        return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(jobs,0)!=pdTRUE) return ESP_ERR_TIMEOUT;
+    expire();
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if (!job.busy && !job.ticket && (!sms || esp_timer_get_time()>=send_after)) {
+        radio_work=operation;
+        err=submit(RADIO_TASK,0,0,0,NULL,NULL);
+        if (err==ESP_OK && sms) send_after=esp_timer_get_time()+30000000;
+    }
+    xSemaphoreGive(jobs);
+    return err;
+}
+
 static int integer(const cJSON *in, const char *name)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(in, name);
@@ -300,6 +319,10 @@ static esp_err_t collect(const cJSON *in, cJSON *out)
         if (job.op == READ_SMS) {
             cJSON_AddStringToObject(out, "from", job.message.from);
             cJSON_AddBoolToObject(out, "unread", job.message.unread);
+            cJSON_AddBoolToObject(out,"tariffChange",modem29_tariff(job.message.text));
+        } else {
+            uint64_t bytes;
+            if (modem29_data(job.message.text,&bytes)) cJSON_AddNumberToObject(out,"dataBytes",bytes);
         }
     }
     memset(&job, 0, sizeof(job));
@@ -362,6 +385,11 @@ esp_err_t rb27_modem_action(const char *op, const cJSON *in, cJSON *out)
         }
     } else if (!strcmp(op, "balance")) {
         if (code >= 1 && code <= 3) err = submit(USSD, code, 0, radio.session, out, NULL);
+    } else if (!strcmp(op,"package")) {
+        // One-shot checks only. Never persist these as bot balance presets.
+        if (code>=11 && code<=13 && integer(in,"session")==(int)radio.session &&
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in,"confirm")))
+            err=submit(USSD,code,0,radio.session,out,NULL);
     } else if (!strcmp(op, "sms")) {
         int slot = integer(in, "slot");
         if (!radio.sms) err = ESP_ERR_NOT_SUPPORTED;

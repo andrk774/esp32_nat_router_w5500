@@ -14,6 +14,7 @@
 #include "policy_core.h"
 #include "router_runtime.h"
 #include "rb28_rules.h"
+#include "rb27_family.h"
 #include "router_config.h"
 #include "wifi_config.h"
 
@@ -32,6 +33,9 @@ static int64_t last_checkpoint;
 static StaticSemaphore_t mutex_buffer;
 static SemaphoreHandle_t mutex;
 static portMUX_TYPE packet_lock = portMUX_INITIALIZER_UNLOCKED;
+
+void rb29_policy_enter(void) { portENTER_CRITICAL(&packet_lock); }
+void rb29_policy_exit(void) { portEXIT_CRITICAL(&packet_lock); }
 
 /* MACs change only while both locks are held. A zero MAC marks an empty slot.
  * Don't parse frames or lock the packet path if no rules are configured. */
@@ -60,7 +64,8 @@ bool client_policy_allow(const struct pbuf *p, bool download)
     bool mobile_backup=restricted && rb27_mobile_only();
     bool backup=mobile_backup || (restricted && !ap_connect);
     uint32_t guest=router_guest_active() ? (download ? rules->guest_down : rules->guest_up) : 0;
-    if ((!count && !cutoff && !rb27_priority_enabled() &&
+    bool family=rb29_family_active();
+    if ((!family && !count && !cutoff && !rb27_priority_enabled() &&
          !rules->background && !backup && !guest) || !p || p->tot_len < POLICY_HEADER_LEN) return true;
     // Maximum IPv4 header plus Ethernet and the two port numbers. lwIP
     // may put even the fixed header in more than one buffer.
@@ -68,7 +73,7 @@ bool client_policy_allow(const struct pbuf *p, bool download)
     uint16_t len=POLICY_HEADER_LEN;
     const uint8_t *frame = pbuf_get_contiguous(p, hdr, sizeof(hdr), len, 0);
     if (!frame) return false;
-    if ((rules->background || backup) && frame[12]==8 && !frame[13] && frame[14]>>4==4 &&
+    if ((family || rules->background || backup) && frame[12]==8 && !frame[13] && frame[14]>>4==4 &&
         (frame[23]==6 || frame[23]==17) && !(frame[20]&0x1f) && !frame[21]) {
         unsigned ihl=4*(frame[14]&15);
         if (ihl>=20 && p->tot_len>=14+ihl+4) {
@@ -87,10 +92,12 @@ bool client_policy_allow(const struct pbuf *p, bool download)
             if (ihl<20 || len<14+ihl+4 || (frame[20]&0x3f) || frame[21] ||
                 dns_read16(frame+14+ihl+2)==53) return false;
         }
+        if (family && !download && frame[12]==8 && !frame[13] && !memcmp(frame+30,&my_ap_ip,4))
+            return rb29_local_frame(frame,len);
         return true;
     }
     if (cutoff || !rb28_permitted(rules,mac,backup)) return false;
-    if (!policy_valid_mac(mac)) return !guest;
+    if (!policy_valid_mac(mac)) return !guest && !family;
     static policy_priority_t traffic;
     static policy_bucket_t guests[2];
     bool priority;
@@ -103,9 +110,12 @@ bool client_policy_allow(const struct pbuf *p, bool download)
     portENTER_CRITICAL(&packet_lock);
     int i = find_slot(mac, count);
     policy_bucket_t next=guests[download];
-    bool allowed = policy_take(&next,guest,p->tot_len,now_us) &&
+    rb29_ticket_t ticket;
+    bool allowed = (!family || rb29_prepare(&ticket,mac,download,p->tot_len,now_us)) &&
+        policy_take(&next,guest,p->tot_len,now_us) &&
         policy_admit(i < 0 ? NULL : &slots[i],wall_clock,download,
                      p->tot_len,now_us,&traffic,rate,priority);
+    if (allowed && family) rb29_commit(&ticket);
     if (allowed && guest) guests[download]=next;
     portEXIT_CRITICAL(&packet_lock);
     return allowed;
@@ -178,6 +188,7 @@ static void save_on_restart(void)
 {
     if (xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         save_dirty(true);
+        rb29_family_checkpoint();
         xSemaphoreGive(mutex);
     }
 }
@@ -198,6 +209,7 @@ void client_policy_tick(void)
     if (due) last_checkpoint = us;
     save_dirty(due);
     xSemaphoreGive(mutex);
+    rb29_family_tick(now,due);
     rb28_rules_tick(now);
 }
 
@@ -236,6 +248,7 @@ void client_policy_init(void)
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGE(TAG, "Reading policies failed: %s", esp_err_to_name(err));
     }
+    rb27_family_init();
     client_policy_tick();
     refresh_slot_limit();
     if (esp_register_shutdown_handler(save_on_restart) != ESP_OK)

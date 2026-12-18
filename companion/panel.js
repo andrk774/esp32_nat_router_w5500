@@ -93,7 +93,7 @@ function lock() {
   $('#routers').replaceChildren();
   $('#note').textContent = $('#key').value = '';
   $('#login').hidden = false;
-  $('#summary').hidden = $('#lock').hidden = true;
+  $('#summary').hidden = $('#lock').hidden = $('#extensions').hidden = true;
 }
 
 async function refresh() {
@@ -111,6 +111,14 @@ async function refresh() {
     if (!response.ok) throw Error();
     const next = await response.json();
     if (token !== current) return;
+    if(!$('#login').hidden) {
+      fetch('/extensions',{headers:{Authorization:'Bearer '+current}}).then(r=>r.json()).then(names=>{
+        if(current!==token || !Array.isArray(names)) return;
+        for (const a of document.querySelectorAll('#extensions a'))
+          a.hidden=!names.includes(a.pathname.slice(1,-5));
+        $('#extensions').hidden=!names.length;
+      }).catch(()=>{});
+    }
     $('#login').hidden = true;
     $('#summary').hidden = $('#lock').hidden = false;
     if (JSON.stringify(data) !== JSON.stringify(next)) {

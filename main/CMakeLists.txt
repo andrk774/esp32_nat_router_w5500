@@ -13,13 +13,14 @@ endif()
 # Declare the universal profile's private headers before that pass finishes.
 if(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND main_priv_requires esp_driver_tsens esp_http_client esp_psram spi_flash mbedtls esp_hw_support
-        esp_driver_spi esp_driver_i2c esp_driver_sdmmc sdmmc esp_driver_sdspi)
+        esp_driver_uart bt esp_driver_spi esp_driver_i2c esp_driver_sdmmc sdmmc esp_driver_sdspi)
 endif()
 
 set(router_sources "ota_trial.c")
 if(CONFIG_ROUTER_UNIVERSAL)
     list(APPEND router_sources "rb27.c" "rb27_system.c" "rb27_modem.c" "rb27_telegram.c"
         "rb27_routes.c" "rb27_network.c" "rb27_hardware.c" "rb27_update.c"
+        "rb27_family.c" "rb27_health.c" "rb27_sensors.c" "rb27_radio.c"
         "rb27_rules.c" "rb27_maintenance.c" "rb27_access.c")
     list(APPEND router_sources "telemetry.c" "recovery.c" "rb_online.c" "router_control.c" "router_wan.c" "client_policy.c" "dns_filter.c")
 endif()

@@ -26,6 +26,7 @@
 #include "rb27_hardware_json.h"
 #include "rb27_hardware_log.h"
 #include "rb27_hardware_tft.h"
+#include "rb27_sensors.h"
 
 #define HARDWARE_KEY "x27_hw"
 #define VALID_CLOCK 1704067200LL
@@ -45,6 +46,7 @@ typedef struct {
     int ambient_centi, humidity_centi;
     int battery_mv, charge_pct;
     int64_t sample_ms, low_valid_ms;
+    hw_energy_t energy;
 } readings_t;
 static readings_t values = {.ups = -1};
 static portMUX_TYPE values_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -53,14 +55,28 @@ static bool fan_ready, fan_on, relays_ready;
 static const int relay_pins[] = {BTN_WAN, BTN_VPN};
 static int64_t relay_until[2];
 
+static const int eth_pins[] = {
+    CONFIG_ETH_SPI_MISO_GPIO, CONFIG_ETH_SPI_MOSI_GPIO, CONFIG_ETH_SPI_SCLK_GPIO,
+    CONFIG_ETH_SPI_CS_GPIO, CONFIG_ETH_SPI_INT_GPIO, CONFIG_ETH_SPI_RST_GPIO
+};
+
+static bool fixed_pin(int gpio)
+{
+    if (hw_fixed_pin(gpio)) return true;
+    for (unsigned i = 0; i < sizeof(eth_pins)/sizeof(*eth_pins); i++)
+        if (eth_pins[i] == gpio) return true;
+    return false;
+}
+
 bool rb27_hardware_pin_reserved(int gpio)
 {
-    return hw_has_pin(used, gpio);
+    return fixed_pin(gpio) || hw_has_pin(used | rb29_sensor_pins(), gpio);
 }
 
 bool rb27_oled_pins_busy(int sda, int scl)
 {
-    return hw_oled_conflict(hw_pins(&cfg), sda, scl);
+    return fixed_pin(sda) || fixed_pin(scl) ||
+           hw_oled_conflict(hw_pins(&cfg) | rb29_sensor_pins(), sda, scl);
 }
 
 bool rb27_modem_power_available(void) { return atomic_load(&power_ready); }
@@ -74,19 +90,52 @@ esp_err_t rb27_modem_power(bool on)
     return gpio_set_level(MODEM_EN, on ? 1 : 0);
 }
 
-static bool pins_busy(const hw_config_t *c)
+static bool system_busy(uint64_t pins)
 {
-    uint64_t pins = hw_pins(c);
-    int taken[] = {led_gpio, led_strip_gpio, antenna_gpio, antenna_en_gpio,
-                   CONFIG_ETH_SPI_MISO_GPIO, CONFIG_ETH_SPI_MOSI_GPIO, CONFIG_ETH_SPI_SCLK_GPIO,
-                   CONFIG_ETH_SPI_CS_GPIO, CONFIG_ETH_SPI_INT_GPIO, CONFIG_ETH_SPI_RST_GPIO};
+    int taken[] = {led_gpio, led_strip_gpio, antenna_gpio, antenna_en_gpio};
     for (unsigned i = 0; i < sizeof(taken)/sizeof(*taken); i++)
         if (hw_has_pin(pins, taken[i])) return true;
+    for (unsigned i = 0; i < sizeof(eth_pins)/sizeof(*eth_pins); i++)
+        if (hw_has_pin(pins, eth_pins[i])) return true;
     bool enabled;
     int sda, scl;
     oled_display_get_config(&enabled, &sda, &scl);
-    return (enabled && hw_oled_conflict(pins, sda, scl)) ||
+    return enabled && hw_oled_conflict(pins, sda, scl);
+}
+
+bool rb29_accessory_busy(uint64_t mask)
+{
+    return (mask & hw_pins(&cfg)) || system_busy(mask);
+}
+
+static bool pins_busy(const hw_config_t *c)
+{
+    uint64_t pins = hw_pins(c);
+    return system_busy(pins) || (pins & rb29_sensor_pins()) ||
            (c->tf && CONFIG_ETH_SPI_HOST == SPI3_HOST);
+}
+
+static void pin_status(cJSON *out)
+{
+    cJSON *map = cJSON_AddObjectToObject(out, "pinUse");
+    if (!map) return;
+    cJSON_AddItemToObject(map, "eth", cJSON_CreateIntArray(eth_pins, 6));
+    cJSON_AddNumberToObject(map, "led", led_gpio);
+    cJSON_AddNumberToObject(map, "pixel", led_strip_gpio);
+    cJSON_AddNumberToObject(map, "ant", antenna_gpio);
+    cJSON_AddNumberToObject(map, "antEn", antenna_en_gpio);
+    bool enabled;
+    int sda, scl;
+    oled_display_get_config(&enabled, &sda, &scl);
+    if (enabled) {
+        cJSON_AddNumberToObject(map, "sda", sda);
+        cJSON_AddNumberToObject(map, "scl", scl);
+    }
+    uint64_t pins = rb29_sensor_pins();
+    cJSON_AddBoolToObject(map, "gps", (pins & SENSOR_GPS) != 0);
+    cJSON_AddBoolToObject(map, "contact", (pins & SENSOR_CASE) != 0);
+    cJSON_AddBoolToObject(map, "rtu", (pins & SENSOR_RTU) != 0);
+    cJSON_AddBoolToObject(map, "spi3", CONFIG_ETH_SPI_HOST == SPI3_HOST);
 }
 
 static void add_device(i2c_master_dev_handle_t *dev, int addr)
@@ -185,6 +234,9 @@ static bool read_ina(uint8_t reg, uint16_t *n)
 static bool meter_sample(readings_t *v)
 {
     uint16_t maker, die, shunt, voltage, mode;
+    if (cfg.ina219)
+        return read_ina(0, &mode) && read_ina(1, &shunt) && read_ina(2, &voltage) &&
+               ina219_sample(mode, voltage, (int16_t)shunt, cfg.shunt_mohm, &v->mv, &v->ma);
     return read_ina(0xfe, &maker) && maker == 0x5449 &&
            read_ina(0xff, &die) && (die >> 4) == 0x226 &&
            read_ina(0, &mode) && (mode & 7) == 7 &&
@@ -420,7 +472,7 @@ static void hardware_task(void *arg)
     if (rtc) clock_sample(&v);
     if (cfg.tf) v.card = mount_card() ? 1 : -1;
     v.tft_started = cfg.tft && tft_init();
-    int64_t clock_at = 60000, sample_at = 0, log_at = cfg.ups ? 5000 : 0;
+    int64_t clock_at = 60000, sample_at = 0, meter_at = 0, log_at = cfg.ups ? 5000 : 0;
     for (;;) {
         int64_t ms = esp_timer_get_time() / 1000;
         poll_inputs(&v, ups_ready, ms);
@@ -429,9 +481,16 @@ static void hardware_task(void *arg)
             clock_at = ms + 60000;
             clock_sample(&v);
         }
+        if (ina && ms >= meter_at) {
+            meter_at = ms + 250;
+            v.meter_ok = meter_sample(&v);
+            bool was_low = v.energy.sag;
+            hw_energy_update(&v.energy, ms, v.meter_ok, v.mv, v.ma, cfg.sag_mv);
+            if (was_low != v.energy.sag)
+                rb_notice(v.energy.sag ? "Просадка напряжения питания" : "Напряжение восстановлено");
+        }
         if (ms >= sample_at) {
             sample_at = ms + 2000;
-            if (ina) v.meter_ok = meter_sample(&v);
             if (bme) v.bme_ok = bme_sample(&v);
             if (gauge) v.gauge_ok = gauge_sample(&v);
             saver_update(&v);
@@ -458,15 +517,13 @@ void rb27_hardware_init(void)
 {
     cfg = hw_defaults();
     hw_config_t saved = cfg;
-    if (rb27_load_record(HARDWARE_KEY, &saved, sizeof(saved))) {
-        invalid = saved.version != 2 || !hw_valid(&saved);
-        if (!invalid) cfg = saved;
-    } else if (rb27_load_record(HARDWARE_KEY, &saved, HW_V1_SIZE)) {
-        invalid = saved.version != 1 || !hw_valid(&saved);
-        if (!invalid) {
-            cfg = saved;
-            cfg.version = 2;
-        }
+    unsigned version = rb27_load_record(HARDWARE_KEY,&saved,sizeof(saved)) ? 3 :
+                       rb27_load_record(HARDWARE_KEY,&saved,HW_V2_SIZE) ? 2 :
+                       rb27_load_record(HARDWARE_KEY,&saved,HW_V1_SIZE) ? 1 : 0;
+    invalid = version ? saved.version != version || !hw_valid(&saved) : !rb28_record_absent(HARDWARE_KEY);
+    if (version && !invalid) {
+        cfg = saved;
+        cfg.version = 3;
     }
     bool enabled;
     int sda, scl;
@@ -475,6 +532,7 @@ void rb27_hardware_init(void)
         used = HW_PIN(sda) | HW_PIN(scl);
     uint64_t pins = hw_pins(&cfg);
     used |= pins;
+    rb27_sensors_init();
     conflict = pins_busy(&cfg);
     if (conflict) return;
     atomic_store(&rgb_ready, led_strip_is_active());
@@ -505,6 +563,7 @@ void rb27_hardware_status(cJSON *out)
         v.bme_ok = v.gauge_ok = v.meter_ok = false;
     }
     if (!hw_ups_fresh(v.low_valid_ms, now)) v.ups = -1;
+    pin_status(out);
     cJSON_AddBoolToObject(out, "bme", cfg.bme);
     cJSON_AddBoolToObject(out, "gauge", cfg.gauge);
     cJSON_AddBoolToObject(out, "fan", cfg.fan);
@@ -544,6 +603,9 @@ void rb27_hardware_status(cJSON *out)
     }
     cJSON_AddBoolToObject(out, "rtc", cfg.rtc);
     cJSON_AddBoolToObject(out, "ina", cfg.ina);
+    cJSON_AddBoolToObject(out, "ina219", cfg.ina219);
+    cJSON_AddNumberToObject(out, "sagMv", cfg.sag_mv);
+    cJSON_AddNumberToObject(out, "capacityWh", cfg.capacity_wh);
     cJSON_AddBoolToObject(out, "ups", cfg.ups);
     cJSON_AddBoolToObject(out, "tf", cfg.tf);
     cJSON_AddBoolToObject(out, "tft", cfg.tft);
@@ -560,9 +622,19 @@ void rb27_hardware_status(cJSON *out)
     cJSON_AddNumberToObject(out, "battery", v.ups);
     cJSON_AddNumberToObject(out, "card", v.card);
     cJSON_AddNumberToObject(out, "records", v.records);
-    if (v.meter_ok) {
+    if (v.energy.sampled) {
+        cJSON_AddNumberToObject(out, "wh", v.energy.mw_ms / 3600000000.0);
+        cJSON_AddNumberToObject(out, "sagCount", v.energy.sags);
+        cJSON_AddNumberToObject(out, "minMv", v.energy.minimum_mv);
+    }
+    if (v.meter_ok && sensor_fresh(v.energy.last_ms,now,2000)) {
         cJSON_AddNumberToObject(out, "mv", v.mv);
         cJSON_AddNumberToObject(out, "ma", v.ma);
+        cJSON_AddNumberToObject(out, "powerW", v.energy.mw / 1000.0);
+        if (cfg.sag_mv) cJSON_AddBoolToObject(out, "sag", v.energy.sag);
+        int runtime = hw_runtime_minutes(&v.energy, cfg.capacity_wh, v.charge_pct);
+        if (runtime >= 0 && v.gauge_ok && (!cfg.ups || (v.ups >= 0 && (v.ups & 1))))
+            cJSON_AddNumberToObject(out, "runtimeMin", runtime);
     }
 }
 
@@ -572,6 +644,12 @@ esp_err_t rb27_hardware_action(const char *op, const cJSON *in, cJSON *out)
     if (strcmp(op, "save")) return ESP_ERR_INVALID_ARG;
     hw_config_t next;
     if (!hw_parse_settings(in, &next)) return ESP_ERR_INVALID_ARG;
+    // Older clients cannot edit the meter type and alarm settings.
+    if (!cJSON_GetObjectItemCaseSensitive(in, "ina219")) {
+        next.ina219 = cfg.ina219;
+        next.sag_mv = cfg.sag_mv;
+        next.capacity_wh = cfg.capacity_wh;
+    }
     if (pins_busy(&next)) {
         cJSON_AddStringToObject(out, "error", "GPIO/SPI conflict");
         return ESP_ERR_INVALID_STATE;

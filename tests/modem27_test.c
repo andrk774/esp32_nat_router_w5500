@@ -69,6 +69,13 @@ static esp_err_t usbh_modem_ppp_start(unsigned timeout)
     return ESP_OK;
 }
 #include "../usb_modem_components/usb_modem_uplink/modem27_at.h"
+static unsigned resets;
+static esp_err_t restart_port(bool cycle_supply)
+{
+    assert(!cycle_supply);
+    ++resets;
+    return ESP_OK;
+}
 static void vTaskDelay(unsigned delta)
 {
     ticks += delta;
@@ -114,6 +121,10 @@ static void test_io(void)
         {"AT+QENG=\"servingcell\"\r", "+QENG: \"servingcell\",\"CONNECT\",\"LTE\",\"FDD\",250,01,FA112,45,567,1,5,5\r\nOK\r\n"},
         {QCFG, "+QCFG: \"band\",0x3FF,0x800C5,0x0\r\nOK\r\n"},
         {"AT+CPMS?\r", "+CPMS: \"ME\",2,30,\"ME\",2,30\r\nOK\r\n"},
+        {"AT+QDSIM=?\r", "+QDSIM: (0,1)\r\nOK\r\n"},
+        {"AT+QDSIM?\r", "+QDSIM: 0\r\nOK\r\n"},
+        {"AT+QCAINFO\r", "+QCAINFO: \"PCC\",567,100,\"LTE BAND 1\",1\r\nOK\r\n"},
+        {"AT+QTEMP\r", "+QTEMP: \"xo_therm\",\"41\"\r\nOK\r\n"},
         {"AT+CGDCONT=1,\"IP\",\"internet.mts.ru\"\r", "OK\r\n"},
         {"AT+CMGF?\r", "+CMGF: 1\r\nOK\r\n"},
         {"AT+CMGF=0\r", "\r\nOK\r\n"},
@@ -123,6 +134,7 @@ static void test_io(void)
         {"AT+CUSD=1,\"*100#\",15\r", "OK\r\n\r\n+CUSD: 0,\"Balance 3.50 RUB\",15\r\n"},
         {"AT+CUSD=1,\"*102#\",15\r", "\r\nOK\r\n"},
         {"AT+CUSD=2\r", "OK\r\n"},
+        {"AT+CUSD=1,\"*155*0#\",15\r","OK\r\n+CUSD: 0,\"Remaining 1 GB\",15\r\n"},
         {"AT+CGMM\r", "EC20\r\nOK\r\n"},
         {"AT+CGMM\r", "EC25\r\nOK\r\n"},
         {QCFG, "+QCFG: \"band\",0,0x800C5,0\r\nOK\r\n"},
@@ -147,6 +159,8 @@ static void test_io(void)
     modem27_read(op, sizeof(op), &rssi, network, sizeof(network));
     assert(usb_modem_radio(&radio));
     assert(radio.registration==1 && radio.sim==SIM_READY && radio.sector && radio.pci==45);
+    assert(radio.band==1 && radio.slot==1 && radio.ca_count==1 && radio.ca[0]==1);
+    assert(radio.temperature_valid && radio.temperature==41);
     assert(usb_modem_home());
     modem28_dial();
     modem28_dial();
@@ -164,6 +178,7 @@ static void test_io(void)
     assert(usb_modem_balance(session, 1, &m) == ESP_OK);
     assert(!strcmp(m.text, "Balance 3.50 RUB"));
     assert(usb_modem_balance(session, 2, &m) == ESP_ERR_TIMEOUT);
+    assert(usb_modem_balance(session, 13, &m)==ESP_OK && !strcmp(m.text,"Remaining 1 GB"));
     assert(usb_modem_band(session, 99) == ESP_ERR_INVALID_ARG);
     assert(usb_modem_band(session, 20) == ESP_ERR_NOT_SUPPORTED);
     assert(usb_modem_band(session, 20) == ESP_OK);
@@ -208,6 +223,28 @@ static void test_io(void)
     ++ticks;
     assert(usb_modem_retry_apn(false));
     assert(!usb_modem_retry_apn(false));
+
+    // Reject a stale session, a different numbering scheme and a slot
+    // changed on the modem. Exactly one write for the valid request.
+    const transfer_t dual[]={
+        {"AT+QDSIM=?\r", "+QDSIM: (1,2)\r\nOK\r\n"},
+        {"AT+QDSIM=?\r", "+QDSIM: (0,1)\r\nOK\r\n"},
+        {"AT+QDSIM?\r", "+QDSIM: 1\r\nOK\r\n"},
+        {"AT+QDSIM=?\r", "+QDSIM: (0,1)\r\nOK\r\n"},
+        {"AT+QDSIM?\r", "+QDSIM: 0\r\nOK\r\n"},
+        {"AT+QDSIM=1\r", "OK\r\n"},
+        {"AT+QDSIM=?\r", "+QDSIM: (0,1)\r\nOK\r\n"},
+        {"AT+QDSIM?\r", "+QDSIM: 1\r\nOK\r\n"},
+        {NULL,NULL}
+    };
+    script=dual;
+    s_radio.slot=1;
+    assert(usb_modem_switch(session,1,2)!=ESP_OK && script==dual);
+    session=s_radio.session;
+    assert(usb_modem_switch(session,1,2)!=ESP_OK);
+    assert(usb_modem_switch(session,1,2)!=ESP_OK);
+    assert(usb_modem_switch(session,1,2)==ESP_OK);
+    assert(s_radio.session!=session && !usb_modem_home() && resets==1 && !script->cmd);
 }
 
 static void test_decode(void)

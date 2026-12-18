@@ -1,0 +1,77 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const html = fs.readFileSync(path.join(__dirname, '../components/http_server/pages/router.html'), 'utf8');
+async function check(browser, width, english) {
+    const page = await browser.newPage({ viewport: { width, height: 860 } });
+    try {
+        page.setDefaultTimeout(3000);
+        const errors = [];
+        let accept = false;
+        page.on('pageerror', e => errors.push(e.message));
+        page.on('dialog', d => accept ? d.accept() : d.dismiss());
+        await page.route('**/*', r => r.abort());
+        await page.setContent(html.match(/<style[^>]*>[\s\S]*?<\/style>/)[0] +
+            '<details open class="tool card"><fieldset><div class="stack" id="box"></div></fieldset></details>');
+        await page.evaluate(en => {
+            window.sent = [];
+            window.RB = { add(name, ru, title, mount, sample) {
+                window.sample = sample;
+                window.refresh = mount(document.getElementById('box'), {
+                    tr: (ru, title) => en ? title : ru,
+                    send: (op, data) => sent.push({op, ...data})
+                });
+                refresh(sample);
+            }};
+        }, english);
+        const load = async name => {
+            await page.addScriptTag({path:path.join(__dirname, '../web/features/'+name+'.js')});
+            assert.deepEqual(errors, []);
+            const overflow = await page.evaluate(() => [...document.querySelectorAll('#box, #box *')].filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.width && (r.right > innerWidth + 1 || r.left < -1 ||
+                    !['INPUT','SELECT'].includes(el.tagName) && el.scrollWidth > el.clientWidth + 1);
+            }).map(el => el.outerHTML.slice(0, 90)));
+            assert.deepEqual(overflow, []);
+        };
+        await load('hardware');
+        await page.click('[data-pin="17"]');
+        assert.match(await page.textContent('[data-pin-info]'), /SDA/);
+        assert.match(await page.textContent('[data-state="ina"]'), /Wh/);
+        await page.check('[name=tft]');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 0);
+        await page.uncheck('[name=tft]');
+        await page.fill('[name=sagMv]', '4600');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent[0].sagMv), 4600);
+        await load('sensors');
+        assert.match(await page.textContent('[data-sensor=gps]'), /[0-9]+\.[0-9]{4}/);
+        await page.check('[name=shareGps]');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 1);
+        accept = true;
+        await page.click('.primary');
+        assert.ok(await page.evaluate(() => sent[1].shareGps && sent[1].gps));
+        await page.uncheck('[name=gps]');
+        await page.click('.primary');
+        assert.ok(await page.evaluate(() => !sent[2].shareGps && !sent[2].gps));
+        await page.fill('[name=espMac]', 'ff:ff:ff:ff:ff:ff');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 3);
+        await page.evaluate(() => refresh({...sample, lat:undefined, lon:undefined, bleC:undefined}));
+        assert.doesNotMatch(await page.textContent('[data-sensor=gps]'), /[0-9]+\.[0-9]{4}/);
+        assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+}
+(async () => {
+    const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH ||
+        (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)});
+    try {
+        await check(browser, 320, false);
+        await check(browser, 960, true);
+        console.log('Sensor settings, GPS opt-in and pin diagram passed');
+    } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

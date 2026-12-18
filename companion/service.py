@@ -106,13 +106,18 @@ class Notices:
             time.sleep(5)
 
 
-def poll(router, notices, interval):
+def poll(router, notices, interval, extensions=()):
     while True:
         try:
             router.poll()
         except Exception as error:
             reason = str(error) if isinstance(error, CheckFailed) else type(error).__name__
             logging.warning("%s offline (%s)", router.name, reason)
+        for ext in extensions:
+            try:
+                ext.observe(router.name,router.state,router.extra)
+            except Exception as error:
+                logging.warning("%s observation failed (%s)",router.name,type(error).__name__)
         if notices:
             try:
                 notices.observe(router, router.state, dt.datetime.now(router.zone))
@@ -148,6 +153,14 @@ ASSETS = {"/": ("index.html", "text/html"), "/panel.js": ("panel.js", "text/java
           "/panel.css": ("panel.css", "text/css")}
 
 
+EXTENSIONS = ("ops","iot")
+for stem in EXTENSIONS:
+    for ext,mime in (("html","text/html"),("css","text/css"),("js","text/javascript")):
+        name = f"{stem}.{ext}"
+        if Path(__file__).with_name(name).is_file():
+            ASSETS["/"+name]=(name,mime)
+
+
 class Panel(http.server.BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -160,7 +173,7 @@ class Panel(http.server.BaseHTTPRequestHandler):
         if not isinstance(data, bytes):
             data = json.dumps(data).encode()
         self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Type", mime if mime == "application/pdf" else mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -182,7 +195,50 @@ class Panel(http.server.BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "")
         return token and auth.isascii() and secrets.compare_digest(auth, "Bearer " + token)
 
+    def extension(self, post):
+        name, _, suffix = self.path[1:].partition("/")
+        if name not in EXTENSIONS and self.path!="/metrics":
+            return False
+        metrics = self.path=="/metrics"
+        if metrics:
+            name,suffix="ops","metrics"
+        key = getattr(self.server,"metrics",None) if metrics else self.server.admin
+        if not self.authorized(key):
+            self.reply(401,{})
+            return True
+        extension = getattr(self.server,"extensions",{}).get(name)
+        if extension is None:
+            self.reply(404,{})
+            return True
+        try:
+            data = None
+            if post:
+                n=int(self.headers["Content-Length"])
+                require(not metrics and 1<=n<=4096 and self.headers.get_content_type()=="application/json")
+                data=json.loads(self.rfile.read(n))
+                require(type(data) is dict)
+            result=extension.handle(suffix,data)
+        except (KeyError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+            self.reply(400,{})
+        except Exception as exc:
+            logging.warning("Extension failed (%s)",type(exc).__name__)
+            self.reply(409,{})
+        else:
+            if isinstance(result,tuple):
+                self.reply(200,*result)
+            else:
+                self.reply(200,result)
+        return True
+
     def do_GET(self):
+        if self.extension(False):
+            return
+        if self.path=="/monitor":
+            if not self.authorized(getattr(self.server,"monitor",None)):
+                return self.reply(401,{})
+            return self.reply(200,{name:sensors(r.state) for name,r in self.server.routers.items()})
+        if self.path=="/extensions" and self.authorized(self.server.admin):
+            return self.reply(200,list(getattr(self.server,"extensions",{})))
         if self.path in ASSETS:
             name, mime = ASSETS[self.path]
             return self.reply(200, Path(__file__).with_name(name).read_bytes(), mime)
@@ -199,6 +255,8 @@ class Panel(http.server.BaseHTTPRequestHandler):
         return self.reply(404, {})
 
     def do_POST(self):
+        if self.extension(True):
+            return
         if self.path != "/action" or not self.authorized(self.server.admin):
             return self.reply(401, {})
         try:
@@ -232,16 +290,38 @@ def start(config_path, check=False):
             *(r.password for r in routers.values() if r.password)]
     keys.extend(secret(cfg[k]["token_env"], 12) for k in ("ntfy", "telegram", "vk")
                 if "token_env" in cfg.get(k, {}))
+    monitor = secret(panel["monitor_token_env"]) if "monitor_token_env" in panel else None
+    if monitor:
+        keys.append(monitor)
+    metrics = secret(panel["metrics_token_env"]) if "metrics_token_env" in panel else None
+    if metrics:
+        require("ops" in cfg, "metrics_token_env requires [ops]")
+        keys.append(metrics)
     require(len(set(keys)) == len(keys), "Use unique tokens and passwords")
     bots, targets = integrations(cfg, routers)
+    extensions = {}
+    for name in EXTENSIONS:
+        if name in cfg:
+            options=dict(cfg[name])
+            if name=="ops":
+                options["interval"]=interval
+            elif name=="iot":
+                options.setdefault("max_age",max(180,3*interval,3*options.get("interval",60)))
+            extensions[name]=__import__(name).Extension(options,routers,config_path.with_suffix(f".{name}.sqlite3"),targets)
+    for ext in extensions.values():
+        keys.extend(getattr(ext,"secrets",()))
+    require(len(set(keys)) == len(keys), "Use unique tokens and passwords")
     if check:
         print(f"Configuration OK · {len(routers)} routers · {len(bots)} bots · {len(targets)} destinations")
         return
     with http.server.ThreadingHTTPServer(("127.0.0.1", port), Panel) as server:
         server.admin, server.ha, server.routers = admin, ha, routers
+        server.extensions, server.metrics, server.monitor = extensions, metrics, monitor
+        for ext in extensions.values():
+            ext.start()
         notices = Notices(config_path.with_suffix(".sqlite3"), targets) if targets else None
         for router in routers.values():
-            threading.Thread(target=poll, args=(router, notices, interval), daemon=True).start()
+            threading.Thread(target=poll, args=(router, notices, interval, tuple(extensions.values())), daemon=True).start()
         for worker in bots + ([notices] if notices else []):
             threading.Thread(target=worker.run, daemon=True).start()
         print(f"RouterBox · http://127.0.0.1:{port}/", flush=True)

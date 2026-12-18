@@ -1,0 +1,146 @@
+// All traffic is intercepted. Use the production tools bundle with sample data.
+'use strict';
+const {chromium}=require('playwright');
+const {fixture}=require('./dashboard.cjs');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
+const html=read('components/http_server/pages/router.html');
+const scripts=fs.readdirSync(path.join(__dirname,'../web/features')).filter(f=>f.endsWith('.js'))
+  .map(f=>read('web/features/'+f)).join('\n');
+
+async function check(browser,width) {
+  const page=await browser.newPage({viewport:{width,height:800},locale:'ru-RU',hasTouch:width<600});
+  page.setDefaultTimeout(9000);
+  const s=fixture(),errors=[];
+  let denied=false,loads=0,reads=0;
+  s.settings.wifiSsid='sensitive-ssid';
+  s.clients[0].name='sensitive-alias';
+  const extra={network:{provider:0,categories:0,answered:4,errors:0},access:{staff:[],sessions:[],events:[],allow:[]}};
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',r=>{
+    const req=r.request();
+    if(req.method()==='GET') switch(req.url()){
+      case 'http://router.test/router':return r.fulfill({contentType:'text/html',body:html});
+      case 'http://router.test/router.webmanifest':return r.fulfill({json:{}});
+      case 'http://router.test/router/status':return r.fulfill(denied?{status:401}:{json:s});
+      case 'http://router.test/router-tools.js':loads++;return r.fulfill({contentType:'text/javascript',body:scripts});
+      case 'http://router.test/router/extra':reads++;return r.fulfill({json:extra});
+    }
+    errors.push(req.url());
+    return r.abort();
+  });
+  const refresh=async()=>{await page.click('#refresh');await page.waitForSelector('#refresh:enabled')};
+  const layout=async()=>assert.deepEqual(await page.evaluate(()=>[
+    document.documentElement,...document.querySelectorAll('dialog[open],#shortcuts,#comparison,#results')
+  ].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.id)),[]);
+  await page.goto('http://router.test/router');
+  await page.waitForSelector('#ratePlot polyline');
+  const count=()=>page.locator('#ratePlot polyline').first().evaluate(p=>p.points.length);
+  assert.equal(await count(),60);
+  await page.click('#zoomIn');
+  assert.equal(await count(),30);
+  await refresh();
+  assert.equal(await count(),30);
+  await page.click('#zoomOut');
+  assert.equal(await count(),60);
+  assert.equal(loads+reads,0);
+  await page.click('#comparison summary');
+  await page.selectOption('#duration','1');
+  await page.selectOption('#earlier','20250301');
+  await page.selectOption('#later','20250302');
+  assert.match(await page.innerText('#change'),/\+100/);
+  await page.selectOption('#duration','7');
+  assert.equal(await page.locator('#compareBars > div').count(),7);
+  await page.selectOption('#earlier','20250320');
+  assert.match(await page.innerText('#compareNote'),/до начала/);
+  await page.selectOption('#earlier','20250316');
+  assert(await page.isHidden('#compareNote'));
+  await layout();
+  s.traffic.daily=[{date:20241231,rx:0,tx:0},{date:20250101,rx:100,tx:50},
+    {date:20250103,rx:180,tx:0},{date:20250104,rx:0,tx:0}];
+  await refresh();
+  assert(await page.isVisible('#compareNote'));
+  await page.selectOption('#duration','3');
+  assert(await page.isVisible('#compareNote'));
+  s.traffic.daily.unshift({date:20241230,rx:0,tx:0});
+  s.traffic.daily.splice(3,0,{date:20250102,rx:120,tx:0});
+  await refresh();
+  await page.selectOption('#earlier','20250101');
+  assert(await page.isHidden('#compareNote'));
+  assert.match(await page.innerText('#change'),/\+100/);
+  await page.selectOption('#duration','1');
+  await page.selectOption('#earlier','20241231');
+  await page.selectOption('#later','20250101');
+  assert.match(await page.innerText('#change'),/\+150/);
+  assert.doesNotMatch(await page.innerText('#comparison'),/Infinity|NaN/);
+  await page.click('[data-help=usage]');
+  assert.match(await page.innerText('#guide'),/дн/);
+  await page.click('#pinTopic');
+  await page.click('#guide .close');
+  await page.click('#find');
+  await page.fill('#query','sensitive');
+  await page.waitForSelector('#emptySearch');
+  assert.equal(await page.locator('#results button').count(),0);
+  await page.fill('#query','<img src=x>');
+  assert.equal(await page.locator('#finder img').count(),0);
+  await page.fill('#query','Wake on LAN');
+  await page.waitForSelector('[data-open="tool-network"]');
+  assert.equal(loads,1);
+  assert.equal(reads,0);
+  await page.click('[data-pin="tool-network"]');
+  await layout();
+  await page.click('#results [data-open="tool-network"]');
+  await page.waitForSelector('[data-module=network][open]');
+  await page.click('[data-help="tool-network"]');
+  assert.match(await page.innerText('#guide'),/DNS/);
+  await page.keyboard.press('Escape');
+  await page.click('.lang [lang=en]');
+  await page.click('nav a[href="#overview"]');
+  await page.reload();
+  await page.waitForSelector('#shortcuts [data-open="tool-network"]');
+  assert.match(await page.innerText('#shortcuts'),/Data usage/);
+  await layout();
+  await page.click('#shortcuts [data-open="tool-network"]');
+  await page.waitForSelector('[data-module=network][open]');
+  await page.keyboard.press('Control+k');
+  await page.fill('#query','резервные коды');
+  await page.click('#results [data-open="tool-access"]');
+  await page.waitForSelector('[data-module=access][open]');
+  await page.click('#find');
+  await page.fill('#query','Time zone');
+  await page.press('#query','Enter');
+  await page.waitForSelector('[name=tz]');
+  await page.click('[data-help=clock]');
+  assert.match(await page.innerText('#guide'),/UTC/);
+  await page.keyboard.press('Escape');
+  await page.fill('[name=apn]','in.progress');
+  await page.click('#find');
+  await page.fill('#query','DNS filtering');
+  await page.click('[data-open=filter]');
+  assert.equal(await page.inputValue('[name=apn]'),'in.progress');
+  await page.click('nav a[href="#overview"]');
+  await page.click('[data-help=usage]');
+  await page.click('#pinTopic');
+  await page.click('#guide .close');
+  assert.equal(await page.locator('#shortcuts [data-open=usage]').count(),0);
+  s.traffic.daily=[];
+  s.history=[];
+  await refresh();
+  assert(await page.isHidden('#comparison'));
+  assert(await page.isDisabled('#zoomIn'));
+  denied=true;
+  await page.click('#find');
+  await page.evaluate(()=>refresh());
+  assert(await page.isHidden('#finder'));
+  await page.keyboard.press('Control+k');
+  assert(await page.isHidden('#finder'));
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('Dashboard comparison, help, favourites and search passed at '+width+'px');
+}
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium'});
+  try {for(const width of [320,1366])await check(browser,width);} finally {await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

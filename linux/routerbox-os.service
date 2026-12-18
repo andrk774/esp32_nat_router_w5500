@@ -1,0 +1,24 @@
+[Unit]
+Description=RouterBox OS isolated Ethernet router
+After=systemd-udev-trigger.service network.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I -B /opt/routerbox-os/routerbox_os.py run /etc/routerbox-os/router.toml --credentials /etc/routerbox-os/ppp.toml --move-ports
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# The namespace lasts only while members of this service hold a reference.
+KillMode=control-group
+TimeoutStopSec=12
+Restart=no
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+TemporaryFileSystem=/run:rw,nosuid,nodev,mode=0755
+TemporaryFileSystem=/var/lib/dhcpcd:rw,nosuid,nodev,mode=0755
+TemporaryFileSystem=/etc/ppp:ro,nosuid,nodev,mode=0755
+
+[Install]
+WantedBy=multi-user.target

@@ -4,12 +4,17 @@ import java.net.URI;
 
 /** A single local origin. No credentials, paths, untrusted redirects or public hosts. */
 final class Address {
+    static String discovered(boolean tls, String ipv4, int port) {
+        if (port < 1 || port > 65535 || !ipv4.matches("[0-9.]+")) throw new IllegalArgumentException();
+        String suffix = port == (tls ? 443 : 80) ? "" : ":" + port;
+        return origin((tls ? "https://" : "http://") + ipv4 + suffix);
+    }
     static String origin(String input) {
         String text = input.trim();
         URI uri = URI.create(text.contains("://") ? text : "http://" + text);
         String host = uri.getHost(), scheme = uri.getScheme();
         int port = uri.getPort();
-        if (host == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null ||
+        if (host == null || uri.getRawAuthority().endsWith(":") || uri.getRawUserInfo() != null || uri.getRawQuery() != null ||
             uri.getRawFragment() != null || (!uri.getPath().isEmpty() && !uri.getPath().equals("/")) ||
             !("http".equals(scheme) || "https".equals(scheme)) || port == 0 || port > 65535)
             throw new IllegalArgumentException();

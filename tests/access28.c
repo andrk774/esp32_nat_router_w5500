@@ -13,7 +13,10 @@ int64_t esp_timer_get_time(void) { return now; }
 void esp_fill_random(void *buf, size_t len)
 {
     /* Deterministic test values only. */
-    for (unsigned i=0;i<len;i++) ((unsigned char *)buf)[i]=(unsigned char)('0'+(i+1)%10);
+    static unsigned seed;
+    ++seed;
+    for (unsigned i=0;i<len;i++) ((unsigned char *)buf)[i]=len==20 ?
+        (unsigned char)('0'+(i+1)%10) : (unsigned char)(seed+i);
 }
 void rb27_request_reboot(void) { restart=true; }
 bool is_web_password_set(void) { return true; }
@@ -24,11 +27,12 @@ bool verify_web_password(const char *pass) { return !strcmp(pass,"test-only-admi
 #undef time
 
 typedef struct { size_t len; unsigned char data[4096]; } test_record_t;
-static test_record_t records[3];
+static test_record_t records[4];
 static test_record_t *find_key(const char *key)
 {
     if (!strcmp(key,"roles")) return &records[0];
     if (!strcmp(key,"audit")) return &records[1];
+    if (!strcmp(key,"pending")) return &records[3];
     assert(!strcmp(key,"tls"));
     return &records[2];
 }
@@ -79,6 +83,7 @@ static void read_file(const char *path, char *out, size_t size)
     fclose(file);
 }
 
+#include "access29.h"
 static void integration(char **argv)
 {
     rb27_access_init();
@@ -122,6 +127,7 @@ static void integration(char **argv)
     char auth[72];
     snprintf(auth,sizeof(auth),"Bearer %s",field(out,"token"));
     assert(rb_access_bearer(auth) && !rb_access_bearer("Bearer invalid"));
+    service29();
     assert(rb27_access_action("tlsOff",in,out)!=ESP_OK);
     assert(allowed(true,"{\"module\":\"modem\",\"op\":\"balanceOnly\"}"));
     assert(!allowed(true,"{\"module\":\"modem\",\"op\":\"sms\"}"));
@@ -204,6 +210,8 @@ int main(int argc, char **argv)
     puts("Access TOTP and address blocking passed");
 #if CONFIG_ROUTER_UNIVERSAL
     assert(argc==4);
+    rb27_access_init();
+    access29();
     integration(argv);
 #endif
 }

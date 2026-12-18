@@ -1,0 +1,222 @@
+RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo})=>{
+  const el=id=>box.querySelector('[data-radio="'+id+'"]');
+  const button=(id,label)=>`<button type="button" class="btn soft" data-radio="${id}">${label}</button>`;
+  const checkbox=(id,label)=>`<label><input type="checkbox" data-radio="${id}">${label}</label>`;
+  const number=(id,label,max,step=1,min=0)=>`<label>${label}<input type="number" data-radio="${id}"
+    min="${min}" max="${max}" step="${step}" required></label>`;
+  const select=id=>`<select data-radio="${id}"><option value="1">SIM 1</option><option value="2">SIM 2</option></select>`;
+  const slotForm=i=>`<div class="tile stack">
+    <strong>SIM ${i}</strong>
+    <div data-radio="usage${i}" class="stack"></div>
+    <div class="pair">
+      ${number('day'+i,tr('День, МиБ','Day, MiB'),10000000)}
+      ${number('night'+i,tr('Ночь, МиБ','Night, MiB'),10000000)}
+    </div>
+    ${number('rate'+i,tr('Цена за ГиБ, ₽','Rate per GiB, ₽'),1000000,.01)}
+  </div>`;
+  box.innerHTML=`
+    <strong data-radio="live"></strong>
+    <small data-radio="status" role="status"></small>
+    ${button('select','')}
+    <small>${tr('Смена SIM доступна на модемах Quectel с QDSIM и двумя подключёнными слотами. Проверьте APN и PIN обеих карт.',
+      'Switching requires a Quectel modem with QDSIM and two wired slots. Check the APN and PIN for both cards.')}</small>
+    ${button('pick','')}
+    <small>${tr('EC25 сравнивает доступность интернета, разброс и средний RSRP в одной сети. Нужны хотя бы три замера на каждом из двух диапазонов. Маска действует со следующего включения модема.',
+      'EC25 compares connectivity, RSRP range and average within one network. It needs at least three samples on each of two bands. The mask takes effect on the next modem boot.')}</small>
+    ${button('load',tr('Показать тарифы и историю','Show plans and history'))}
+    <div class="stack" style="overflow-wrap:anywhere" data-radio="details" hidden>
+      <strong>${tr('Пакеты на расчётный месяц','Billing cycle allowances')}</strong>
+      <small data-radio="clock"></small>
+      <small>${tr('В расчётной стоимости каждый ГиБ учитывается по заданной цене. Нулевой пакет отключает автопереход. Общий лимит роутера сохраняется.',
+        'Estimated cost uses your rate for every GiB. A zero allowance disables automatic switching. The router’s global cap still applies.')}</small>
+      ${slotForm(1)}${slotForm(2)}
+      <label>${tr('Профиль учёта без QDSIM','Accounting profile without QDSIM')}${select('slot')}</label>
+      <div class="pair">
+        ${number('start',tr('Ночь с, ч','Night from, h'),23)}
+        ${number('end',tr('До, ч','Until, h'),23)}
+      </div>
+      <small>${tr('Время роутера. Одинаковые часы оставляют только дневной пакет.','Router local time. Equal hours use only the day allowance.')}</small>
+      ${checkbox('rollover',tr('Переносить остаток на следующий месяц','Carry unused data into the next cycle'))}
+      ${checkbox('autoSim',tr('При исчерпании пакета менять SIM один раз за период','Switch SIM once per cycle when data runs out'))}
+      ${checkbox('alerts',tr('Платное SMS после трёх минут без интернета','Billable SMS after three minutes offline'))}
+      <label data-radio="recipient">${tr('Номер получателя','Recipient')}
+        <input type="tel" autocomplete="off" data-radio="phone" pattern="[+][1-9][0-9]{7,14}" maxlength="16" placeholder="+79001234567">
+        <small data-radio="phoneHint"></small>
+      </label>
+      <small>${tr('Только в домашней сети. Одна попытка за сбой, максимум одна в сутки. Номер хранится в настройках.',
+        'Home network only. One attempt per outage, at most once in 24 hours. The number is stored in settings.')}</small>
+      <button type="button" data-radio="save" class="btn primary">${tr('Сохранить тарифы','Save plans')}</button>
+      <strong>${tr('Журнал пополнений','Top-up log')}</strong>
+      <small>${tr('Запишите уже внесённую сумму. Роутер не проводит платежи.','Log an existing top-up. The router cannot make payments.')}</small>
+      <label>SIM${select('creditSlot')}</label>
+      ${number('amount',tr('Сумма, ₽','Amount, ₽'),1000000,.01,.01)}
+      ${button('credit',tr('Записать пополнение','Log top-up'))}
+      <div class="timeline" data-radio="credits"></div>
+      <strong>${tr('Операторы и диапазоны','Carriers and bands')}</strong>
+      <small>${tr('Доля успешных проверок, средний RSRP и разброс с момента загрузки. Замеры проводятся по очереди.',
+        'Successful check rate, mean RSRP and range since boot. Samples are taken at different times.')}</small>
+      <div class="timeline" data-radio="carriers"></div>
+      <strong>${tr('Смена сот и лучшее время','Cell changes and best hour')}</strong>
+      <small>${tr('Час с лучшей доступностью и RSRP по трём или более замерам в этой соте. Время роутера.',
+        'Hour with the best connectivity and RSRP across at least three samples in this cell. Router local time.')}</small>
+      <div class="timeline" data-radio="cells"></div>
+      <strong>${tr('Сбои мобильной связи','Mobile outages')}</strong>
+      <div class="timeline" data-radio="losses"></div>
+    </div>`;
+  const reasons={
+    usb:tr('Нет порта AT','AT port unavailable'),sim:tr('SIM отсутствует','SIM absent'),pin:'PIN',puk:'PUK',
+    quota:tr('Лимит','Quota'),roaming:tr('Роуминг','Roaming'),weak:tr('Слабый сигнал','Weak signal'),dns:'DNS',
+    unverified:tr('Нет подтверждения сети','Unverified network'),ppp:tr('Нет адреса PPP','No PPP address'),
+    unregistered:tr('Нет регистрации','Unregistered'),searching:tr('Поиск сети','Searching'),
+    denied:tr('Сеть отказала','Registration denied'),upstream:tr('Нет доступа в интернет','Upstream failure')
+  };
+  const jobs=['',tr('Смена SIM','SIM change'),tr('Автосмена SIM','Automatic SIM change'),tr('Диапазон LTE','LTE band'),'SMS'];
+  let state={},loaded=false;
+  const mib=bytes=>Number((bytes/1048576).toFixed(2))+' '+tr('МиБ','MiB');
+  const money=v=>(v/100).toFixed(2)+' ₽';
+  const stamp=v=>v?new Date(v*1000).toLocaleString(tr('ru-RU','en-GB')):'—';
+  const node=(parent,tag,text)=>{
+    const n=document.createElement(tag);
+    n.textContent=text;
+    parent.append(n);
+    return n;
+  };
+  function usage(p,i){
+    const target=el('usage'+i);
+    target.replaceChildren();
+    for(const k of ['day','night']){
+      const remaining=p[k+'Carry'],used=p[k+'Used'],limit=p[k]*1048576+remaining;
+      const title=k==='day'?tr('День','Day'):tr('Ночь','Night');
+      node(target,'small',title+' · '+mib(used)+(limit?' / '+mib(limit):'')+
+        (remaining?tr(' · перенос ',' · carried ')+mib(remaining):''));
+      if(limit){
+        const meter=node(target,'meter','');
+        meter.setAttribute('aria-label',title);
+        meter.max=limit;
+        meter.value=Math.min(limit,used);
+        meter.style.width='100%';
+      }
+    }
+    node(target,'small',tr('За всё время ','All time ')+mib(p.total));
+    node(target,'strong',tr('Расход ','Cost ')+money(p.cost)+tr(' · пополнения ',' · top-ups ')+money(p.credit));
+  }
+  function timeline(id,rows,render){
+    const list=el(id);
+    list.replaceChildren();
+    if(!rows.length) node(list,'small',tr('Пока нет данных','No observations yet'));
+    for(const row of rows) render(node(list,'div',''),row);
+  }
+  function show(report){
+    if(!report?.plans || report.plans.length!==2) return;
+    el('details').hidden=false;
+    el('load').textContent=tr('Обновить показатели','Refresh readings');
+    el('clock').textContent=report.synced?'':tr('Ожидается синхронизация часов.','Waiting for clock synchronization.');
+    el('credit').disabled=!report.synced;
+    if(!loaded){
+      loaded=true;
+      for(const id of ['slot','start','end']) el(id).value=report[id];
+      for(const id of ['rollover','autoSim','alerts']) el(id).checked=!!report[id];
+      el('phone').required=!report.alerts;
+      el('phoneHint').textContent=report.alerts?tr('Оставьте пустым, чтобы сохранить прежний номер.','Leave blank to keep the saved number.'):'';
+      el('alerts').onchange();
+      report.plans.forEach((p,i)=>{
+        for(const id of ['day','night','rate']) el(id+(i+1)).value=id==='rate'?p.rate/100:p[id];
+      });
+    }
+    report.plans.forEach((p,i)=>usage(p,i+1));
+    timeline('credits',report.credits,(row,c)=>{
+      node(row,'strong','SIM '+c.slot+' · '+money(c.kopecks));
+      node(row,'small',stamp(c.at));
+    });
+    timeline('carriers',[...report.carriers,...report.bands],(row,c)=>{
+      node(row,'strong',c.name+(c.band?' · B'+c.band:'')+' · '+Math.round(c.good*100/c.samples)+'%');
+      node(row,'small',c.good+' / '+c.samples+(Number.isFinite(c.rsrp)?' · '+c.rsrp+' dBm · Δ '+c.spread+' dB':''));
+    });
+    timeline('cells',report.cells,(row,c)=>{
+      const tower=Math.floor(c.id/256);
+      node(row,'strong',c.plmn+' · Cell ID '+c.id+(c.band?' · B'+c.band:''));
+      node(row,'small',stamp(c.at)+(Number.isInteger(c.hour)?tr(' · лучше в ',' · best at ')+c.hour+':00':''));
+      if(!/^\d{5,6}$/.test(c.plmn)||!Number.isInteger(c.id)||c.id<0||c.id>0xfffffff) return;
+      const map=node(row,'button',tr('Карта','Map')+' · eNB '+tower+' ↗');
+      map.type='button'; map.className='link'; map.dataset.radio='map'; map.disabled=demo;
+      map.onclick=()=>{
+        if(confirm(tr('Передать CellMapper код сети и номер базовой станции? Эти данные могут раскрыть район.',
+          'Share the network and base station IDs with CellMapper? They can reveal your area.')))
+          window.open('https://www.cellmapper.net/enbid?mcc='+c.plmn.slice(0,3)+'&mnc='+
+            Number(c.plmn.slice(3))+'&rat=LTE&enbid='+tower,'_blank','noopener,noreferrer');
+      };
+    });
+    timeline('losses',report.losses,(row,c)=>{
+      node(row,'strong',(reasons[c.reason]||'—')+' · '+c.seconds+tr(' с',' s'));
+      node(row,'small',stamp(c.at));
+    });
+  }
+  const read=async()=>show(await send('report'));
+  el('load').onclick=read;
+  el('select').onclick=()=>{
+    const slot=3-state.slot;
+    if(confirm(tr('Связь PPP прервётся. Возможны расходы. Перейти на SIM ','PPP will drop. Charges may apply. Switch to SIM ')+slot+'?'))
+      send('select',{slot,session:state.session,confirm:true});
+  };
+  el('pick').onclick=()=>{
+    if(confirm('B'+state.pick+' · '+tr('Записать выбор в модем? Если связь пропадёт, верните все диапазоны в настройках модема.',
+      'Write the selection to the modem? If service is lost, restore all bands in modem settings.')))
+      send('pick',{session:state.session,band:state.pick,confirm:true});
+  };
+  el('alerts').onchange=()=>{
+    el('recipient').hidden=el('phone').disabled=!el('alerts').checked;
+    if(!el('alerts').checked) el('phone').value='';
+  };
+  el('save').onclick=async()=>{
+    for(const input of el('details').querySelectorAll('input')){
+      if(input!==el('amount') && !input.reportValidity()) return;
+    }
+    const opts={confirm:true};
+    for(const key of ['slot','start','end']) opts[key]=Number(el(key).value);
+    for(const key of ['rollover','autoSim','alerts']) opts[key]=el(key).checked;
+    opts.phone=el('phone').value;
+    opts.plans=[1,2].map(i=>({day:+el('day'+i).value,night:+el('night'+i).value,
+      rate:Math.round(el('rate'+i).value*100)}));
+    if(opts.autoSim && opts.plans.some(p=>!p.day)){
+      alert(tr('Для автосмены задайте дневные пакеты обеих SIM.','Set both day allowances to enable automatic switching.'));
+      return;
+    }
+    let message=tr('Сохранить тарифы и перезагрузить роутер? После запуска подтвердите настройки.',
+      'Save plans and reboot? Confirm settings after restart.');
+    if(opts.autoSim) message+=tr('\nСмена SIM прервёт PPP и может привести к расходам.','\nSIM changes interrupt PPP and can incur charges.');
+    if(opts.alerts) message+=tr('\nРазрешить платные SMS на ','\nAllow billable SMS to ')+(opts.phone||tr('прежний номер','the existing number'))+'?';
+    if(confirm(message) && (await send('save',opts))?.ok) el('phone').value='';
+  };
+  el('credit').onclick=async()=>{
+    if(!el('amount').reportValidity()) return;
+    const slot=+el('creditSlot').value,kopecks=Math.round(el('amount').value*100);
+    if(!confirm(tr('Записать пополнение ','Record top-up ')+money(kopecks)+' · SIM '+slot+'?')) return;
+    if((await send('credit',{slot,kopecks}))?.ok){ el('amount').value=''; await read(); }
+  };
+  return data=>{
+    state=data;
+    el('live').textContent=['SIM '+state.slot+(state.dual?' · QDSIM':tr(' · профиль учёта',' · accounting profile')),
+      state.band?'B'+state.band:'',
+      state.ca?.length>1?'LTE-A · '+state.ca.map(b=>'B'+b).join(' + '):
+        state.ca?.length?tr('Без агрегации','No aggregation'):tr('CA нет данных','CA unknown'),
+      Number.isFinite(state.temperature)?state.temperature+' °C':'— °C'].filter(Boolean).join(' · ');
+    el('status').textContent=state.storageError?tr('Ошибка памяти. Проверьте тарифы и статистику.','Storage error. Check plans and stats.'):
+      state.job?jobs[state.job]+' · '+(state.busy?tr('выполняется','pending'):state.success?tr('модем подтвердил','modem confirmed'):
+      tr('нет подтверждения, возможны расходы','unconfirmed, charges possible')):'';
+    el('pick').disabled=demo||!!state.busy||!state.pick;
+    el('select').disabled=demo||!!state.busy||!state.dual;
+    el('select').textContent=state.dual?tr('Перейти на SIM ','Switch to SIM ')+(3-state.slot):
+      tr('Смена SIM недоступна','SIM switching unavailable');
+    el('pick').textContent=state.pick?tr('Автовыбор · применить B','Auto pick · apply B')+state.pick:
+      tr('Автовыбор · мало данных','Auto pick · insufficient data');
+    if(demo && data.report) show(data.report);
+  };
+},{slot:1,dual:true,band:3,pick:3,ca:[3,7],temperature:45,report:{
+  slot:1,start:23,end:7,rollover:true,synced:true,
+  plans:[1,2].map(i=>({day:10240,night:4096,dayUsed:i*1850000000,nightUsed:45000000,
+    dayCarry:520000000,nightCarry:0,rate:5500,cost:9707*i,total:32000000000*i,credit:30000})),
+  carriers:[{name:'25001',samples:68,good:65,rsrp:-92,spread:9},{name:'25002',samples:24,good:20,rsrp:-105,spread:16}],
+  bands:[{name:'25001',band:3,samples:47,good:46,rsrp:-90,spread:7},{name:'25001',band:7,samples:21,good:19,rsrp:-96,spread:9}],
+  credits:[{slot:1,at:1735819400,kopecks:30000}],cells:[{at:1735819500,id:1480721,plmn:'25001',hour:15,band:3}],
+  losses:[{at:1735822400,seconds:18,reason:'dns'}]
+}});

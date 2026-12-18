@@ -10,6 +10,10 @@ bool rb27_roaming_blocked(void);
 bool rb27_modem_poll_due(int64_t sec);
 void rb27_modem_link(bool up, int internet, int dns);
 bool rb27_modem_busy(void);
+struct modem27_radio;
+const char *rb29_modem_diagnosis(const struct modem27_radio *radio);
+// Reserve the existing private AT queue, including the SMS cooldown.
+esp_err_t rb29_modem_start(void (*operation)(void), bool sms);
 
 // WAN monitor, once per tick. Manual requests still observe safety interlocks.
 bool rb27_modem_restart_due(int64_t sec, bool healthy, bool watchdog, bool manual);

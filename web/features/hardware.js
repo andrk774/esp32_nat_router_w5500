@@ -1,7 +1,7 @@
 RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
   const legacy=[
     ['rtc',tr('Часы DS3231','DS3231 clock'),'SDA 17 · SCL 18 · 0x68'],
-    ['ina',tr('Питание USB · INA226','USB power · INA226'),'SDA 17 · SCL 18 · 0x40'],
+    ['ina',tr('Питание · INA226 / INA219','Power · INA226 / INA219'),'SDA 17 · SCL 18 · 0x40'],
     ['ups',tr('Сигналы ИБП','UPS inputs'),tr('GPIO1 от батареи · GPIO2 низкий заряд · активный низкий уровень','GPIO1 on battery · GPIO2 low battery · active low')],
     ['tf',tr('Журнал на microSD','microSD log'),tr('FAT32 · 0 оставляет RB27.CSV до 8 МиБ. 1–31 включает ежедневные файлы и удаление старых журналов RB28 по UTC.','FAT32 · 0 keeps RB27.CSV up to 8 MiB. 1–31 enables daily files and deletes expired RB28 logs by UTC date.')],
     ['tft','ST7789 · 240 × 240','SCK 15 · MOSI 38 · DC 47 · CS 48'],
@@ -27,19 +27,84 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
   const get=q=>box.querySelector(q), field=name=>get('[name="'+name+'"]');
   const number=(name,title,min,max)=>`<label>${title}<input type="number" min="${min}" max="${max}" step="1" required name="${name}"></label>`;
   const channels=[1,2];
-  let current, modules, extended;
+  let current, modules, extended, selectedPin=17;
+  const pinNumbers=[...Array(22).keys(),...Array.from({length:11},(_,i)=>i+38)];
+  const diagram=()=>`
+    <div class="tile stack">
+      <b>${tr('Карта GPIO · выберите вывод','GPIO map · choose a pin')}</b>
+      <small>${tr('По номерам GPIO. Цвета учитывают изменения до сохранения.','Ordered by GPIO number. Colors reflect your unsaved choices.')}</small>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(39px,1fr));gap:5px">
+        ${pinNumbers.map(pin=>`<button type="button" class="btn" style="padding:4px" data-pin="${pin}">${pin}</button>`).join('')}
+      </div>
+      <b data-pin-info aria-live="polite"></b>
+      <small>${tr('Зелёный — назначен, красный — конфликт. GPIO26–37 заняты памятью. Внешнюю проводку сверяйте со схемой.','Green indicates assigned pins, red indicates conflicts. GPIO26–37 reserved for memory. Check external wiring against the schematic.')}</small>
+      <b style="color:var(--red)" data-collision role="status"></b>
+    </div>`;
+  function drawPins(p){
+    if(!p)return '';
+    const uses=new Map(pinNumbers.map(n=>[n,[]]));
+    const pin=(n,label)=>uses.get(n)?.push(label);
+    const group=(enabled,pins,names)=>{if(enabled)pins.forEach((n,i)=>pin(n,names[i]))};
+    const strap=tr('Загрузка','Boot strap');
+    [0,3,45,46].forEach(n=>pin(n,strap));
+    group(true,[19,20,43,44],['USB D−','USB D+','TX0','RX0']);
+    group(true,p.eth||[],['W5500 MISO','W5500 MOSI','W5500 SCK','W5500 CS','W5500 INT','W5500 RST']);
+    group(true,[p.led,p.pixel,p.ant,p.antEn],['LED','WS2812','ANT','ANT EN']);
+    const i2c=['rtc','ina','bme','gauge'].filter(key=>field(key)?.checked).map(key=>key==='ina'?
+      field('ina219')?.checked?'INA219':'INA226':({rtc:'DS3231',bme:'BME280',gauge:'MAX17048'})[key]);
+    if(p.sda===17&&p.scl===18)i2c.push('OLED');
+    else group(true,[p.sda,p.scl],['OLED SDA','OLED SCL']);
+    if(i2c.length)group(true,[17,18],['SDA','SCL'].map(line=>line+' · '+i2c.join(', ')));
+    const on=key=>field(key)?.checked;
+    group(on('tf'),[4,5,6,7],['TF CS','TF MISO','TF MOSI','TF SCK']);
+    group(on('tft'),[15,38,47,48],['TFT SCK','TFT MOSI','TFT DC','TFT CS']);
+    group(on('ups'),[1,2],['UPS BAT','UPS LOW']);
+    group(on('buttons'),[39,41,42],['WAN','VPN',tr('Модем','Modem')].map(s=>tr('Кнопка ','Button ')+s));
+    group(on('relays'),[39,41],[tr('Реле 1','Relay 1'),tr('Реле 2','Relay 2')]);
+    if(on('power'))pin(16,tr('Питание модема','Modem power'));
+    if(on('fan'))pin(40,tr('Вентилятор','Fan'));
+    if(p.gps)pin(15,'GPS RX');
+    if(p.contact)pin(42,tr('Контакт корпуса','Case contact'));
+    group(p.rtu,[38,47,48],['RS-485 TX','RS-485 RX','RS-485 DE']);
+    const collisions=[];
+    for(const [n,labels] of uses){
+      const el=get('[data-pin="'+n+'"]');
+      const bad=labels.length>1;
+      if(bad)collisions.push(n);
+      const text='GPIO'+n+' · '+(labels.join(' + ')||tr('Нет назначения','Unassigned'));
+      el.title=text;
+      el.setAttribute('aria-label',text);
+      el.setAttribute('aria-pressed',String(n===selectedPin));
+      el.style.background=bad?'var(--red)':labels.length?'var(--mint)':'var(--paper)';
+      el.style.color=bad?'var(--paper)':labels.length?'var(--green)':'var(--grey)';
+      el.style.borderColor=n===selectedPin?'var(--ink)':'transparent';
+      if(n===selectedPin)get('[data-pin-info]').textContent=text;
+    }
+    if(p.spi3&&on('tf'))collisions.push('SPI3');
+    const message=collisions.length?tr('Конфликт GPIO или SPI · ','GPIO or SPI conflict · ')+collisions.join(', '):'';
+    get('[data-collision]').textContent=message;
+    return message;
+  }
   function build(data){
     extended=Number.isFinite(data.fanC);
     modules=extended?[...legacy,...extra]:legacy;
     box.innerHTML=`
       <small>${tr('Только для Waveshare S3-ETH без камеры и внешнего JTAG. Перед монтажом обесточьте плату. Только логика 3,3 В.','For Waveshare S3-ETH without a camera or external JTAG. Disconnect power before wiring. Use 3.3 V logic only.')}</small>
       <strong role="status"></strong><small data-profile></small>
+      ${data.pinUse?diagram():''}
       ${modules.map(([name,title,hint])=>`
         <div class="stack">
           <label class="row">${title}<input type="checkbox" name="${name}"></label>
           <small>${hint}</small>
           <b data-state="${name}"></b>
           ${options[name]&&(extended||name==='ina')?`<div data-setting="${name}">${number(...options[name])}</div>`:''}
+          ${name==='ina'&&data.pinUse?`<div class="stack" data-setting="ina">
+            <label class="row">INA219 ${tr('вместо INA226','instead of INA226')}<input name="ina219" type="checkbox"></label>
+            ${number('sagMv',tr('Порог просадки, мВ','Low voltage alert, mV'),0,25000)}
+            <small>${tr('1000–25000 мВ, 0 отключает. Для USB 5 В начните с 4750.','1000–25000 mV, 0 disables. For 5 V USB start at 4750.')}</small>
+            ${number('capacityWh',tr('Полезная ёмкость, Вт·ч','Usable capacity, Wh'),0,10000)}
+            <small>${tr('Для прогноза включите MAX17048 и измеряйте всю нагрузку. 0 отключает прогноз.','Enable MAX17048 and measure the full load to estimate runtime. 0 disables estimates.')}</small>
+          </div>`:''}
           ${name==='rgb'?`<div class="stack" data-setting="rgb">${events.map((title,i)=>
             `<label class="row">${title}<input style="width:72px;height:40px;padding:3px" type="color" name="color${i}"></label>`).join('')}</div>`:''}
         </div>`).join('')}
@@ -66,6 +131,16 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     if(extended)events.forEach((_,i)=>{
       field('color'+i).value='#'+Number(data.colors?.[i]||0).toString(16).padStart(6,'0');
     });
+    if(data.pinUse){
+      field('ina219').checked=!!data.ina219;
+      field('sagMv').value=data.sagMv??0;
+      field('capacityWh').value=data.capacityWh??0;
+      box.querySelectorAll('[data-pin]').forEach(el=>el.onclick=()=>{
+        selectedPin=Number(el.dataset.pin);
+        drawPins(current.pinUse);
+      });
+      box.querySelectorAll('input[type="checkbox"]').forEach(el=>el.addEventListener('change',()=>drawPins(current.pinUse)));
+    }
     show();
     field('pulse').value='10';
     for(const relay of channels){
@@ -91,6 +166,16 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
         v[key]=Number(field(key).value);
       }
     }
+    if(current.pinUse){
+      const conflict=drawPins(current.pinUse);
+      if(conflict)return alert(conflict);
+      v.ina219=field('ina219').checked;
+      for(const key of ['sagMv','capacityWh']){
+        if(v.ina&&!field(key).reportValidity())return;
+        v[key]=v.ina?Number(field(key).value):current[key]??0;
+      }
+      if(v.sagMv&&v.sagMv<1000)return alert(tr('Порог от 1000 мВ или 0.','Enter at least 1000 mV or 0.'));
+    }
     if(v.relays&&v.buttons)return alert(tr('Реле и кнопки занимают одни и те же GPIO. Выберите один вариант.','Relays and buttons share pins. Choose one.'));
     if(v.fan&&!v.bme)return alert(tr('Включите BME280 для вентилятора.','Enable BME280 for fan control.'));
     if(v.saver&&!v.ups)return alert(tr('Для экономии заряда включите сигналы ИБП.','Enable UPS inputs for battery saver.'));
@@ -106,6 +191,7 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
   return data=>{
     if(!current)build(data);
     current=data;
+    drawPins(data.pinUse);
     get('strong').textContent=data.conflict?
       tr('Конфликт GPIO или SPI. Модули остановлены.','GPIO or SPI conflict. Accessories stopped.'):
       data.failed?tr('Проверьте настройки и доступную память.','Check settings and available memory.'):'';
@@ -133,6 +219,10 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
       rgb:data.rgbReady?(data.saving?off:ready):tr('Пиксель недоступен','Pixel unavailable'),
       relays:data.relayReady?ready:tr('Выходы заблокированы. Проверьте питание и датчики.','Outputs locked. Check power and sensors.')
     };
+    if(Number.isFinite(data.powerW))state.ina+=' · '+data.powerW.toFixed(2)+' W';
+    if(Number.isFinite(data.wh))state.ina+=tr(' · с запуска ',' · since boot ')+data.wh.toFixed(3)+' Wh · min '+data.minMv+' mV';
+    if(data.sagMv&&Number.isFinite(data.sagCount))state.ina+=tr(' · просадок ',' · dips ')+data.sagCount+(data.sag?' ⚠':'');
+    if(Number.isFinite(data.runtimeMin))state.ina+=' · ≈ '+data.runtimeMin+tr(' мин',' min');
     for(const [name] of modules)
       get('[data-state="'+name+'"]').textContent=(data[name]||name==='saver'&&data.saving)?state[name]:'';
     get('[data-control]').hidden=!data.relays;
@@ -144,6 +234,8 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     }
   };
 },{rtc:true,clockOk:true,ina:true,shunt:10,mv:5010,ma:740,ups:true,battery:0,tf:true,card:1,records:137,
+   pinUse:{eth:[12,11,13,14,10,9],pixel:21,sda:17,scl:18,gps:true,rtu:true,contact:true},
+   sagMv:4750,capacityWh:32,minMv:4830,powerW:3.707,wh:9.2,sag:false,sagCount:0,
    bme:true,ambientC:27.6,humidityPct:52.3,gauge:true,chargePct:87,batteryMv:4040,lowPct:20,retention:14,removed:2,
    fan:true,fanC:40,fanOn:false,relays:true,relayReady:true,left1:0,left2:0,saver:true,rgb:true,rgbReady:true,
    colors:[0x00a030,0xdc0000,0x50b4ff,0xff7800,0xff0078,0x9600ff]});

@@ -34,6 +34,18 @@ static inline bool hw_parse_settings(const cJSON *in, hw_config_t *next)
             j->valueint < 0 || j->valueint > 0xffffff) return false;
         for (int b = 0; b < 3; b++) next->colors[i][b] = j->valueint >> (16 - 8*b);
     }
+    const cJSON *ina219 = cJSON_GetObjectItemCaseSensitive(in, "ina219");
+    const cJSON *sag = cJSON_GetObjectItemCaseSensitive(in, "sagMv");
+    const cJSON *wh = cJSON_GetObjectItemCaseSensitive(in, "capacityWh");
+    if (ina219 || sag || wh) {
+        if (!cJSON_IsBool(ina219) || !cJSON_IsNumber(sag) || !cJSON_IsNumber(wh) ||
+            sag->valuedouble != sag->valueint || sag->valueint < 0 || sag->valueint > 25000 ||
+            wh->valuedouble != wh->valueint || wh->valueint < 0 || wh->valueint > 10000)
+            return false;
+        next->ina219 = cJSON_IsTrue(ina219);
+        next->sag_mv = sag->valueint;
+        next->capacity_wh = wh->valueint;
+    }
     return hw_valid(next);
 }
 

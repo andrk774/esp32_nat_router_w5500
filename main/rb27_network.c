@@ -46,9 +46,14 @@ static void time_synced(struct timeval *tv)
     atomic_store(&synced, true);
 }
 
+bool rb29_time_synced(void)
+{
+    return atomic_load(&synced) && time(NULL)>=1704067200;
+}
+
 static bool tls_ready(void)
 {
-    return https_allowed && rb27_outbound_allowed() && atomic_load(&synced) && time(NULL) >= 1704067200;
+    return https_allowed && rb27_outbound_allowed() && rb29_time_synced();
 }
 
 // Use an explicit IP for bootstrap. SNI, the certificate name check and the
@@ -157,6 +162,9 @@ static void ddns_worker(void *arg)
 
 void rb27_network_init(void)
 {
+    // The maintenance scheduler also requires an SNTP notification after
+    // each boot, even on devices without DNS-over-HTTPS or dynamic DNS.
+    esp_sntp_set_time_sync_notification_cb(time_synced);
     if (!rb27_load_record(KEY, &config, sizeof(config)) || !valid_settings(&config)) {
         config = (network_settings_t){ .version = 1 };
         return;
@@ -165,9 +173,6 @@ void rb27_network_init(void)
     if (!https_allowed) return;
     // Mini preserves the configured DNS transport and suspends DDNS.
     bool update = config.duckdns && !rb27_mini();
-    // Before router_start() enables SNTP. A retained clock after a warm boot
-    // alone does not authorize an outbound HTTPS request.
-    if (update || rb27_doh_enabled()) esp_sntp_set_time_sync_notification_cb(time_synced);
     if (update) {
         atomic_store(&ddns_state, DDNS_WAIT);
         if (xTaskCreate(ddns_worker, "duckdns", 12288, NULL, 3, NULL) != pdPASS)

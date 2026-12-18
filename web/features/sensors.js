@@ -1,0 +1,102 @@
+RB.add('sensors','Внешние датчики','External sensors',(box,{tr,send})=>{
+  const get=q=>box.querySelector(q), field=name=>get('[name="'+name+'"]');
+  const check=(name,title)=>`<label class="row">${title}<input type="checkbox" name="${name}"></label>`;
+  const number=(name,title,min,max)=>`<label>${title}<input type="number" min="${min}" max="${max}" step="1" required name="${name}"></label>`;
+  const radios=[['esp','ESP-NOW'],['ble','BLE']];
+  const inputs=['gps','contact','rtu'];
+  const missing=tr('Нет свежих данных','No fresh data');
+  let current;
+  box.innerHTML=`
+    <small>${tr('Обесточьте плату перед монтажом. Только логика 3,3 В. Сверьте карту GPIO в разделе «Оборудование».','Disconnect power before wiring. Use 3.3 V logic only. Check the GPIO map in Hardware.')}</small>
+    <b data-error role="status" style="color:var(--red)"></b>
+    <div class="stack tile">
+      ${check('gps',tr('GPS / ГЛОНАСС','GPS / GLONASS'))}
+      <small>${tr('Подключите TX приёмника к GPIO15. NMEA RMC · 9600 8N1. Отключите TFT.','Connect receiver TX to GPIO15. NMEA RMC · 9600 8N1. Disconnect the TFT.')}</small>
+      <b data-sensor="gps"></b>
+      <div class="stack" data-share>
+        ${check('shareGps',tr('Передавать координаты и скорость в Companion','Share position and speed with Companion'))}
+        <small>${tr('Сервисный токен позволит читать текущие данные. Сервер может хранить маршрут.','The service token will grant access to current data. The server may store the route.')}</small>
+      </div>
+    </div>
+    <div class="stack tile">
+      ${check('contact',tr('Контакт корпуса','Case contact'))}
+      <small>${tr('GPIO42 замкнут на GND при закрытой крышке. Отключите кнопки.','GPIO42 connects to GND with the lid closed. Disconnect buttons.')}</small>
+      <b data-sensor="contact"></b>
+    </div>
+    <div class="stack tile">
+      ${check('rtu','Modbus RTU · RS-485')}
+      <small>${tr('Преобразователь 3,3 В · TX38, RX47, DE и /RE 48. Только чтение · 9600 8N1. Отключите TFT.','3.3 V transceiver · TX38, RX47, DE and /RE 48. Read only · 9600 8N1. Disconnect TFT.')}</small>
+      <b data-sensor="rtu"></b>
+      <div class="stack" data-register>
+        ${number('slave',tr('Адрес устройства','Device address'),1,247)}
+        <label>${tr('Функция','Function')}<select name="function"><option value="4">04 · Input</option><option value="3">03 · Holding</option></select></label>
+        ${number('reg',tr('Регистр с нуля · uint16','Zero-based register · uint16'),0,65535)}
+      </div>
+    </div>
+    <div class="stack tile">
+      <b>${tr('Радиодатчики · BTHome v2','Wireless sensors · BTHome v2')}</b>
+      <small data-no-ble hidden>${tr('Для BLE нужны NimBLE и исправная PSRAM. Очистите адрес BLE, чтобы сохранить другие настройки.','BLE requires NimBLE and working PSRAM. Clear the BLE address to save other settings.')}</small>
+      <small>${tr('Один MAC на протокол. Очистите адрес для отключения. ESP-NOW принимает те же пакеты на канале Wi-Fi роутера. Только открытые данные. Подлинность отправителя не проверяется.','One MAC per protocol. Clear the address to disable reception. ESP-NOW receives the same frames on the router Wi-Fi channel. Unencrypted data only. The sender is unauthenticated.')}</small>
+      ${radios.map(([key,name])=>`<label>${name} · MAC<input name="${key}Mac" type="text" maxlength="17" placeholder="02:00:00:00:00:01" autocomplete="off" spellcheck="false"></label>
+        <b data-sensor="${key}"></b>`).join('')}
+    </div>
+    <button type="button" class="btn primary">${tr('Сохранить и перезагрузить','Save and restart')}</button>`;
+  function show(){
+    get('[data-share]').hidden=!field('gps').checked;
+    if(!field('gps').checked)field('shareGps').checked=false;
+    get('[data-register]').hidden=!field('rtu').checked;
+    const busy=inputs.filter(key=>field(key).checked&&current[key+'Busy']);
+    const message=busy.length?tr('Заняты GPIO · ','GPIO in use · ')+busy.map(key=>({gps:15,contact:42,rtu:'38, 47, 48'})[key]).join(' / '):'';
+    get('[data-error]').textContent=message||(current.invalid?tr('Ошибка настроек. Сохраните заново.','Invalid settings. Save again.'):'');
+    return message;
+  }
+  inputs.forEach(key=>field(key).onchange=show);
+  get('.primary').onclick=()=>{
+    const busy=show();
+    if(busy)return alert(busy);
+    const v={};
+    for(const key of [...inputs,'shareGps'])v[key]=field(key).checked;
+    for(const key of ['slave','reg','function']){
+      if(v.rtu&&!field(key).reportValidity())return;
+      v[key]=v.rtu?Number(field(key).value):current[key];
+    }
+    for(const [key,title] of radios){
+      const addr=field(key+'Mac').value.trim().toUpperCase();
+      if(addr&&(!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(addr)||/^(00:){5}00$|^(FF:){5}FF$/.test(addr)||
+        (key==='esp'&&(parseInt(addr.slice(0,2),16)&1))))
+        return alert(title+tr(' · проверьте MAC',' · check MAC address'));
+      v[key+'Mac']=addr;
+    }
+    if(v.bleMac&&current.bleSupported===false)return alert(get('[data-no-ble]').textContent);
+    if(v.rtu&&!current.rtu&&!confirm(tr('Подключён преобразователь RS-485 и это единственный ведущий на шине?','RS-485 transceiver installed and this router is the only master on the bus?')))return;
+    if(v.shareGps&&!current.shareGps&&!confirm(tr('Разрешить чтение координат и скорости по сервисному токену?','Allow position and speed to be read using the service token?')))return;
+    send('save',v);
+  };
+  return data=>{
+    if(!current){
+      for(const key of [...inputs,'shareGps'])field(key).checked=!!data[key];
+      for(const key of ['espMac','bleMac','slave','reg','function'])field(key).value=data[key];
+    }
+    current=data;
+    get('[data-no-ble]').hidden=data.bleSupported!==false;
+    show();
+    const state={
+      gps:Number.isFinite(data.lat)&&Number.isFinite(data.lon)?
+        data.lat.toFixed(6)+', '+data.lon.toFixed(6)+(Number.isFinite(data.speedKmh)?' · '+data.speedKmh.toFixed(1)+tr(' км/ч',' km/h'):''):missing,
+      contact:typeof data.caseOpen==='boolean'?(data.caseOpen?tr('Открыт','Open'):tr('Закрыт','Closed')):missing,
+      rtu:Number.isFinite(data.rtuValue)?'#'+data.reg+' · '+data.rtuValue:missing
+    };
+    for(const [key] of radios){
+      const metrics=[];
+      if(Number.isFinite(data[key+'C']))metrics.push(data[key+'C'].toFixed(2)+' °C');
+      if(Number.isFinite(data[key+'HumidityPct']))metrics.push(data[key+'HumidityPct'].toFixed(1)+' % RH');
+      if(Number.isFinite(data[key+'BatteryPct']))metrics.push(tr('Заряд ','Battery ')+data[key+'BatteryPct']+' %');
+      state[key]=metrics.join(' · ')||missing;
+    }
+    for(const [key,value] of Object.entries(state))
+      get('[data-sensor="'+key+'"]').textContent=!(data[key]||data[key+'Mac'])?'':data[key+'Ready']?value:tr('Устройство не запущено','Device did not start');
+  };
+},{gps:true,gpsReady:true,shareGps:false,lat:55.7512,lon:37.6175,speedKmh:16.3,contact:true,contactReady:true,
+   caseOpen:false,rtu:true,rtuReady:true,reg:12,slave:1,function:4,rtuValue:238,
+   espMac:'02:00:00:00:00:01',espReady:true,espC:22.45,espHumidityPct:46.5,espBatteryPct:89,
+   bleMac:'C2:00:00:00:00:02',bleReady:true,bleC:24.22,bleHumidityPct:44.7,bleBatteryPct:75});

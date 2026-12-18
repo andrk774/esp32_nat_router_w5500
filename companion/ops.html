@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RouterBox · Сеть и отчёты</title>
+<link rel="stylesheet" href="/panel.css"><link rel="stylesheet" href="/ops.css">
+<script defer src="/ops.js"></script></head>
+<body><header><div class="wrap row"><a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="13" width="20" height="8" rx="2.5"/><path d="M5 13V8m14 5V8M6 17h.5m3 0h.5M9.5 8a4 4 0 0 1 5 0M7 5a7.5 7.5 0 0 1 10 0"/><path d="M15 17h3" stroke="#72ffdc"/></svg><span>RouterBox <b>Мониторинг</b></span></a>
+  <button id="exit" hidden>Выйти</button></div></header>
+<main class="wrap">
+<form id="login" autocomplete="off">
+    <svg class="seal" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M24 3 41 10v12q0 14-17 23Q7 36 7 22V10Z" fill="#284cca"/>
+      <rect x="17" y="21" width="14" height="10" rx="2" fill="#fff"/>
+      <path d="M20 21v-3a4 4 0 0 1 8 0v3m-4 4v2" stroke="#70ecfe"/>
+    </svg>
+    <h1>Отчёты и обновления</h1>
+<label for="token">Токен панели Companion</label>
+<input id="token" type="password" minlength="32" required>
+<button>Открыть панель</button></form>
+<p id="note" role="status"></p>
+<div id="board" hidden>
+<article><div class="row"><h1>Доступность сети</h1><select id="device" aria-label="Роутер"></select></div>
+<div class="row"><input type="month" aria-label="Месяц" id="month"><button id="year">365 дней</button><button id="pdf">PDF за месяц</button></div>
+<div id="totals"></div><div id="plot" role="img" aria-label="Простои за период"></div>
+<small>Столбцы показывают долю простоя. Пропуски опроса исключаются из расчёта. Для сравнения смените период или роутер.</small></article>
+<section id="tables"></section>
+<article id="fleet" hidden><h2>Поэтапное обновление</h2><p>Устройства обновятся по одному в указанном порядке. Нужны разрешение на роутере, закреплённый ключ и подписанный выпуск.</p>
+<div id="targets"></div><div class="row"><input id="tag" placeholder="v2.9.1" aria-label="Тег выпуска" maxlength="29"><button id="deploy">Запустить</button><button id="stop">Остановить</button></div>
+<output id="progress"></output>
+<small>Остановка отменит следующие запуски. Не отключайте питание на уже обновляемой плате.</small></article>
+</div></main></body></html>

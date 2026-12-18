@@ -15,7 +15,7 @@ const write = (file, data) => fs.writeFileSync(path.join(target,file), data);
 const js = read(path.join(root,'web/demo.js')).replace('__VERSION__', version);
 const source = read(path.join(ui,'pages/router.html'));
 if (!source.includes('<script>') || !source.includes('window.ROUTERBOX_DEMO')) throw Error('Missing demo support');
-const modules = ['system','modem','network','routes','telegram','hardware','update','access','rules','maintenance']
+const modules = ['system','modem','network','routes','telegram','hardware','update','access','rules','maintenance','health','radio','family','sensors']
   .map(name=>read(path.join(root,'web/features',name+'.js'))+'\n').join('');
 if (/<\/script/i.test(modules)) throw Error('Unsafe inline feature script');
 const page = source.replace('<script>', () => '<script>\n' + js + '\n</script>\n<script>')

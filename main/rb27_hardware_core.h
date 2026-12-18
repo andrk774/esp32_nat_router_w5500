@@ -27,6 +27,13 @@ static inline bool hw_has_pin(uint64_t pins, int pin)
     return pin >= 0 && pin < 64 && (pins & HW_PIN(pin));
 }
 
+// S3 boot straps, USB, unavailable pads, flash / PSRAM and UART0.
+static inline bool hw_fixed_pin(int pin)
+{
+    return pin <= 0 || pin == 3 || pin == 19 || pin == 20 || (pin >= 22 && pin <= 37) ||
+           (pin >= 43 && pin <= 46) || pin > 48;
+}
+
 enum { RGB_ONLINE, RGB_OFFLINE, RGB_TRAFFIC, RGB_UPS, RGB_LOW, RGB_HOT, RGB_COUNT };
 enum { HW_LOG_DAYS = 31, HW_MAX_RELAY_SECONDS = 300 };
 
@@ -35,24 +42,31 @@ typedef struct {
     uint8_t version, rtc, ina, ups, tf, tft, buttons, power, shunt_mohm;
     uint8_t bme, gauge, fan, relays, saver, fan_c, low_pct, retention, rgb;
     uint8_t colors[RGB_COUNT][3];
+    uint16_t sag_mv, capacity_wh;
+    uint8_t ina219, reserved;
 } hw_config_t;
 #define HW_V1_SIZE offsetof(hw_config_t, bme)
+#define HW_V2_SIZE offsetof(hw_config_t, sag_mv)
 _Static_assert(HW_V1_SIZE == 9, "v1 hardware record layout changed");
+_Static_assert(HW_V2_SIZE == 36, "v2 hardware record layout changed");
 
 static inline hw_config_t hw_defaults(void)
 {
     return (hw_config_t){
-        .version = 2, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20,
+        .version = 3, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20,
         .colors = {{0,160,48}, {220,0,0}, {80,180,255}, {255,120,0}, {255,0,120}, {150,0,255}}
     };
 }
 
 static inline bool hw_valid(const hw_config_t *c)
 {
+    if (c->ina219 > 1 || c->reserved || c->capacity_wh > 10000 ||
+        (c->sag_mv && (c->sag_mv < 1000 || c->sag_mv > 25000)) ||
+        (c->version < 3 && (c->sag_mv || c->capacity_wh || c->ina219))) return false;
     if (c->version == 1) {
         if (c->bme || c->gauge || c->fan || c->relays || c->saver || c->retention || c->rgb)
             return false;
-    } else if (c->version != 2 || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
+    } else if ((c->version != 2 && c->version != 3) || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
                c->relays > 1 || c->saver > 1 || c->rgb > 1 || c->fan_c < 15 || c->fan_c > 80 ||
                c->low_pct < 5 || c->low_pct > 50 || c->retention > HW_LOG_DAYS ||
                (c->fan && !c->bme) || (c->relays && c->buttons) ||
@@ -115,6 +129,55 @@ static inline bool ina_sample(uint16_t bus, int16_t shunt, int mohm, int *mv, in
     *mv = (bus * 5 + 2) / 4;
     *ma = (shunt * 5 + (shunt < 0 ? -mohm : mohm)) / (mohm * 2);
     return true;
+}
+
+// INA219 uses 4 mV/bit and 10 uV/bit. Continuous conversion only.
+static inline bool ina219_sample(uint16_t mode, uint16_t bus, int16_t shunt,
+                                 int mohm, int *mv, int *ma)
+{
+    int limit = 4000 << ((mode >> 11) & 3);
+    int voltage = (bus >> 3) * 4;
+    if ((mode & 0xc007) != 7 || (bus & 7) != 2 || mohm < 1 || mohm > 100 ||
+        voltage > (mode & 0x2000 ? 26000 : 16000) || shunt <= -limit || shunt >= limit)
+        return false;
+    *mv = voltage;
+    *ma = (shunt * 10 + (shunt < 0 ? -mohm/2 : mohm/2)) / mohm;
+    return true;
+}
+
+typedef struct {
+    uint64_t mw_ms;
+    int64_t last_ms;
+    int mw, minimum_mv;
+    unsigned sags;
+    bool sag, sampled;
+} hw_energy_t;
+
+// Positive load only. Do not integrate backwards current, invalid samples
+// or long sampling gaps, e.g. while the SD card was busy.
+static inline void hw_energy_update(hw_energy_t *e, int64_t ms, bool valid,
+                                    int mv, int ma, unsigned threshold)
+{
+    if (!valid) {
+        e->last_ms = 0;
+        return;
+    }
+    if (!e->sampled || mv < e->minimum_mv) e->minimum_mv = mv;
+    e->sampled = true;
+    bool sag = threshold && (unsigned)mv < threshold + (e->sag ? 100 : 0);
+    if (sag && !e->sag) ++e->sags;
+    e->sag = sag;
+    int mw = ma > 0 ? (int)(((int64_t)mv * ma + 500) / 1000) : 0;
+    int64_t dt = ms - e->last_ms;
+    if (e->last_ms && dt > 0 && dt <= 1000) e->mw_ms += (mw + e->mw) * dt / 2;
+    e->last_ms = ms;
+    e->mw = mw;
+}
+
+static inline int hw_runtime_minutes(const hw_energy_t *e, int wh, int pct)
+{
+    if (!e->last_ms || wh <= 0 || pct < 0 || pct > 100 || e->mw < 100) return -1;
+    return wh * pct * 600 / e->mw;
 }
 
 // Never accept a button held at boot. A stable release rearms one action.

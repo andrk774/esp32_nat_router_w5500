@@ -50,6 +50,8 @@
 #include "router_settings.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "router_control.h"
+#include "rb29_health_core.h"
+#include "dhcp_reservations.h"
 #endif
 #include "cmd_router.h"
 #include "pcap_capture.h"
@@ -856,6 +858,33 @@ esp_err_t save_ap_address(const char *ip)
         return err;
     }
     bool changed = ap_subnet_changed(previous ? previous : DEFAULT_AP_IP, ip);
+#if CONFIG_ROUTER_UNIVERSAL
+    // Stage the entire reservation table before changing the network. An
+    // administrator must resolve an address clash instead of losing a lease.
+    uint32_t before = inet_addr(previous ? previous : DEFAULT_AP_IP), after = inet_addr(ip);
+    struct dhcp_reservation_entry migrated[MAX_DHCP_RESERVATIONS];
+    memcpy(migrated,dhcp_reservations,sizeof(migrated));
+    bool have=false;
+    for (size_t i=0;i<MAX_DHCP_RESERVATIONS;i++) {
+        if (!migrated[i].valid || !migrated[i].ip) continue;
+        uint32_t moved=rb29_migrate(migrated[i].ip,before,after);
+        if (moved==UINT32_MAX) {
+            free(previous);
+            return ESP_ERR_INVALID_ARG;
+        }
+        migrated[i].ip=moved;
+        have=true;
+    }
+    if (changed && have) err=set_config_param_blob("dhcp_res",migrated,sizeof(migrated));
+    else err=ESP_OK;
+    if (err==ESP_OK) err=set_config_param_str("ap_ip",ip);
+    if (err==ESP_OK && changed) err=clear_all_portmaps();
+    if (err!=ESP_OK && changed) {
+        set_config_param_str("ap_ip",previous ? previous : DEFAULT_AP_IP);
+        if (have) set_config_param_blob("dhcp_res",dhcp_reservations,sizeof(migrated));
+    }
+    free(previous);
+#else
     free(previous);
     err = set_config_param_str("ap_ip", ip);
     if (err == ESP_OK && changed) {
@@ -864,6 +893,7 @@ esp_err_t save_ap_address(const char *ip)
         esp_err_t mappings_err = clear_all_portmaps();
         if (err == ESP_OK) err = mappings_err;
     }
+#endif
     if (err == ESP_OK) ESP_LOGI(TAG, "AP IP address %s stored.", ip);
     return err;
 }

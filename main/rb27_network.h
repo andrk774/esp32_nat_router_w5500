@@ -59,6 +59,7 @@ static inline bool wol_build(const char *mac, uint8_t packet[WOL_PACKET_SIZE])
 uint8_t rb27_dns_categories(void);
 bool rb27_doh_enabled(void);
 bool rb27_network_https_allowed(void);
+bool rb29_time_synced(void);
 // Called only by the single HTTPS worker in dns_filter.c.
 size_t rb27_doh_exchange(const uint8_t *query, size_t len, uint8_t *reply, size_t capacity);
 void rb27_doh_close(void);

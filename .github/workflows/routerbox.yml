@@ -39,6 +39,8 @@ jobs:
           CJSON_DIR="$HOME/.platformio/packages/framework-espidf/components/json/cJSON" sh tests/run.sh
           python tests/qr_test.py
           python -B -m unittest discover -s companion
+          python -B -m unittest discover -s linux
+          sh variants/test.sh
       - name: Build and verify the Android test APK
         run: |
           if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" || ! -e "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
@@ -72,6 +74,11 @@ jobs:
           for name in access hardware insight maintenance modem rules; do
             node "tests/${name}28.cjs"
           done
+          for name in family radio sensors settings interface; do
+            node "tests/${name}29.cjs"
+          done
+          node companion/iot_test.cjs
+          node companion/ops_test.cjs
           node companion/panel_test.cjs
           node tests/demo.cjs site
           node tools/distribution/test-installer.cjs site
@@ -114,15 +121,15 @@ jobs:
             --title "RouterBox S3 $GITHUB_REF_NAME" "${args[@]}" \
             --notes "Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M) · W5500 · 16 MB flash · 8 MB octal PSRAM
 
-          Версия 2.8 добавляет профили доступа, отчёты, диагностику и сетевые правила. Для локального сервера с Telegram и ВКонтакте скачайте routerbox-companion. Тестовый APK подписан одноразовым ключом. Перед сменой сборки может потребоваться удаление приложения.
+          Версия 2.9 добавляет контроль памяти, тарифы SIM, семейные правила, датчики, восстановление по расписанию и инструменты Android. В routerbox-companion входят Monitor, аналитика, IoT и экспериментальные инструменты Linux. Отдельные проекты Mini и Pro доступны в исходниках. Тестовый APK подписан одноразовым ключом. Перед сменой сборки может потребоваться удаление приложения.
 
-          Проверка на физической плате и модемах ещё предстоит. В архиве есть инструкции на двух языках. Перед настройкой обязательной подписи OTA убедитесь, что издатель выпускает совместимые .signed.bin.
+          Проверка на физической плате и модемах ещё предстоит. Перед изменением параметров доступа сделайте полную копию настроек 2.8. Старая версия может не прочесть новые данные входа. В архиве есть инструкции на двух языках. Перед настройкой обязательной подписи OTA убедитесь, что издатель выпускает совместимые .signed.bin.
 
           Сохраните настройки и рабочую прошивку. Для первой установки используйте комплект esp32-s3-router-*.zip. Файл .bin предназначен для совместимого OTA. Демо и установщик находятся в routerbox-site-*.zip.
 
-          The optional Companion archive contains the self-hosted management service. The Android test APK uses a temporary build certificate. Uninstall older builds before switching certificates.
+          The optional Companion archive includes Monitor, analytics, IoT and Linux deployment tools. Save a complete 2.8 backup before changing access settings. Older firmware may not recognize the new credentials format. The Android test APK uses a temporary build certificate. Uninstall older builds before switching certificates.
 
-          Physical board and modem tests are pending. The archive includes English and Russian setup guides. Check for compatible .signed.bin files before enabling mandatory OTA signatures.
+          Physical board and modem tests are pending. The archive includes English and Russian setup guides. This RC has no production .signed.bin. Fleet deployment requires your own signed release.
 
           Back up your settings and working firmware. Use esp32-s3-router-*.zip for a first install or the .bin file for compatible OTA. The demo and USB installer are in routerbox-site-*.zip." \
             esp32-s3-router-*.zip esp32-s3-router-*.bin routerbox-site-*.zip routerbox-companion-*.zip routerbox-*-test.apk SHA256SUMS

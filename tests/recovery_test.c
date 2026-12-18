@@ -126,6 +126,18 @@ static void save(const char *ssid)
 
 int main(void)
 {
+    const char *tariffs="{\"module\":\"radio\",\"op\":\"plans\",\"plans\":[{\"day\":512,\"night\":1024,\"rate\":100},{\"day\":10}]}";
+    assert(!recovery_parse_json(tariffs)); // imports stay at depth two
+    cJSON *body=recovery_parse_action_json(tariffs);
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(body,"plans"))==2);
+    cJSON_Delete(body);
+    assert(!recovery_parse_action_json("{\"plans\":[{\"day\":[]}]}"));
+    assert(!recovery_parse_action_json("{\"plans\":[{\"day\":\"a\\u0000b\"}]}"));
+    assert(!nvs_set_str(SETTINGS,"ap_ip","999.168.4.1"));
+    assert(!rb29_settings_valid());
+    assert(!nvs_set_str(SETTINGS,"ap_ip","192.168.4.1"));
+    assert(rb29_settings_valid());
+    memset(records,0,sizeof(records));
     char dir[] = "/tmp/settings-test-XXXXXX";
     assert(mkdtemp(dir));
     snprintf(snapshot, sizeof(snapshot), "%s/RBTRIAL.BIN", dir);

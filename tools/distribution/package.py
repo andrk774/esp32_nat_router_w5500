@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = "esp32-s3-router"
 BUILD = ROOT / ".pio/build" / PROFILE
 INSTALLER = ROOT / "web/installer"
-FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update", "access", "rules", "maintenance")
+FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update", "access", "rules", "maintenance", "health", "radio", "family", "sensors")
 SCRIPTS = [ROOT / "web/features" / f"{name}.js" for name in FEATURES]
 PARTS = {
     "bootloader.bin": ("bootloader", 0),
@@ -41,7 +41,8 @@ def checked_images(version):
     config = (BUILD / "config/sdkconfig.h").read_text().splitlines()
     for flag in ("ROUTER_UNIVERSAL", "IDF_TARGET_ESP32S3", "ESPTOOLPY_FLASHSIZE_16MB",
                  "SPIRAM", "SPIRAM_MODE_OCT", "ETH_PHY_SPI_W5500", "USB_MODEM_UPLINK",
-                 "BOOTLOADER_APP_ROLLBACK_ENABLE"):
+                 "BOOTLOADER_APP_ROLLBACK_ENABLE", "LWIP_STATS", "BT_NIMBLE_ENABLED",
+                 "BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL"):
         require(f"#define CONFIG_{flag} 1" in config, f"Missing CONFIG_{flag}")
     args = read_json(BUILD / "flasher_args.json")
     require(args["extra_esptool_args"]["chip"] == "esp32s3" and
@@ -186,12 +187,15 @@ def package(output, site, tag, android=False):
         # The firmware archive doesn't include a working tree.
         return text.replace("](../../", f"]({source}").encode()
     for folder, names in (("27",("network","routes","telegram","update","hardware")),
-                          ("28",("maintenance","hardware","access","insight","rules","modem","android","companion"))):
+                          ("28",("maintenance","hardware","access","insight","rules","modem","android","companion")),
+                          ("29",("android","auth","family","health","interface","iot","linux","ops",
+                                 "radio","sensors","settings","variants"))):
         for name in names:
             rel = f"docs/{folder}/{name}.md"
             files[rel] = guide_file(rel)
-    screenshot = "docs/screenshots/desktop-tools-28.png"
-    files[screenshot] = (ROOT / screenshot).read_bytes()
+    for edition in ("28","29"):
+        screenshot = f"docs/screenshots/desktop-tools-{edition}.png"
+        files[screenshot] = (ROOT / screenshot).read_bytes()
     for language in ("RU", "EN"):
         guide = ROOT / f"ROUTER_{major}_{minor}_{language}.md"
         def guide_link(match):
@@ -209,12 +213,18 @@ def package(output, site, tag, android=False):
     # database, certificate, debug keystore or files from a running instance.
     companion = output / f"routerbox-companion-{version}.zip"
     runtime = ("service.py", "router.py", "chats.py", "index.html", "panel.js", "panel.css",
-               "requirements.txt", "config.example.toml", "home-assistant.yaml", "routerbox.service")
+               "requirements.txt", "config.example.toml", "home-assistant.yaml", "routerbox.service",
+               "monitor.py", "monitor.cmd", "iot.py", "iot_net.py", "iot.example.toml",
+               "iot.js", "iot.css", "iot.html", "ops.py", "ops.css", "ops.html", "ops.js",
+               "prometheus.example.yml", "grafana.json")
     service = {f"companion/{p}": (ROOT / "companion" / p).read_bytes() for p in runtime}
+    # Include the full set of allowlisted module guides so cross-links work offline.
+    service.update({k:v for k,v in files.items() if k.startswith("docs/") and k.endswith(".md")})
     service["docs/28/companion.md"] = (ROOT / "docs/28/companion.md").read_bytes()
-    for path in ("docs/28/access.md", "docs/28/hardware.md", "docs/27/hardware.md",
-                 "docs/27/telegram.md", "docs/wiring.svg"):
-        service[path] = files[path]
+    service["docs/wiring.svg"] = files["docs/wiring.svg"]
+    for p in ("routerbox_os.py","routerbox-os.service","router.example.toml","install.sh",
+              "cloud/Dockerfile","cloud/Dockerfile.dockerignore","cloud/compose.yaml"):
+        service["linux/" + p] = (ROOT / "linux" / p).read_bytes()
     service["SHA256SUMS"] = checksums(service)
     archive(companion, service)
     assets.append(companion)

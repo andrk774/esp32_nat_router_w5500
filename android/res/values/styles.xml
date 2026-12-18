@@ -1,10 +1,15 @@
 <resources>
+    <color name="indigo">#365BF5</color>
+    <color name="navy">#101C42</color>
+    <color name="powder">#F3F6FC</color>
     <style name="RouterTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#007760</item>
-        <item name="android:windowBackground">#F2F6F5</item>
-        <item name="android:statusBarColor">#F2F6F5</item>
+        <item name="android:colorAccent">@color/indigo</item>
+        <item name="android:colorPrimary">@color/indigo</item>
+        <item name="android:colorPrimaryDark">@color/navy</item>
+        <item name="android:windowBackground">@color/powder</item>
+        <item name="android:statusBarColor">@color/powder</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#102E33</item>
+        <item name="android:navigationBarColor">@color/navy</item>
         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
 </resources>

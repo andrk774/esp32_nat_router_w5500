@@ -5,13 +5,14 @@
 #include "cJSON.h"
 #include "rb_services.h"
 
-#define RB27_MODULES(M) M(system) M(modem) M(telegram) M(network) M(routes) M(hardware) M(update) M(access) M(rules) M(maintenance)
+#define RB27_MODULES(M) M(system) M(modem) M(telegram) M(network) M(routes) M(hardware) M(update) M(access) M(rules) M(maintenance) M(health) M(radio) M(family) M(sensors)
 #define RB27_DECLARE(m) void rb27_##m##_init(void); \
     void rb27_##m##_status(cJSON *out); \
     esp_err_t rb27_##m##_action(const char *op, const cJSON *in, cJSON *out);
 RB27_MODULES(RB27_DECLARE)
 #undef RB27_DECLARE
 
+void rb_access_flush_notice(void);
 void rb27_boot(void);
 void rb27_init(void);
 void rb27_request_reboot(void);
@@ -46,6 +47,11 @@ bool rb27_dacha(void);
 void rb27_dashboard(cJSON *root);
 void rb27_temperature(float celsius, bool valid);
 void rb27_history_checkpoint(void);
+void rb29_radio_tick(uint64_t mobile_bytes, bool offline);
+void rb29_radio_checkpoint(void);
+void rb29_radio_reset(void);
+void rb29_health_tick(void);
+void rb29_health_reset(void);
 void rb27_history_reset(void);
 void rb27_record_notice(const char *message);
 unsigned rb28_billing_day(void);

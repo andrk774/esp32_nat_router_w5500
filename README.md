@@ -1,66 +1,75 @@
 # <img src="docs/logo.svg" width="42" alt=""> RouterBox S3
 
-**[Руководство 2.8 на русском](ROUTER_2_8_RU.md) · [English guide](ROUTER_2_8_EN.md)**
+**[Руководство 2.9 на русском](ROUTER_2_9_RU.md) · [English guide](ROUTER_2_9_EN.md)**
 
 [Открыть демо](https://andrk774.github.io/esp32_nat_router_w5500/) ·
 [Прошить через USB](https://andrk774.github.io/esp32_nat_router_w5500/install/) ·
 [Скачать прошивку](https://github.com/andrk774/esp32_nat_router_w5500/releases) ·
-[Схема подключения](docs/wiring.svg) · [USB-модемы](ROUTER_2_8_RU.md#usb)
+[Схема подключения](docs/wiring.svg) · [USB-модемы](ROUTER_2_9_RU.md#usb)
 
 RouterBox S3 раздаёт интернет по Wi-Fi 2,4 ГГц. В панели можно выбрать
 Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем в режиме PPP, RNDIS
 или CDC-ECM. Для Ethernet можно включить резерв через модем.
 
-**2.8.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
+**2.9.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
 с ESP32-S3R8, **16 МБ flash, 8 МБ octal PSRAM и W5500**.
 Это кандидат в релиз. Проверка на плате, телефоне и с реальными сервисами ещё предстоит.
 
 1. [Откройте демо](https://andrk774.github.io/esp32_nat_router_w5500/)
    с тестовыми данными. Демо и установщик также можно
-   [запустить локально](ROUTER_2_8_RU.md#site) из архива сайта.
-2. Для установки сохраните настройки, отсоедините модем и откройте установщик
-   на компьютере в Chrome или Edge. Для сборки из исходников выполните
+   [запустить локально](ROUTER_2_9_RU.md#site) из архива сайта.
+2. Сделайте [зашифрованную копию](ROUTER_2_9_RU.md#backup), отсоедините модем и откройте
+   установщик на компьютере в Chrome или Edge. Сверьте номер версии. На сайте
+   может быть предыдущая сборка. Для установки из исходников выполните
    `pio run -e esp32-s3-router -t upload`.
 3. На чистой плате подключитесь к `ESP32_NAT_Router`, откройте
    [локальную панель](http://192.168.4.1/router) и пройдите мастер настройки.
    После перезагрузки подключитесь к новой сети и **подтвердите настройки
    в течение 180 секунд**. Иначе роутер вернётся к предыдущим параметрам.
 
-## Новое в 2.8
+## Новое в 2.9
 
-В универсальной сборке откройте [«Ещё»](ROUTER_2_8_RU.md#tools) с паролем
-администратора. Для быстрого просмотра связи с домашнего Wi-Fi доступна
-[локальная страница состояния](http://192.168.4.1/status) без входа.
-В демо используются вымышленные данные, команды роутеру отключены.
+Войдите с паролем администратора. В полной панели нажмите лупу или
+**Ctrl+K** и введите, например, «резервные коды». Звёздочка добавляет
+раздел в избранное, знак вопроса открывает справку. В демо показаны
+вымышленные данные, команды роутеру отключены.
+
+[Все 100 пунктов и ограничения](ROUTER_2_9_RU.md#tools) ·
+[Пять отдельных проектов](ROUTER_2_9_RU.md#projects) ·
+[Проверка на плате](ROUTER_2_9_RU.md#check)
 
 | Задача | Где настроить |
 |---|---|
-| Подписать устройства на карте, увидеть скорость, выгрузить историю и оценить остаток 4G | [Обзор и «Моя сеть»](docs/28/insight.md) |
-| Выбрать клиентов для резервного модема, задать гостевую скорость, расписание Wi-Fi или локальное имя | [Доступ в интернет и Wi-Fi](docs/28/rules.md) |
-| Подобрать APN, запретить роуминг, направить антенну по звуку или отправить SMS | [Модем с отдельным AT-портом](docs/28/modem.md) |
-| Включить HTTPS, второй фактор или доступ наблюдателя | [Доступ и безопасность](docs/28/access.md) |
-| Настроить датчики, вентилятор, реле, ИБП и хранение журналов | [Оборудование](docs/28/hardware.md) |
-| Проверить память, создать точку восстановления или назначить ночное обновление | [Обслуживание](docs/28/maintenance.md) |
-| Следить за несколькими роутерами, подключить Telegram, ВКонтакте, ntfy и Home Assistant | [Локальный сервер Companion](docs/28/companion.md) |
-| Проверить соединение с телефона на Android 8 и новее | [Тестовое приложение](docs/28/android.md) |
+| Проверить заполнение NAT, падение свободной памяти или задержку под нагрузкой | [Память и связь](docs/29/health.md) |
+| Сравнить операторов, посмотреть историю сот, задать дневной и ночной пакеты | [LTE и тарифы SIM](docs/29/radio.md) |
+| Ограничить время для группы устройств или выдать гостевой ваучер | [Семья и гости](docs/29/family.md) |
+| Получить коды восстановления TOTP, завершить сеансы или выдать права сотруднику | [Доступ и безопасность](docs/29/auth.md) |
+| Сравнить периоды расхода и найти настройку | [Инструменты панели](docs/29/interface.md) |
+| Сравнить копии и вернуть отдельные настройки | [Обслуживание](docs/29/settings.md) |
+| Проверить конфликты GPIO, добавить GPS, измеритель питания или датчик BLE | [Датчики и питание](docs/29/sensors.md) |
+| Настроить автоматические действия, записать маршрут или подключить Home Assistant | [Companion IoT](docs/29/iot.md) |
+| Выгрузить отчёт, настроить Monitor или обновить группу роутеров | [Мониторинг и обновления](docs/29/ops.md) |
+| Изменить настройки с телефона или перенести их на другую плату | [Тестовое приложение Android](docs/29/android.md) |
 
-Сервер и тестовый APK устанавливаются отдельно. Для установки через USB
-достаточно [прошивки или установщика](ROUTER_2_8_RU.md#site).
-Перед обновлением сделайте [зашифрованную копию настроек](ROUTER_2_8_RU.md#backup).
+Панель [Companion](docs/28/companion.md) и Monitor работают на отдельном
+компьютере. Для группового обновления по OTA нужен подписанный владельцем образ и
+закреплённый ключ на каждом роутере. Обычная сборка создаёт BIN без подписи.
+Для управления из тестового APK нужны Android 8+ и доверенный HTTPS.
 
-[О форке](README_RU.md) · [Проверка на плате](ROUTER_2_8_RU.md#check) ·
-[Руководство 2.7](ROUTER_2_7_RU.md) · [2.6](ROUTER_2_6_RU.md) · [2.5](ROUTER_2_5_RU.md)
+В архив Companion входят [RouterBox OS для Debian и Cloud для своего сервера](docs/29/linux.md).
+[Mini для ESP32-C3 и Pro для ESP32-P4](docs/29/variants.md) собираются из каталога
+`variants/` в архиве исходников GitHub.
 
-**English** · The [universal firmware](ROUTER_2_8_EN.md) for Waveshare ESP32-S3
-boards with a W5500 supports Ethernet, Wi-Fi and USB modems.
-[Try the simulator](https://andrk774.github.io/esp32_nat_router_w5500/),
-[install via USB](https://andrk774.github.io/esp32_nat_router_w5500/install/)
-or [run both locally](ROUTER_2_8_EN.md#site).
-Sign in as an administrator to open [Tools](ROUTER_2_8_EN.md#tools).
-The optional [Companion service](docs/28/companion.md) monitors multiple routers.
-The [Android test app](docs/28/android.md) shows local status and opens the admin
-panel in a browser. Board, phone and live service [checks](ROUTER_2_8_EN.md#check)
-are pending for this release candidate.
+[О форке](README_RU.md) · [Руководство 2.8](ROUTER_2_8_RU.md) ·
+[2.7](ROUTER_2_7_RU.md) · [2.6](ROUTER_2_6_RU.md) · [2.5](ROUTER_2_5_RU.md)
+
+**English** · [Install the universal S3 firmware](ROUTER_2_9_EN.md#site),
+[try the simulator](https://andrk774.github.io/esp32_nat_router_w5500/)
+or [build from source](ROUTER_2_9_EN.md#build). Check the installer version first.
+See the [feature guide](ROUTER_2_9_EN.md#tools) for modem requirements,
+Android test app limits and signed fleet updates. [Mini, Pro, OS, Cloud and Monitor](ROUTER_2_9_EN.md#projects)
+have separate setup instructions. Hardware, phone and live service
+[checks](ROUTER_2_9_EN.md#check) are pending for this release candidate.
 The original upstream README below covers different firmware.
 
 ## Как выглядит панель
@@ -69,32 +78,33 @@ The original upstream README below covers different firmware.
 загрузка процессора и расход памяти. Скриншоты сделаны в браузере
 с тестовыми данными. Нажмите на изображение, чтобы увеличить его.
 
-[![Инструменты администратора в разделе «Ещё» версии 2.8](docs/screenshots/desktop-tools-28.png)](docs/screenshots/desktop-tools-28.png)
+[![Инструменты администратора в разделе «Ещё» версии 2.9](docs/screenshots/desktop-tools-29.png)](docs/screenshots/desktop-tools-29.png)
 
-[Инструменты 2.7](docs/screenshots/desktop-tools.png)
+[Инструменты 2.8](docs/screenshots/desktop-tools-28.png) · [Инструменты 2.7](docs/screenshots/desktop-tools.png)
 
-Ниже сохранены примеры панели 2.6.
+В версии 2.9 на компьютере слева есть быстрые переходы к трафику, гостевому Wi-Fi и диагностике. На телефоне основные разделы доступны внизу экрана. Из карточки «Ресурсы системы» кнопка «Подробнее» ведёт к показаниям памяти и проверке стабильности.
 
-[![Обзор сети на компьютере с графиками трафика, загрузки процессора и памяти](docs/screenshots/desktop-overview.png)](docs/screenshots/desktop-overview.png)
+[![Обзор сети на компьютере с графиками трафика, загрузки процессора и памяти](docs/screenshots/desktop-overview-29.png)](docs/screenshots/desktop-overview-29.png)
 
 **На телефоне** слева направо показаны обзор сети, подключённые устройства и диагностика модема.
 
 <p align="center">
-  <a href="docs/screenshots/mobile-overview.png"><img src="docs/screenshots/mobile-overview.png" width="32%" alt="Обзор сети на телефоне с графиком скорости и кнопкой QR-кода"></a>
-  <a href="docs/screenshots/mobile-clients.png"><img src="docs/screenshots/mobile-clients.png" width="32%" alt="Подключённые устройства, их адреса, трафик и ограничения"></a>
-  <a href="docs/screenshots/mobile-system.png"><img src="docs/screenshots/mobile-system.png" width="32%" alt="Проверка шлюза, DNS и интернета, оператор и уровень сигнала LTE"></a>
+  <a href="docs/screenshots/mobile-overview-29.png"><img src="docs/screenshots/mobile-overview-29.png" width="32%" alt="Обзор сети на телефоне с графиком скорости и кнопкой QR-кода"></a>
+  <a href="docs/screenshots/mobile-clients-29.png"><img src="docs/screenshots/mobile-clients-29.png" width="32%" alt="Подключённые устройства, их адреса, трафик и ограничения"></a>
+  <a href="docs/screenshots/mobile-system-29.png"><img src="docs/screenshots/mobile-system-29.png" width="32%" alt="Проверка шлюза, DNS и интернета, оператор и уровень сигнала LTE"></a>
 </p>
 
-[Резервный канал и гостевой Wi-Fi](docs/screenshots/desktop-network.png) ·
-[Лимиты трафика и расписание доступа](docs/screenshots/mobile-limits.png) ·
-[Мастер настройки](docs/screenshots/mobile-wizard.png) ·
-[Тёмная тема](docs/screenshots/mobile-dark.png) ·
-[История трафика](docs/screenshots/desktop-history.png)
+[Резервный канал и гостевой Wi-Fi](docs/screenshots/desktop-network-29.png) ·
+[Лимиты трафика и расписание доступа](docs/screenshots/mobile-limits-29.png) ·
+[Мастер настройки](docs/screenshots/mobile-wizard-29.png) ·
+[Тёмная тема](docs/screenshots/mobile-dark-29.png) ·
+[Тёмная тема на компьютере](docs/screenshots/desktop-dark-29.png) ·
+[История трафика в версии 2.6](docs/screenshots/desktop-history.png)
 
 ## Подробный запуск ESP32-S3 с W5500 из исходников
 
 Ниже приведены команды для отдельных сборок и распиновка Waveshare.
-Для универсальной сборки см. [инструкцию 2.8](ROUTER_2_8_RU.md).
+Для универсальной сборки см. [инструкцию 2.9](ROUTER_2_9_RU.md).
 В конце страницы сохранён исходный README проекта
 [martin-ger/esp32_nat_router](https://github.com/martin-ger/esp32_nat_router).
 Его установщик, бинарники и команды предназначены для исходного проекта.
@@ -366,7 +376,7 @@ pio run -e esp32-s3-eth-w5500 -t upload --upload-port COM5
 может нарушить сохранённые данные. Не выполняйте полное стирание для каждого обновления.
 При обновлении отдельных сборок через OTA используйте `firmware.bin`
 **своего окружения**. Для универсальной сборки см. [порядок OTA и требования
-к подписи](ROUTER_2_8_RU.md#backup). При смене таблицы разделов нужна
+к подписи](ROUTER_2_9_RU.md#backup). При смене таблицы разделов нужна
 полная запись по кабелю.
 
 | Проблема | Проверка |
@@ -396,7 +406,7 @@ pio run -e esp32-s3-eth-w5500 -t clean
 
 В более ранней сборке `esp32-s3-eth-w5500` на плате проверялись W5500,
 DHCP, NAT, PSRAM и светодиод. VPN проверялся на компьютере. Аппаратная
-проверка универсальной 2.8, USB-модемов и внешнего Wi-Fi ещё предстоит.
+проверка универсальной 2.9, USB-модемов и внешнего Wi-Fi ещё предстоит.
 
 ---
 
@@ -416,14 +426,14 @@ PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_
 
 ## What this adds
 
-- **Universal 2.8.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
+- **Universal 2.9.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
   [the bilingual dashboard](http://192.168.4.1/router) to choose the uplink,
   configure Ethernet to 4G failover, check connectivity and manage client limits.
   Guest mode temporarily replaces the home AP for one device. This candidate
-  still needs board testing. See the [installation guide](ROUTER_2_8_EN.md),
-  [wiring diagram](docs/wiring.svg) and [modem profiles](ROUTER_2_8_EN.md#usb).
+  still needs board testing. See the [installation guide](ROUTER_2_9_EN.md),
+  [wiring diagram](docs/wiring.svg) and [modem profiles](ROUTER_2_9_EN.md#usb).
 
-- In **[Tools](ROUTER_2_8_EN.md#tools)**, configure HTTPS, an observer login,
+- In **[Tools](ROUTER_2_9_EN.md#tools)**, configure HTTPS, an observer login,
   mobile billing periods, modem controls, client access rules, sensors and
   scheduled updates. See the [2.7 manual](ROUTER_2_7_EN.md) for existing
   VPN profiles, travel networks, DNS and on-device Telegram control.

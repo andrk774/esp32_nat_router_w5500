@@ -21,6 +21,7 @@ for mode in wifi eth usb; do
 done
 compile_and_run tests/wan_test.c
 compile_and_run tests/maintenance28_test.c
+compile_and_run tests/health29.c
 compile_and_run tests/modem28_test.c
 compile_and_run tests/insight28_test.c
 compile_and_run tests/hardware28_test.c
@@ -68,6 +69,12 @@ if [ -n "${CJSON_DIR:-}" ]; then
     compile_and_run -I"$CJSON_DIR" -Imain -Itests/telegram27_stubs -Itests/ota_stubs \
         -Itests/modem28_stubs -Iusb_modem_components/usb_modem_uplink \
         -DCONFIG_ROUTER_UNIVERSAL=1 tests/modem28_api.c "$CJSON_DIR/cJSON.c" -lm
+    sh tests/settings29.sh "$CJSON_DIR"
+    sh tests/health29_mock.sh "$CJSON_DIR"
+    sh tests/family29_mock.sh "$CJSON_DIR"
+    sh tests/radio29.sh "$CJSON_DIR"
+    compile_and_run -I"$CJSON_DIR" -Imain tests/sensors29.c "$CJSON_DIR/cJSON.c" -lm
+    sh tests/sensors29_mock.sh "$CJSON_DIR"
     sh tests/network27_mock.sh "$CJSON_DIR"
     sh tests/maintenance28_mock.sh "$CJSON_DIR"
     sh tests/rules28_mock.sh "$CJSON_DIR"

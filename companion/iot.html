@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RouterBox · IoT</title>
+<link rel="stylesheet" href="/panel.css">
+<link rel="stylesheet" href="/iot.css">
+<script defer src="/iot.js"></script>
+</head>
+<body>
+<header><div class="wrap row">
+  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="13" width="20" height="8" rx="2.5"/><path d="M5 13V8m14 5V8M6 17h.5m3 0h.5M9.5 8a4 4 0 0 1 5 0M7 5a7.5 7.5 0 0 1 10 0"/><path d="M15 17h3" stroke="#72ffdc"/></svg>RouterBox</a>
+  <div class="row"><button id="lang">EN</button><button id="lock" hidden data-en="Lock">Выйти</button></div>
+</div></header>
+<main class="wrap">
+  <form id="login" autocomplete="off">
+    <svg class="seal" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M24 3 41 10v12q0 14-17 23Q7 36 7 22V10Z" fill="#284cca"/>
+      <rect x="17" y="21" width="14" height="10" rx="2" fill="#fff"/>
+      <path d="M20 21v-3a4 4 0 0 1 8 0v3m-4 4v2" stroke="#70ecfe"/>
+    </svg>
+    <h1 data-en="Sensors and rules">Датчики и правила</h1>
+    <label for="key" data-en="Companion panel token">Токен панели Companion</label>
+    <input id="key" type="password" autocomplete="off" required minlength="32" spellcheck="false">
+    <button data-en="Sign in">Войти</button>
+    <small data-en="Your token stays in this tab. The panel locks after 15 minutes of inactivity.">Токен остаётся в этой вкладке. После 15 минут бездействия панель закроется.</small>
+  </form>
+  <p id="note" role="status"></p>
+  <div id="board" hidden>
+    <div class="row"><h1 data-en="Sensors and rules">Датчики и правила</h1><div id="services" class="row"></div></div>
+    <nav>
+      <button data-tab="live" data-en="Sensors">Датчики</button>
+      <button data-tab="rules" data-en="Rules">Правила</button>
+      <button data-tab="route" data-en="Route">Маршрут</button>
+      <button data-tab="history" data-en="Meters">Счётчики</button>
+    </nav>
+    <section id="live">
+      <small data-en="Select a reading to build a rule. Missing or expired readings are hidden.">Выберите показание для нового правила. Устаревшие и недоступные данные скрыты.</small>
+      <div id="sensors" class="cards"></div>
+      <div id="relays" class="row"></div>
+    </section>
+    <section id="rules" hidden>
+      <form id="editor" autocomplete="off">
+        <h2 data-en="New rule">Новое правило</h2>
+        <div class="flow">
+          <label><span data-en="1 · Sensor">1 · Датчик</span>
+            <select id="sensor" required></select>
+          </label>
+          <div><span data-en="2 · Condition">2 · Условие</span>
+            <div class="pair">
+              <select id="comparison" aria-label="Оператор / Operator"><option>&lt;</option><option>&gt;</option><option>=</option></select>
+              <input id="limit" type="number" step="any" required aria-label="Порог / Threshold">
+            </div>
+          </div>
+          <label><span data-en="3 · Action">3 · Действие</span>
+            <select id="action" required></select>
+          </label>
+        </div>
+        <output id="preview"></output>
+        <div class="row">
+          <label><span data-en="Cooldown, seconds">Пауза, секунды</span>
+            <input id="cooldown" type="number" required min="60" max="86400" value="300">
+          </label>
+          <button data-en="Add rule">Добавить правило</button>
+        </div>
+        <small data-en="A new crossing is required after startup, resume or a missing sample. Events during cooldown are skipped. For switches use only loads safe for unattended operation.">После запуска, возобновления или пропуска показаний нужен новый переход через порог. События во время паузы пропускаются. Подключайте только нагрузки, безопасные для работы без присмотра.</small>
+      </form>
+      <article><h2 data-en="Saved rules">Сохранённые правила</h2><div id="rulesList"></div></article>
+      <article><h2 data-en="Activity">События</h2><div id="events"></div></article>
+    </section>
+    <section id="route" hidden>
+      <p id="noGps" data-en="Enable location sharing on the router and add its name to iot.gps.">Разрешите передачу координат на роутере и добавьте его имя в iot.gps.</p>
+      <article id="mapCard" hidden>
+        <div class="row">
+          <select id="vehicle" aria-label="Транспорт / Vehicle"></select>
+          <button id="record"></button>
+        </div>
+        <div class="row"><b id="distance"></b><span id="lastFix"></span></div>
+        <div class="map">
+          <canvas id="map" role="img" aria-label="Карта трека / Track map"></canvas>
+          <div class="tools">
+            <button id="zoomIn" aria-label="Приблизить / Zoom in">+</button>
+            <button id="zoomOut" aria-label="Отдалить / Zoom out">−</button>
+            <button id="fit" data-en="Fit">Весь трек</button>
+          </div>
+        </div>
+        <small id="credit"></small>
+        <small data-en="Only the last 2,048 samples are kept in memory. Restarting Companion or clearing the route erases them.">В памяти остаются последние 2048 точек. При очистке или перезапуске Companion они удаляются.</small>
+        <div class="row"><button id="gpx" data-en="Download GPX">Скачать GPX</button>
+          <button id="clear" class="down" data-en="Stop and erase">Остановить и стереть</button></div>
+      </article>
+    </section>
+    <section id="history" hidden><div id="meters" class="cards"></div></section>
+  </div>
+</main>
+</body>
+</html>

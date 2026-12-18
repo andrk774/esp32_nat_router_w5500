@@ -78,6 +78,7 @@ esp_err_t usb_modem_send(unsigned session, const char *phone, const char *text);
 esp_err_t usb_modem_sms(unsigned session, unsigned index, unsigned last, modem27_message_t *message);
 esp_err_t usb_modem_balance(unsigned session, unsigned preset, modem27_message_t *message);
 esp_err_t usb_modem_band(unsigned session, int band);
+esp_err_t usb_modem_switch(unsigned session, unsigned from, unsigned to);
 #ifdef __cplusplus
 }
 #endif

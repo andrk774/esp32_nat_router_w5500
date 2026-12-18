@@ -154,6 +154,7 @@ static void esp_http_client_cleanup(esp_http_client_handle_t c) {}
 
 #include "rb27_network.c"
 #include "dns_filter.c"
+int rb29_family_dns(uint32_t peer) { return 0; }
 
 atomic_bool rb28_paused;
 int32_t vpn_enabled;
@@ -238,7 +239,9 @@ static void check_doh(void)
     reply_len=sizeof(question);
     copy=job; doh_process(&copy,buffer);
     assert(!copy.len && !requests);
+    assert(!rb29_time_synced());
     sync_clock(NULL);
+    assert(rb29_time_synced());
     copy=job; doh_process(&copy,buffer);
     assert(copy.len==sizeof(question) && dns_read16(copy.packet)==0xabcd && copy.packet[2]==0x81);
     status=302; copy=job; doh_process(&copy,buffer); assert(!copy.len);
@@ -256,6 +259,15 @@ static void check_doh(void)
 
 int main(void)
 {
+    assert(!rb29_reopen_dns());
+    dns_live=true;
+    last_pass=ticks;
+    assert(rb29_reopen_dns() && atomic_exchange(&reopen,false));
+    ticks+=pdMS_TO_TICKS(6000);
+    assert(!rb29_reopen_dns());
+    ticks=0;
+    rb27_network_init();
+    assert(sync_clock && !rb29_time_synced()); // with no DNS or DDNS settings
     assert(action("save","{\"provider\":5,\"categories\":1,\"duckdns\":false}"));
     assert(action("save","{\"provider\":1.5,\"categories\":1,\"duckdns\":false}"));
     assert(action("save","{\"provider\":1,\"categories\":32,\"duckdns\":false}"));

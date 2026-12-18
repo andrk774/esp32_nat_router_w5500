@@ -44,6 +44,15 @@ bool rb27_priority_enabled(void){return false;}
 uint32_t rb27_background_rate(const uint8_t mac[6],bool *priority)
 { *priority=false; return 0; }
 
+#ifndef FAMILY29_MOCK
+// Legacy scenarios exercise the no-family fast path.
+bool rb29_family_active(void){return false;}
+bool rb29_local_frame(const uint8_t *frame,unsigned len){assert(false);return false;}
+bool rb29_prepare(rb29_ticket_t *t,const uint8_t m[6],bool down,uint16_t bytes,uint64_t now)
+{assert(false);return false;}
+void rb29_commit(const rb29_ticket_t *t){assert(false);}
+#endif
+
 int main(void)
 {
     const uint8_t ap[4]={192,168,4,1};
@@ -105,4 +114,5 @@ int main(void)
     us+=2000001;
     assert(client_policy_allow(&p,false)); // 2 seconds without priority activity
     puts("Rules 2.8 client admission tests passed");
+    return 0;
 }

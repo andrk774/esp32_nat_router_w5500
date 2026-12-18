@@ -7,7 +7,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const html=fs.readFileSync(path.join(__dirname,'../components/http_server/pages/router.html'));
-const modules28=['system','modem','network','routes','telegram','hardware','update','access','rules','maintenance'];
+const modules28=['system','modem','network','routes','telegram','hardware','update','access','rules','maintenance','health','radio','family','sensors'];
 const script=modules28.map(name=>fs.readFileSync(path.join(__dirname,'../web/features/'+name+'.js'),'utf8')).join('\n');
 
 async function run(browser,width,locale) {
@@ -15,7 +15,7 @@ async function run(browser,width,locale) {
   page.setDefaultTimeout(5500);
   const extra={}, posts=[], errors=[];
   vm.runInNewContext(script,{RB:{add:(name,ru,en,mount,sample={})=>extra[name]=sample}});
-  const s=Object.assign(fixture(),{version:'2.8.0-rc1',temporaryWifi:true,noticeBoot:1});
+  const s=Object.assign(fixture(),{version:'2.9.0-rc1',temporaryWifi:true,noticeBoot:1});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>d.accept());
   page.on('console',m=>{if(m.type()==='warning') console.log(m.text())});
@@ -41,7 +41,7 @@ async function run(browser,width,locale) {
   const box=page.locator('[data-module=maintenance]');
   await box.locator(':scope > summary').click();
   await box.locator('[data-tests]').filter({hasText:'PSRAM ✓'}).waitFor();
-  assert.equal(await page.locator('[data-module]').count(),10);
+  assert.equal(await page.locator('[data-module]').count(),14);
   assert(await page.locator('#toolsNote').isHidden());
   assert(await page.locator('#share').isDisabled());
   assert(await page.locator('#guestQR').isEnabled());
@@ -53,7 +53,7 @@ async function run(browser,width,locale) {
     await page.waitForFunction(()=>Number.isFinite(state.clients[0].downBps));
     fs.mkdirSync(process.argv[2],{recursive:true});
     await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
-    await page.screenshot({path:path.join(process.argv[2],'desktop-tools-28.png'),animations:'disabled'});
+    await page.screenshot({path:path.join(process.argv[2],'desktop-tools-29.png'),animations:'disabled'});
   }
   const send=async (button,expected)=>{
     const response=page.waitForResponse(r=>r.request().method()==='POST');
@@ -75,6 +75,14 @@ async function run(browser,width,locale) {
   assert(await box.locator('[data-slots] button').nth(1).isDisabled());
   await send(box.locator('[data-cancel]'),{op:'cancel'});
   await box.locator('[data-schedule]').waitFor();
+  const health=page.locator('[data-module=health]');
+  await health.locator('summary').first().click();
+  assert.match(await health.locator('[data-memory]').innerText(),/PSRAM/);
+  assert.match(await health.locator('[data-memory]').innerText(),/1696/);
+  await send(health.locator('[data-speed="1"]'),{module:'health',op:'speed',slot:1,confirmed:true});
+  await health.locator('[data-duration]').selectOption('72');
+  await send(health.locator('[data-start]'),{module:'health',op:'test',hours:72,confirmed:true});
+  await send(health.locator('[data-dns]'),{module:'health',op:'dns'});
   await page.locator('#toolsList details').evaluateAll(ds=>ds.forEach(d=>d.open=true));
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   s.temporaryWifi=false;
@@ -84,8 +92,22 @@ async function run(browser,width,locale) {
   await page.waitForFunction(()=>state.noticeBoot===2);
   assert(await page.locator('#share').isEnabled());
   assert(await page.evaluate(()=>state.clients[0].downBps===undefined));
+  const overview=page.locator('nav [href="#overview"]');
+  if(width>=1060) {
+    await page.locator('[data-quick=diagnostics]').click();
+    await page.waitForSelector('[data-page=system] .topic [data-topic=diagnostics]');
+    await page.locator('[data-quick=guest]').click();
+    await page.waitForSelector('#networkForm .topic [data-topic=guest]');
+    await page.locator('[data-quick=usage]').click();
+    await page.waitForSelector('#usage.topic');
+  } else {
+    await overview.click();
+    assert(await page.locator('.quickNav').isHidden());
+  }
+  await page.locator('#healthDetail').click();
+  await page.waitForSelector('[data-module=health][open].topic [data-memory]');
   assert.deepEqual(errors,[]);
-  console.log('Maintenance and all ten tools passed',width,locale);
+  console.log('Maintenance and all fourteen tools passed',width,locale);
   await page.close();
 }
 (async()=>{

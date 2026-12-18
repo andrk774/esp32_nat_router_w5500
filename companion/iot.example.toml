@@ -1,0 +1,53 @@
+# Append selected sections to a Companion config. Only the local sensor view
+# and rules log are enabled by this example, with no extra network connections.
+[iot]
+interval = 60
+# max_age = 180
+# notify = true
+# gps = ["home"]
+# tiles = "/var/lib/routerbox/xyz"
+# attribution = "© OpenStreetMap contributors"
+# discovery = ["home.chargePct", "home.ambientC", "plug.powerW"]
+
+# [iot.mqtt]
+# host = "127.0.0.1"
+# port = 1883
+# user = "routerbox"
+# password_env = "RB_MQTT"
+# cert = "/etc/routerbox/broker-cert.pem"
+# key = "/etc/routerbox/broker-key.pem"
+
+# [iot.ntp]
+# host = "192.168.4.2"
+# clients = "192.168.4.0/24"
+# port = 123
+
+# [iot.modbus.water]
+# host = "192.168.4.20"
+# port = 502
+# unit = 1
+# function = 4
+# register = 10
+# format = "u32"
+# scale = 0.001
+
+# [iot.tasmota.plug]
+# host = "192.168.4.21"
+# port = 443
+# tls = true
+# ca_file = "/etc/routerbox/plug-ca.pem"
+# password_env = "RB_PLUG"
+# relay = false
+
+# [iot.meters.cold]
+# source = "water.value"
+# unit = "m³"
+
+# [iot.meters.energy]
+# source = "plug.kWh"
+# unit = "kWh"
+
+# [iot.meters.gas]
+# source = "home.rtuValue"
+# scale = 0.01
+# unit = "m³"

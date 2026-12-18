@@ -91,6 +91,10 @@ static const usb_modem_id_t s_modem_id_list[] = {
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x2CB7, 0x0D01}, 2, 6,  "Fibocom LE270-CN"},
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x2C7C, 0x6001}, 4, -1, "Quectel EC600N-CN"},
 #if CONFIG_ROUTER_UNIVERSAL
+    {.match_id = {.match_flags = USB_DEVICE_ID_MATCH_VID_PID | USB_DEVICE_ID_MATCH_INT_NUMBER |
+                                 USB_DEVICE_ID_MATCH_INT_CLASS,
+                  .idVendor = 0x2C7C, .idProduct = 0x0306,
+                  .bInterfaceClass = 0xff, .bInterfaceNumber = 3}, 3, 2, "Quectel EP06 / EG06"},
     /* EC25 composite layouts have a vendor-specific modem port #3, AT on
      * #2. Keep the single-port profile below for other configurations. */
     {.match_id = {.match_flags = USB_DEVICE_ID_MATCH_VID_PID | USB_DEVICE_ID_MATCH_INT_NUMBER |
@@ -291,17 +295,15 @@ void usb_modem_info(char *operator_name, size_t op_len, int *rssi_dbm, char *net
     xSemaphoreGive(s_control);
 }
 
-esp_err_t usb_modem_restart(void)
+static esp_err_t restart_port(bool cycle_supply)
 {
-    if (!s_control) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(s_control, pdMS_TO_TICKS(5000)) != pdTRUE) return ESP_ERR_TIMEOUT;
-
+    (void)cycle_supply;
     /* Trigger the drivers' normal detach/attach handling. This also recovers
      * a failed initial PPP dial, while keeping the router's netif alive. */
     esp_err_t err = usb_host_lib_set_root_port_power(false);
     if (err == ESP_OK) {
 #if CONFIG_ROUTER_UNIVERSAL
-        modem_power_fn power = atomic_load(&s_power);
+        modem_power_fn power = cycle_supply ? atomic_load(&s_power) : NULL;
         esp_err_t off_err = power ? power(false) : ESP_OK;
 #endif
         vTaskDelay(pdMS_TO_TICKS(2000));
@@ -319,6 +321,14 @@ esp_err_t usb_modem_restart(void)
         if (err == ESP_OK && power_err != ESP_OK) err = power_err;
 #endif
     }
+    return err;
+}
+
+esp_err_t usb_modem_restart(void)
+{
+    if (!s_control) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_control, pdMS_TO_TICKS(5000)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    esp_err_t err=restart_port(true);
     xSemaphoreGive(s_control);
     return err;
 }

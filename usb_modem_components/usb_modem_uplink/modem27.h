@@ -5,7 +5,7 @@
 #define MODEM27_TEXT 512
 #define MODEM28_PDU 314 // (1 SMSC length + 15 header + 140 payload) * 2 + Ctrl-Z + NUL
 enum { SIM_UNKNOWN, SIM_READY, SIM_PIN_NEEDED, SIM_PUK_NEEDED, SIM_MISSING };
-typedef struct {
+typedef struct modem27_radio {
     int rsrp, rsrq_x2, sinr_x5; // -999 for missing values
     bool ec25;
     uint64_t bands;
@@ -17,6 +17,9 @@ typedef struct {
     unsigned cell_id, pci, earfcn;
     char plmn[7], carrier[64];
     unsigned sample;
+    uint8_t band, ca_count, ca[5], slot; // zero slot means unverified
+    bool temperature_valid;
+    int16_t temperature;
 } modem27_radio_t;
 
 typedef struct {

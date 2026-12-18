@@ -1,0 +1,25 @@
+name: routerbox-cloud
+services:
+  cloud:
+    image: routerbox-cloud:2.9.0-rc1
+    build:
+      context: ../..
+      dockerfile: linux/cloud/Dockerfile
+    user: "${RB_UID:?Set RB_UID}:${RB_GID:?Set RB_GID}"
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
+    env_file:
+      - path: "${RB_CLOUD_DIR:?Set RB_CLOUD_DIR}/tokens.env"
+        format: raw
+    volumes:
+      - type: bind
+        source: "${RB_CLOUD_DIR:?Set RB_CLOUD_DIR}/state"
+        target: /var/lib/routerbox
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    command: []

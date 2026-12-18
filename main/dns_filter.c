@@ -17,6 +17,7 @@
 #include "rb27_network.h"
 #include "rb27.h"
 #include "rb28_rules.h"
+#include "rb27_family.h"
 #include "router_control.h"
 #include "vpn_config.h"
 
@@ -251,12 +252,19 @@ static void handle_query(dns_relay_t *relay)
     char name[254];
     size_t end = dns_query(packet, len, name);
     if (!end) return;
-    size_t local=rb28_local(&rb28_settings,name,relay->ap_ip,router_guest_active(),packet,end);
+    int policy=rb29_family_dns(client.sin_addr.s_addr);
+    size_t local=policy==RB29_CAPTIVE ?
+        rb29_local_answer(packet,end,relay->ap_ip,((uint8_t *)&relay->ap_ip)[3],0) :
+        rb28_local(&rb28_settings,name,relay->ap_ip,router_guest_active(),packet,end);
     if (local) {
         sendto(relay->listener,packet,local,0,(const struct sockaddr *)&client,sizeof(client));
         return;
     }
-    bool restricted = dns_parental_blocked(name, rb27_dns_categories());
+    if (policy<0) {
+        send_error(relay,&client,packet,end,DNS_SERVFAIL);
+        return;
+    }
+    bool restricted = dns_parental_blocked(name, rb27_dns_categories() | policy);
     if (restricted || dns_blocked_name(name, relay->filter ? relay->domains : NULL)) {
         if (restricted) atomic_fetch_add(&parental, 1);
         atomic_fetch_add(&blocked, 1);
@@ -318,6 +326,40 @@ static void handle_reply(dns_relay_t *relay)
     q->end = 0;
 }
 
+static atomic_uint relay_restarts;
+static atomic_bool reopen;
+
+static atomic_bool dns_live;
+static atomic_uint last_pass;
+
+bool rb29_reopen_dns(void)
+{
+    if (!dns_live || xTaskGetTickCount()-last_pass>pdMS_TO_TICKS(5000)) return false;
+    reopen=true;
+    return true;
+}
+unsigned rb29_dns_restarts(void) { return relay_restarts; }
+
+// Only the relay task can replace its own descriptors. Keep DoH queues and
+// the worker intact. Never fail over from encrypted to plain DNS.
+static void rebuild_sockets(dns_relay_t *r,bool doh)
+{
+    if (r->listener>=0) close(r->listener);
+    if (r->resolver>=0) close(r->resolver);
+    if (r->pending) memset(r->pending,0,DNS_PENDING*sizeof(*r->pending));
+    const struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons(53),.sin_addr.s_addr=r->ap_ip};
+    for (;;) {
+        r->listener=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+        r->resolver=doh ? -1 : socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+        if (r->listener>=0 && (doh || r->resolver>=0) &&
+            !bind(r->listener,(const struct sockaddr *)&addr,sizeof(addr))) break;
+        if (r->listener>=0) close(r->listener);
+        if (r->resolver>=0) close(r->resolver);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+    relay_restarts++;
+}
+
 static void dns_task(void *arg)
 {
     dns_relay_t *relay = arg;
@@ -336,7 +378,16 @@ static void dns_task(void *arg)
             ESP_LOGE(TAG, "DoH worker unavailable");
         }
     }
+    unsigned consecutive_errors=0;
     for (;;) {
+        last_pass=xTaskGetTickCount();
+        dns_live=true;
+        if (atomic_exchange(&reopen,false) || consecutive_errors>=10) {
+            dns_live=false;
+            rebuild_sockets(relay,doh);
+            max_fd=relay->listener > relay->resolver ? relay->listener : relay->resolver;
+            consecutive_errors=0;
+        }
         fd_set reads;
         FD_ZERO(&reads);
         FD_SET(relay->listener, &reads);
@@ -347,9 +398,11 @@ static void dns_task(void *arg)
 
         if (relay->doh) doh_results(relay);
         if (ready < 0) {
+            consecutive_errors++;
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
+        consecutive_errors=0;
         if (doh) {
             if (FD_ISSET(relay->listener, &reads)) handle_query(relay);
             continue;

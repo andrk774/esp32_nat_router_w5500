@@ -1,7 +1,7 @@
 // Private to usb_modem_uplink.c. A separate CDC port allows unsolicited
 // +CUSD to arrive after OK. Never redirect a request to the PPP data port.
 #pragma once
-#include "modem27_parse.h"
+#include "modem29_parse.h"
 #include <inttypes.h>
 
 static usbh_cdc_port_handle_t s_at_port;
@@ -34,7 +34,7 @@ bool usb_modem_home(void)
     return false;
 }
 static uint8_t s_address;
-static bool s_quectel;
+static bool s_quectel, s_ec25_id;
 static SemaphoreHandle_t s_serial;
 static modem27_radio_t s_radio;
 typedef esp_err_t (*modem_power_fn)(bool on);
@@ -89,8 +89,10 @@ static void modem27_attach(usbh_cdc_device_event_data_t *data, const usb_modem_i
     s_at_port = handle;
     s_attach_tick = xTaskGetTickCount();
     s_address = cfg.dev_addr;
+    uint16_t pid=data->new_dev.device_desc->idProduct;
     s_quectel = data->new_dev.device_desc->idVendor == 0x2c7c &&
-                data->new_dev.device_desc->idProduct == 0x0125;
+                (pid==0x0125 || pid==0x0306);
+    s_ec25_id=s_quectel && pid==0x0125;
     s_radio = (modem27_radio_t){.session = ++s_session, .registration=-1, .rssi=-999, .rsrp=-999, .rsrq_x2=-999, .sinr_x5=-999};
     s_has_at_port = true;
     xSemaphoreGive(s_serial);
@@ -172,10 +174,43 @@ static esp_err_t modem27_query(unsigned session, const char *cmd, at_reply_t *r,
 static bool modem27_ec25(unsigned session, at_reply_t *r)
 {
     xSemaphoreTake(s_serial, portMAX_DELAY);
-    bool known = s_quectel && s_session == session;
+    bool known = s_ec25_id && s_session == session;
     xSemaphoreGive(s_serial);
     return known && modem27_query(session, "AT+CGMM\r", r, false) == ESP_OK &&
            (at_line(r->data, "EC25\r\n") || at_line(r->data, "Quectel EC25\r\n"));
+}
+
+static unsigned modem29_read_slot(unsigned session, at_reply_t *r)
+{
+    if (modem27_query(session,"AT+QDSIM=?\r",r,false)!=ESP_OK || !modem29_dual(r->data))
+        return 0;
+    return modem27_query(session,"AT+QDSIM?\r",r,false)==ESP_OK ? modem29_slot(r->data) : 0;
+}
+
+// Called only by the serialized PPP reader. Limit extra queries during
+// alignment and roaming checks. An unplug drops every cached capability.
+static void modem29_read(modem27_radio_t *info, at_reply_t *r)
+{
+    static unsigned checked;
+    static TickType_t when;
+    unsigned session=info->session;
+    xSemaphoreTake(s_serial,portMAX_DELAY);
+    bool supported=s_quectel && s_session==session;
+    if (supported && checked==session && xTaskGetTickCount()-when<pdMS_TO_TICKS(30000)) {
+        info->ca_count=s_radio.ca_count;
+        memcpy(info->ca,s_radio.ca,sizeof(info->ca));
+        info->temperature_valid=s_radio.temperature_valid;
+        info->temperature=s_radio.temperature;
+        info->slot=s_radio.slot;
+        supported=false;
+    }
+    xSemaphoreGive(s_serial);
+    if (!supported) return;
+    checked=session;
+    when=xTaskGetTickCount();
+    info->slot=modem29_read_slot(session,r);
+    if (modem27_query(session,"AT+QCAINFO\r",r,false)==ESP_OK) modem29_ca(r->data,info);
+    if (modem27_query(session,"AT+QTEMP\r",r,false)==ESP_OK) modem29_temperature(r->data,info);
 }
 
 static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char *network, size_t net_len)
@@ -212,11 +247,14 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
         info.ec25 = modem27_ec25(session, &r);
         if (info.ec25) {
             if (modem27_query(session, "AT+QCSQ\r", &r, false) == ESP_OK) modem27_qcsq(r.data, &info);
-            if (modem27_query(session, "AT+QENG=\"servingcell\"\r", &r, false) == ESP_OK)
-                modem28_qeng(r.data, &info);
-            if (modem27_query(session, "AT+QCFG=\"band\"\r", &r, false) == ESP_OK)
-                info.bands = modem27_band_mask(r.data);
         }
+        xSemaphoreTake(s_serial,portMAX_DELAY);
+        bool quectel=s_quectel && session==s_session;
+        xSemaphoreGive(s_serial);
+        if (quectel && modem27_query(session,"AT+QENG=\"servingcell\"\r",&r,false)==ESP_OK)
+            modem28_qeng(r.data,&info);
+        if (info.ec25 && modem27_query(session,"AT+QCFG=\"band\"\r",&r,false)==ESP_OK)
+            info.bands=modem27_band_mask(r.data);
         if (info.rsrp == -999 && modem27_query(session, "AT+CESQ\r", &r, false) == ESP_OK)
             modem27_cesq(r.data, &info);
         if (modem27_query(session, "AT+CPMS?\r", &r, false) == ESP_OK) {
@@ -225,6 +263,7 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
                        info.total && info.used <= info.total;
         }
     }
+    modem29_read(&info,&r);
     xSemaphoreTake(s_serial, portMAX_DELAY);
     if (session == s_session) s_radio = info;
     xSemaphoreGive(s_serial);
@@ -364,10 +403,13 @@ esp_err_t usb_modem_sms(unsigned session, unsigned index, unsigned last, modem27
 esp_err_t usb_modem_balance(unsigned session, unsigned preset, modem27_message_t *message)
 {
     static const char *const queries[] = {
-        NULL, "AT+CUSD=1,\"*100#\",15\r", "AT+CUSD=1,\"*102#\",15\r", "AT+CUSD=1,\"*105#\",15\r"
+        NULL, "AT+CUSD=1,\"*100#\",15\r", "AT+CUSD=1,\"*102#\",15\r", "AT+CUSD=1,\"*105#\",15\r",
+        [11]="AT+CUSD=1,\"*100*1#\",15\r",
+        [12]="AT+CUSD=1,\"*558#\",15\r",
+        [13]="AT+CUSD=1,\"*155*0#\",15\r"
     };
     if (!s_control || !s_serial || !message || !preset ||
-        preset >= sizeof(queries) / sizeof(*queries)) return ESP_ERR_INVALID_ARG;
+        preset >= sizeof(queries) / sizeof(*queries) || !queries[preset]) return ESP_ERR_INVALID_ARG;
     if (xSemaphoreTake(s_control, pdMS_TO_TICKS(3000)) != pdTRUE) return ESP_ERR_TIMEOUT;
     at_reply_t r;
     esp_err_t err = modem27_query(session, queries[preset], &r, true);
@@ -398,6 +440,46 @@ esp_err_t usb_modem_band(unsigned session, int band)
             xSemaphoreTake(s_serial, portMAX_DELAY);
             if (session == s_session) s_radio.bands = mask;
             xSemaphoreGive(s_serial);
+        }
+    }
+    xSemaphoreGive(s_control);
+    return err;
+}
+
+static esp_err_t restart_port(bool cycle_supply);
+
+esp_err_t usb_modem_switch(unsigned session, unsigned from, unsigned to)
+{
+    if (!s_control || !s_serial || from<1 || from>2 || to!=3-from) return ESP_ERR_INVALID_ARG;
+    if (xSemaphoreTake(s_control,pdMS_TO_TICKS(3000))!=pdTRUE) return ESP_ERR_TIMEOUT;
+    at_reply_t r;
+    modem27_radio_t info;
+    esp_err_t err=ESP_ERR_NOT_SUPPORTED;
+    if (usb_modem_radio(&info) && info.session==session && info.slot==from &&
+        modem29_read_slot(session,&r)==from) {
+        // Invalidate roaming permission before issuing a SIM-changing command.
+        atomic_store(&s_home_tick,0);
+        err=modem27_query(session,to==1 ? "AT+QDSIM=0\r" : "AT+QDSIM=1\r",&r,false);
+        // An ambiguous result may still have changed the SIM. Invalidate
+        // pending replies and APN selection, never blindly retry the write.
+        if (err==ESP_OK || err==ESP_ERR_TIMEOUT) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            if (err==ESP_OK && modem29_read_slot(session,&r)!=to) err=ESP_ERR_INVALID_RESPONSE;
+            xSemaphoreTake(s_serial,portMAX_DELAY);
+            bool same=session==s_session && s_at_port;
+            if (same) {
+                s_radio=(modem27_radio_t){.session=++s_session,.registration=-1,.rssi=-999,
+                    .rsrp=-999,.rsrq_x2=-999,.sinr_x5=-999};
+                s_fallback=s_dial_sent=false;
+                atomic_store(&s_applied_apn,NULL);
+            }
+            xSemaphoreGive(s_serial);
+            // Re-enumerate PPP without toggling an external supply. Some
+            // modems re-enumerate themselves and need no further action.
+            if (same) {
+                esp_err_t restarted=restart_port(false);
+                if (err==ESP_OK) err=restarted;
+            }
         }
     }
     xSemaphoreGive(s_control);

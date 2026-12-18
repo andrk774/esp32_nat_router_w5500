@@ -1,0 +1,23 @@
+# Dedicated, unmanaged Ethernet ports. Keep a separate port for host management.
+[lan]
+port = "eth1"
+address = "192.168.75.1/24"
+dns = ["1.1.1.1", "9.9.9.9"]
+
+[[wan]]
+name = "fiber"
+port = "eth0"
+vlan = 35
+mode = "pppoe"
+weight = 3
+
+[[wan]]
+name = "backup"
+port = "eth2"
+mode = "dhcp"
+weight = 1
+ipv6_pd = true
+
+[[route]]
+domain = "example.org"
+wan = "fiber"

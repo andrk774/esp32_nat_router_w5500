@@ -12,6 +12,7 @@
 #include "freertos/semphr.h"
 #include "nvs.h"
 #include "telemetry_core.h"
+#include "rb27.h"
 
 #define STATS_NAMESPACE "rb_stats"
 #define CHECKPOINT_SECONDS 300
@@ -22,7 +23,7 @@ static SemaphoreHandle_t lock;
 static temperature_sensor_handle_t sensor;
 static traffic_meter_t meter;
 static int64_t last_checkpoint;
-static bool archive_dirty, resetting, storage_error;
+static bool archive_dirty, events_dirty, resetting, storage_error;
 
 typedef struct {
     telemetry_clock_t clock;
@@ -66,7 +67,7 @@ static bool checkpoint(void)
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
-    if (err == ESP_OK) archive_dirty = false;
+    if (err == ESP_OK) archive_dirty = events_dirty = false;
     else ESP_LOGW(TAG, "Checkpoint failed (%s)", esp_err_to_name(err));
     return err == ESP_OK;
 }
@@ -111,6 +112,7 @@ void rb_monitor_init(void)
         storage_error = true;
         ESP_LOGW(TAG, "Could not read statistics (%s)", esp_err_to_name(err));
     }
+    rb27_traffic(monitor.traffic.live.today.date/100,guarded_usage(&monitor.traffic,(telemetry_clock_t){0}));
     const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
     err = temperature_sensor_install(&config, &sensor);
     if (err == ESP_OK && temperature_sensor_enable(sensor) != ESP_OK) {
@@ -165,12 +167,16 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     traffic_book_t *book = &monitor.traffic;
     bool rollover = traffic_record(book, now, traffic_sample(&meter, mode, rx, tx));
     archive_dirty |= rollover;
-    unsigned warning = now.date ?
-        traffic_alert(&book->live, limit, traffic_totals(book, now).month.mobile) : 0;
+    uint64_t mobile=guarded_usage(book,now);
+    rb27_traffic((now.date ? now.date : book->live.today.date)/100,mobile);
+    unsigned warning = now.date ? traffic_alert(&book->live, limit, mobile) : 0;
     outage_change_t change = outages_update(&monitor.outages, mode, reason, now.epoch, uptime);
-    bool restart = restart_due(now, minute, trial, book->live.last_restart);
+    bool restart = !rb27_safe_mode() && restart_due(now, minute, trial, book->live.last_restart);
     if (restart) book->live.last_restart = now.date;
-    if (restart || rollover || warning || uptime - last_checkpoint >= CHECKPOINT_SECONDS) {
+    // Coalesce flapping links instead of committing NVS on every transition.
+    events_dirty |= change.started || change.ended || change.switched;
+    if (restart || rollover || warning || (events_dirty && uptime - last_checkpoint >= 60) ||
+        uptime - last_checkpoint >= CHECKPOINT_SECONDS) {
         last_checkpoint = uptime;
         // Never reboot into the same scheduled minute without a durable marker.
         if (!checkpoint()) restart = false;

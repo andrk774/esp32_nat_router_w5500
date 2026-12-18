@@ -24,6 +24,7 @@
 #if CONFIG_ROUTER_UNIVERSAL
 #include "client_policy.h"
 #include "router_control.h"
+#include "router_logic.h"
 #endif
 #include "pcap_capture.h"
 #include "router_config.h"
@@ -740,6 +741,9 @@ static IRAM_ATTR err_t ap_netif_input_hook(struct pbuf *p, struct netif *netif) 
                     uint32_t dest = iphdr->dest.addr;
                     uint32_t ap_subnet = my_ap_ip & htonl(0xFFFFFF00);
                     bool is_local = (dest & htonl(0xFFFFFF00)) == ap_subnet;
+#if CONFIG_ROUTER_UNIVERSAL
+                    if (dhcp_broadcast(payload+14,p->len-14)) is_local=true;
+#endif
                     if (!is_local) {
                         if (vpn_route_all) {
                             // Block all non-local traffic
@@ -845,7 +849,7 @@ static IRAM_ATTR err_t ap_netif_linkoutput_hook(struct netif *netif, struct pbuf
 }
 
 void init_ap_netif_hooks(void) {
-    if (wifiAP != NULL && original_ap_netif_input == NULL) {
+    if (wifiAP != NULL) {
         // Get the underlying lwIP netif structure for AP
         esp_netif_t *ap_netif_handle = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
         if (ap_netif_handle != NULL) {
@@ -854,13 +858,16 @@ void init_ap_netif_hooks(void) {
             ap_netif = esp_netif_get_netif_impl(ap_netif_handle);
 
             if (ap_netif != NULL) {
-                // Store and hook input function
-                original_ap_netif_input = ap_netif->input;
-                ap_netif->input = ap_netif_input_hook;
-
-                // Store and hook linkoutput function
-                original_ap_netif_linkoutput = ap_netif->linkoutput;
-                ap_netif->linkoutput = ap_netif_linkoutput_hook;
+                // Re-adding the AP can reset either callback. Avoid chaining
+                // a hook to itself if START was delivered twice.
+                if (ap_netif->input && ap_netif->input != ap_netif_input_hook) {
+                    original_ap_netif_input = ap_netif->input;
+                    ap_netif->input = ap_netif_input_hook;
+                }
+                if (ap_netif->linkoutput && ap_netif->linkoutput != ap_netif_linkoutput_hook) {
+                    original_ap_netif_linkoutput = ap_netif->linkoutput;
+                    ap_netif->linkoutput = ap_netif_linkoutput_hook;
+                }
 
                 ESP_LOGI(TAG, "AP netif hooks initialized (input & output)");
             }

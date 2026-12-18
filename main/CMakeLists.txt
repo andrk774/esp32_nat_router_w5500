@@ -11,7 +11,10 @@ endif()
 
 set(router_sources "ota_trial.c")
 if(CONFIG_ROUTER_UNIVERSAL)
-    list(APPEND main_priv_requires esp_driver_tsens esp_http_client mbedtls esp_hw_support)
+    list(APPEND main_priv_requires esp_driver_tsens esp_http_client mbedtls esp_hw_support
+        esp_driver_spi esp_driver_i2c esp_driver_sdmmc sdmmc esp_driver_sdspi)
+    list(APPEND router_sources "rb27.c" "rb27_system.c" "rb27_modem.c" "rb27_telegram.c"
+        "rb27_routes.c" "rb27_network.c" "rb27_hardware.c" "rb27_update.c")
     list(APPEND router_sources "telemetry.c" "recovery.c" "rb_online.c" "router_control.c" "router_wan.c" "client_policy.c" "dns_filter.c")
 endif()
 idf_component_register(SRCS "esp32_nat_router.c" ${router_sources}
@@ -35,6 +38,9 @@ endif()
 # PPP hands received packets straight to ip4_input(), see netif_hooks.c
 if(CONFIG_UPLINK_USB_MODEM_PPP OR CONFIG_ROUTER_UNIVERSAL)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=ip4_input")
+endif()
+if(CONFIG_ROUTER_UNIVERSAL)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=ip4_route_src_hook" "-Wl,--wrap=ethernet_input")
 endif()
 target_compile_options(__idf_main PRIVATE -O2)
 # Setup and event-handling files build for size; netif_hooks.c stays on -O2

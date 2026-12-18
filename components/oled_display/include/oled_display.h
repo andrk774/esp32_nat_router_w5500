@@ -3,9 +3,17 @@
 #include "esp_err.h"
 #include <stdint.h>
 #include <stdbool.h>
+#if CONFIG_ROUTER_UNIVERSAL
+#include "driver/i2c_master.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+#if CONFIG_ROUTER_UNIVERSAL
+// Called from app_main before starting clients. Owned for the entire boot.
+esp_err_t oled_shared_i2c_bus(i2c_master_bus_handle_t *bus);
 #endif
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32S3)

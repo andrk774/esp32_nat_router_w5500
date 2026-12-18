@@ -1,4 +1,4 @@
-/* AP-only UDP DNS relay with an optional domain blocklist.
+/* AP-only DNS relay with local filters and optional DNS-over-HTTPS.
  */
 #include "sdkconfig.h"
 
@@ -11,15 +11,28 @@
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "lwip/sockets.h"
 #include "dns_filter_core.h"
+#include "rb27_network.h"
+#include "rb27.h"
 
 #define DNS_PENDING 16
 #define DNS_TIMEOUT_MS 2000
+#define DOH_PENDING 8
+#define DOH_TIMEOUT_MS 5000
 
 static const char *TAG = "dns_filter";
 static _Atomic uint32_t upstream_ip;
-static _Atomic uint32_t blocked;
+static _Atomic uint32_t blocked, parental, answered, errors;
+
+dns_network_stats_t dns_network_stats(void)
+{
+    return (dns_network_stats_t) {
+        .parental = atomic_load(&parental), .answered = atomic_load(&answered),
+        .errors = atomic_load(&errors)
+    };
+}
 
 typedef struct {
     struct sockaddr_in client;
@@ -29,12 +42,30 @@ typedef struct {
     uint8_t query[DNS_QUESTION_MAX + DNS_OPT_SIZE];
 } pending_t;
 
-// Owned by one task. All buffers are allocated once, only on startup.
+// Only dns_task owns sockets and allocates slots (end != 0). A worker has
+// exclusive access to a job's packet between dequeueing it and posting it back.
+typedef struct {
+    struct sockaddr_in client;
+    TickType_t started;
+    uint32_t upstream;
+    uint16_t end, len;
+    uint8_t packet[DNS_UDP_MAX];
+} doh_job_t;
+
+typedef struct {
+    QueueHandle_t requests, results;
+    unsigned used;
+    doh_job_t jobs[DOH_PENDING];
+} doh_pool_t;
+
 typedef struct {
     int listener, resolver;
     uint32_t ap_ip;
     struct sockaddr_in server;
-    pending_t pending[DNS_PENDING];
+    // Allocate only the active transport's pool. Both are NULL when secure
+    // resolution is configured but temporarily suspended in recovery mode.
+    pending_t *pending;
+    doh_pool_t *doh;
     uint8_t packet[DNS_UDP_MAX + 1]; // detect oversized/truncated UDP datagrams
     bool filter;
     char domains[];
@@ -71,6 +102,92 @@ static pending_t *find_query(dns_relay_t *relay, uint16_t id)
     return NULL;
 }
 
+static bool current_job(const doh_job_t *job)
+{
+    return rb27_dns_allowed() && job->upstream && atomic_load(&upstream_ip) == job->upstream &&
+           xTaskGetTickCount() - job->started < pdMS_TO_TICKS(DOH_TIMEOUT_MS);
+}
+
+static void doh_process(doh_job_t *job, uint8_t reply[DNS_UDP_MAX + 1])
+{
+    uint16_t id = dns_read16(job->packet);
+    dns_write16(job->packet, 0); // one outstanding request per HTTP connection
+    size_t n = current_job(job)
+        ? rb27_doh_exchange(job->packet, job->len, reply, DNS_UDP_MAX + 1) : 0;
+    if (dns_reply_matches(reply, n, 0, job->packet, job->end) && current_job(job)) {
+        memcpy(job->packet, reply, n);
+        job->len = n;
+    } else {
+        job->len = 0;
+    }
+    dns_write16(job->packet, id);
+}
+
+static void doh_worker(void *arg)
+{
+    doh_pool_t *pool = arg;
+    uint8_t reply[DNS_UDP_MAX + 1];
+    for (;;) {
+        doh_job_t *job;
+        if (xQueueReceive(pool->requests, &job, pdMS_TO_TICKS(15000)) != pdTRUE) {
+            rb27_doh_close();
+            continue;
+        }
+        doh_process(job, reply);
+        xQueueSend(pool->results, &job, portMAX_DELAY);
+    }
+}
+
+static void doh_submit(dns_relay_t *relay, const struct sockaddr_in *client,
+                       size_t len, size_t end)
+{
+    doh_pool_t *pool = relay->doh;
+    uint32_t ip = atomic_load(&upstream_ip);
+    if (ip && pool && pool->requests) {
+        for (unsigned i = 0; i < DOH_PENDING; ++i) {
+            doh_job_t *job = &pool->jobs[i];
+            if (job->end) continue;
+            job->client = *client;
+            job->started = xTaskGetTickCount();
+            job->upstream = ip;
+            job->end = end;
+            job->len = len;
+            memcpy(job->packet, relay->packet, len);
+            if (xQueueSend(pool->requests, &job, 0) == pdTRUE) {
+                ++pool->used;
+                return;
+            }
+            job->end = 0;
+            break;
+        }
+    }
+    atomic_fetch_add(&errors, 1);
+    send_error(relay, client, relay->packet, end, DNS_SERVFAIL);
+}
+
+static void doh_results(dns_relay_t *relay)
+{
+    doh_pool_t *pool = relay->doh;
+    doh_job_t *job;
+    while (pool->used && xQueueReceive(pool->results, &job, 0) == pdTRUE) {
+        if (job->len && current_job(job)) {
+            sendto(relay->listener, job->packet, job->len, 0,
+                   (const struct sockaddr *)&job->client, sizeof(job->client));
+            atomic_fetch_add(&answered, 1);
+        } else {
+            // Reconstruct the question if a completed response went stale in transit.
+            if (job->len) {
+                memset(job->packet + 6, 0, 6);
+                job->packet[3] &= 0x10;
+            }
+            send_error(relay, &job->client, job->packet, job->end, DNS_SERVFAIL);
+            atomic_fetch_add(&errors, 1);
+        }
+        job->end = 0;
+        --pool->used;
+    }
+}
+
 static void handle_query(dns_relay_t *relay)
 {
     struct sockaddr_in client;
@@ -85,9 +202,20 @@ static void handle_query(dns_relay_t *relay)
     char name[254];
     size_t end = dns_query(packet, len, name);
     if (!end) return;
-    if (dns_blocked_name(name, relay->filter ? relay->domains : NULL)) {
+    bool restricted = dns_parental_blocked(name, rb27_dns_categories());
+    if (restricted || dns_blocked_name(name, relay->filter ? relay->domains : NULL)) {
+        if (restricted) atomic_fetch_add(&parental, 1);
         atomic_fetch_add(&blocked, 1);
         send_error(relay, &client, packet, end, DNS_NXDOMAIN);
+        return;
+    }
+
+    if (!rb27_dns_allowed()) {
+        send_error(relay, &client, packet, end, DNS_SERVFAIL);
+        return;
+    }
+    if (rb27_doh_enabled()) {
+        doh_submit(relay, &client, len, end);
         return;
     }
 
@@ -140,14 +268,38 @@ static void dns_task(void *arg)
 {
     dns_relay_t *relay = arg;
     int max_fd = relay->listener > relay->resolver ? relay->listener : relay->resolver;
+    bool doh = rb27_doh_enabled();
+    if (relay->doh) {
+        doh_pool_t *pool = relay->doh;
+        pool->requests = xQueueCreate(DOH_PENDING, sizeof(doh_job_t *));
+        pool->results = xQueueCreate(DOH_PENDING, sizeof(doh_job_t *));
+        if (!pool->requests || !pool->results ||
+            xTaskCreate(doh_worker, "dns_https", 14336, pool, 4, NULL) != pdPASS) {
+            if (pool->requests) vQueueDelete(pool->requests);
+            if (pool->results) vQueueDelete(pool->results);
+            free(pool);
+            relay->doh = NULL;
+            ESP_LOGE(TAG, "DoH worker unavailable");
+        }
+    }
     for (;;) {
         fd_set reads;
         FD_ZERO(&reads);
         FD_SET(relay->listener, &reads);
-        FD_SET(relay->resolver, &reads);
-        struct timeval timeout = { .tv_usec = 250000 };
+        if (!doh) FD_SET(relay->resolver, &reads);
+        struct timeval timeout = { .tv_usec = relay->doh && relay->doh->used ? 20000 : 250000 };
         // Both descriptors belong to lwIP. Avoid ESP VFS's per-select allocations.
         int ready = lwip_select(max_fd + 1, &reads, NULL, NULL, &timeout);
+
+        if (relay->doh) doh_results(relay);
+        if (ready < 0) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        if (doh) {
+            if (FD_ISSET(relay->listener, &reads)) handle_query(relay);
+            continue;
+        }
 
         uint32_t ip = atomic_load(&upstream_ip);
         TickType_t now = xTaskGetTickCount();
@@ -160,10 +312,6 @@ static void dns_task(void *arg)
             }
         }
         relay->server.sin_addr.s_addr = ip;
-        if (ready < 0) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            continue;
-        }
         if (FD_ISSET(relay->resolver, &reads)) handle_reply(relay);
         if (FD_ISSET(relay->listener, &reads)) handle_query(relay);
     }
@@ -177,6 +325,21 @@ esp_err_t dns_filter_start(uint32_t ap_ip, const char *domains)
     size_t bytes = domains ? strlen(domains) + 1 : 0;
     dns_relay_t *relay = calloc(1, sizeof(*relay) + bytes);
     if (!relay) return ESP_ERR_NO_MEM;
+    if (rb27_doh_enabled()) {
+        if (rb27_network_https_allowed()) {
+            relay->doh = calloc(1, sizeof(*relay->doh));
+            if (!relay->doh) {
+                free(relay);
+                return ESP_ERR_NO_MEM;
+            }
+        }
+    } else {
+        relay->pending = calloc(DNS_PENDING, sizeof(*relay->pending));
+        if (!relay->pending) {
+            free(relay);
+            return ESP_ERR_NO_MEM;
+        }
+    }
     relay->ap_ip = ap_ip;
     relay->filter = domains != NULL;
     if (bytes) memcpy(relay->domains, domains, bytes);
@@ -189,9 +352,9 @@ esp_err_t dns_filter_start(uint32_t ap_ip, const char *domains)
     relay->server.sin_family = AF_INET;
     relay->server.sin_port = htons(53);
     relay->listener = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    relay->resolver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    relay->resolver = rb27_doh_enabled() ? -1 : socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     esp_err_t err = ESP_FAIL;
-    if (relay->listener < 0 || relay->resolver < 0) {
+    if (relay->listener < 0 || (!rb27_doh_enabled() && relay->resolver < 0)) {
         ESP_LOGE(TAG, "DNS socket creation failed (errno %d)", errno);
     } else if (bind(relay->listener, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         ESP_LOGE(TAG, "Cannot bind AP DNS on UDP port 53 (errno %d)", errno);
@@ -202,6 +365,8 @@ esp_err_t dns_filter_start(uint32_t ap_ip, const char *domains)
     }
     if (relay->listener >= 0) close(relay->listener);
     if (relay->resolver >= 0) close(relay->resolver);
+    free(relay->pending);
+    free(relay->doh);
     free(relay);
     return err;
 }

@@ -2,6 +2,14 @@
 #include <stdio.h>
 #include "../main/router_logic.h"
 int main(void) {
+    uint8_t dhcp[28]={[0]=0x45,[9]=17,[16]=255,[17]=255,[18]=255,[19]=255,[21]=68,[23]=67};
+    assert(dhcp_broadcast(dhcp,sizeof(dhcp)));
+    assert(!dhcp_broadcast(dhcp,27));
+    dhcp[23]=53;
+    assert(!dhcp_broadcast(dhcp,sizeof(dhcp)));
+    dhcp[23]=67;
+    dhcp[19]=10;
+    assert(!dhcp_broadcast(dhcp,sizeof(dhcp)));
     for (int m = WAN_ETH; m <= WAN_ECM; ++m)
         assert(wan_parse(wan_name(m)) == (wan_mode_t)m);
     assert(!wan_config_valid(wan_parse("other"), WAN_NONE));

@@ -7,7 +7,7 @@
 
 В **Settings → Pages → Source** выберите **GitHub Actions**. Оставьте
 развёртывание в окружении `github-pages` за веткой `master`. Отправьте тег,
-соответствующий `PROJECT_VER`, например `v2.6.0-rc1`. Сборка создаст релиз.
+соответствующий `PROJECT_VER`, например `v2.7.0-rc1`. Сборка создаст релиз.
 Метка `-rcN` означает предварительный релиз.
 
 После успешной сборки тега [RouterBox Pages](../../.github/workflows/pages.yml)
@@ -16,6 +16,11 @@
 демо и установщик. Для повторной публикации откройте **Actions → RouterBox
 Pages → Run workflow**, выберите ветку `master` и введите тег опубликованного
 релиза. Прошивка и файлы релиза сохранятся без изменений.
+
+В CI проверка подписи использует открытый тестовый пример mbedTLS и имитатор
+флеш-памяти. Для подписи релиза используйте собственный ключ P-256 вне
+репозитория согласно [описанию OTA](../../docs/27/update.md).
+Устройства с закреплённым ключом требуют отдельный файл `.signed.bin`.
 
 ## Локальная проверка
 
@@ -29,9 +34,13 @@ out=$(mktemp -d)
 pio run -e esp32-s3-router
 npm ci --prefix web/installer --ignore-scripts
 node tools/demo.cjs "$out/site"
-python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v2.6.0-rc1
+python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v2.7.0-rc1
 (cd "$out/release" && sha256sum -c SHA256SUMS)
-NODE_PATH="$PWD/web/installer/node_modules" node tools/distribution/test-installer.cjs "$out/site"
+export NODE_PATH="$PWD/web/installer/node_modules"
+node tests/dashboard.cjs
+node tests/tools27.cjs
+node tests/demo.cjs "$out/site"
+node tools/distribution/test-installer.cjs "$out/site"
 python3 -m http.server --bind 127.0.0.1 --directory "$out/site" 8000
 ```
 
@@ -41,7 +50,7 @@ python3 -m http.server --bind 127.0.0.1 --directory "$out/site" 8000
 проверяет запрос на сохранение данных, диалог стирания и загрузку файлов.
 Проверку записи на плату выполняйте отдельно.
 
-Если Actions недоступны, распакуйте `routerbox-site-2.6.0-rc1.zip` в корне
+Если Actions недоступны, распакуйте `routerbox-site-2.7.0-rc1.zip` в корне
 отдельной ветки сайта, например `gh-pages`. Сохраните `.nojekyll`.
 Выберите **Settings → Pages → Deploy from a branch** и корень этой ветки.
 Также можно разместить каталог на HTTPS-сервере или запустить его локально.

@@ -32,6 +32,16 @@ static inline int preferred_link(int active, bool primary, bool backup, health_t
     return a.failures >= 3 && b.success ? 1 : 0;
 }
 
+// A VPN outage must not prevent a local DHCP lease and access to the panel.
+static inline bool dhcp_broadcast(const uint8_t *ip, size_t len)
+{
+    if (len < 28 || ip[0]>>4!=4 || ip[9]!=17 || (ip[6]&0x1f) || ip[7]) return false;
+    if (ip[16]!=255 || ip[17]!=255 || ip[18]!=255 || ip[19]!=255) return false;
+    unsigned header=(ip[0]&15)*4u;
+    return header>=20 && len>=header+8 && !ip[header] && ip[header+1]==68 &&
+           !ip[header+2] && ip[header+3]==67;
+}
+
 static inline bool guest_destination(uint32_t ip) {
     // Host order. The guest is allowed to reach public unicast destinations.
     uint8_t first = ip >> 24;

@@ -45,6 +45,8 @@
 #if CONFIG_ROUTER_UNIVERSAL
 #include "wifi_qr.h"
 #include "rb_pwa.h"
+#include "rb27.h"
+#include "rb27_rules.h"
 #include "recovery.h"
 #include "router_control.h"
 #endif
@@ -853,6 +855,25 @@ static inline void resume_sta_if_scan_idle(void)
 
 /* --- Config Export/Import HTTP handlers --- */
 
+#if CONFIG_ROUTER_UNIVERSAL
+static bool mutation_paused(void)
+{
+    return rb27_update_busy() || rb27_restart_pending() || esp_timer_is_active(restart_timer);
+}
+#endif
+
+static bool reject_mutation(httpd_req_t *req)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    if (mutation_paused() && (req->method==HTTP_POST || httpd_req_get_url_query_len(req)>0)) {
+        httpd_resp_set_status(req,"409 Conflict");
+        httpd_resp_sendstr(req,"Update or restart in progress");
+        return true;
+    }
+#endif
+    return false;
+}
+
 static esp_err_t config_export_handler(httpd_req_t *req)
 {
     if (!check_csrf(req)) {
@@ -935,6 +956,7 @@ static esp_err_t config_export_handler(httpd_req_t *req)
 
 static esp_err_t config_import_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     if (!check_csrf(req)) {
         { char _ip[16]; ESP_LOGW(TAG, "CSRF rejected /api/config-import from %s", get_client_ip(req, _ip, sizeof(_ip))); }
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "CSRF check failed");
@@ -950,7 +972,7 @@ static esp_err_t config_import_handler(httpd_req_t *req)
 #if CONFIG_ROUTER_UNIVERSAL
     if (router_guest_active()) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Guest mode");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    if (recovery_pending() || ota_trial_pending() || esp_timer_is_active(restart_timer)) {
+    if (rb_trial_pending() || esp_timer_is_active(restart_timer)) {
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"Confirm the trial first\"}");
     }
@@ -1091,6 +1113,7 @@ static httpd_uri_t config_importp = {
 
 static esp_err_t vpn_import_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     if (!check_csrf(req)) {
         { char _ip[16]; ESP_LOGW(TAG, "CSRF rejected /api/vpn-import from %s", get_client_ip(req, _ip, sizeof(_ip))); }
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "CSRF check failed");
@@ -1153,6 +1176,7 @@ static httpd_uri_t vpn_importp = {
 
 static esp_err_t ota_upload_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     if (!check_csrf(req)) {
         { char _ip[16]; ESP_LOGW(TAG, "CSRF rejected /api/ota-upload from %s", get_client_ip(req, _ip, sizeof(_ip))); }
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "CSRF check failed");
@@ -1165,6 +1189,13 @@ static esp_err_t ota_upload_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!password_protection_enabled || router_guest_active() || esp_timer_is_active(restart_timer)) {
+        httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"Admin password required, no guest or pending restart");
+        return ESP_FAIL;
+    }
+    return rb27_update_upload(req);
+#endif
     if (!ota_trial_update_allowed()
 #if CONFIG_ROUTER_UNIVERSAL
         || recovery_pending()
@@ -1367,6 +1398,7 @@ static const httpd_uri_t favicon_uri = {
 /* Index page GET handler - System Status with navigation */
 static esp_err_t index_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     resume_sta_if_scan_idle();
     char* buf = NULL;
     size_t buf_len = 0;
@@ -1427,7 +1459,23 @@ static esp_err_t index_get_handler(httpd_req_t *req)
             /* Handle login */
             else if (httpd_query_key_value(buf, "login_password", param, sizeof(param)) == ESP_OK) {
                 preprocess_string(param);
+#if CONFIG_ROUTER_UNIVERSAL
+                static login_limits_t limits;
+                char remote[16];
+                login_slot_t *slot=login_slot(&limits,get_client_ip(req,remote,sizeof(remote)),
+                                               esp_timer_get_time()/1000000);
+                if (slot->failed>=5) {
+                    free(buf);
+                    httpd_resp_set_status(req,"429 Too Many Requests");
+                    httpd_resp_set_hdr(req,"Retry-After","60");
+                    httpd_resp_set_type(req,"text/plain; charset=utf-8");
+                    return httpd_resp_sendstr(req,"Повторите вход через минуту. Retry in one minute.");
+                }
+#endif
                 if (password_protection_enabled && verify_web_password(param)) {
+#if CONFIG_ROUTER_UNIVERSAL
+                    slot->failed=0;
+#endif
                     create_session(req);
                     { char _ip[16]; ESP_LOGI(TAG, "Web UI login successful from %s", get_client_ip(req, _ip, sizeof(_ip))); }
                     free(buf);
@@ -1437,6 +1485,9 @@ static esp_err_t index_get_handler(httpd_req_t *req)
                     httpd_resp_send(req, NULL, 0);
                     return ESP_OK;
                 } else {
+#if CONFIG_ROUTER_UNIVERSAL
+                    if (password_protection_enabled) slot->failed++;
+#endif
                     char ip[16];
                     ESP_LOGW(TAG, "Web UI login failed: incorrect password from %s", get_client_ip(req, ip, sizeof(ip)));
                     strcpy(login_message, "ERROR: Incorrect password.");
@@ -1836,7 +1887,8 @@ static esp_err_t save_ap_form(const char *body, char ip[16])
 
 static esp_err_t config_post_handler(httpd_req_t *req)
 {
-    if (router_guest_active() || !check_csrf(req) || (is_web_password_set() && !is_authenticated(req)))
+    if (reject_mutation(req)) return ESP_FAIL;
+    if (rb27_update_busy() || router_guest_active() || !check_csrf(req) || (is_web_password_set() && !is_authenticated(req)))
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Access denied");
     if (esp_timer_is_active(restart_timer))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Restart pending");
@@ -1893,6 +1945,7 @@ static esp_err_t config_post_handler(httpd_req_t *req)
 /* Router Config page GET handler */
 static esp_err_t config_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     resume_sta_if_scan_idle();
     /* Check authentication if password protection is enabled */
     bool password_protection_enabled = is_web_password_set();
@@ -2575,6 +2628,7 @@ static httpd_uri_t configp = {
 /* Mappings page GET handler (DHCP Reservations + Port Forwarding) - Chunked transfer */
 static esp_err_t mappings_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     resume_sta_if_scan_idle();
     /* Check authentication if password protection is enabled */
     bool password_protection_enabled = is_web_password_set();
@@ -3062,6 +3116,7 @@ static httpd_uri_t mappingsp = {
 /* Firewall (ACL) page GET handler */
 static esp_err_t firewall_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     resume_sta_if_scan_idle();
     /* Check authentication if password protection is enabled */
     bool password_protection_enabled = is_web_password_set();
@@ -3450,6 +3505,7 @@ static void url_encode(const char *src, char *dst, size_t dst_len)
 /* WiFi Scan page GET handler - NOT password protected */
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     /* Check if user can connect (authenticated or no password set) */
     bool password_protection_enabled = is_web_password_set();
     bool can_connect = !password_protection_enabled || is_authenticated(req);
@@ -3640,6 +3696,7 @@ static httpd_uri_t scanp = {
 /* Getting Started page GET handler */
 static esp_err_t setup_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     resume_sta_if_scan_idle();
     /* Check authentication if password protection is enabled */
     if (is_web_password_set() && !is_authenticated(req)) {
@@ -3729,6 +3786,7 @@ static httpd_uri_t setupp = {
 /* VPN page GET handler */
 static esp_err_t vpn_get_handler(httpd_req_t *req)
 {
+    if (reject_mutation(req)) return ESP_FAIL;
     resume_sta_if_scan_idle();
     /* Check authentication if password protection is enabled */
     bool password_protection_enabled = is_web_password_set();
@@ -4007,6 +4065,13 @@ static esp_err_t router_handler(httpd_req_t *req)
         httpd_resp_set_type(req,"text/html; charset=utf-8");
         return httpd_resp_send(req,(const char *)router_html,sizeof(router_html));
     }
+    if (!strcmp(req->uri,"/router-tools.js")) {
+        httpd_resp_set_type(req,"application/javascript; charset=utf-8");
+        return httpd_resp_send(req,(const char *)router_tools,sizeof(router_tools));
+    }
+    const bool tools = !strcmp(req->uri,"/router/extra");
+    if (tools && !is_web_password_set())
+        return api_error(req,"403 Forbidden","{\"error\":\"Set an administrator password first\"}");
     bool qr = !strcmp(req->uri,"/router/qr.svg");
     if (req->method==HTTP_GET) {
         if (qr) {
@@ -4014,7 +4079,7 @@ static esp_err_t router_handler(httpd_req_t *req)
                 return api_error(req,"403 Forbidden","{\"error\":\"Set an admin password first\"}");
             return wifi_qr_send(req,ap_ssid,ap_passwd,ap_ssid_hidden);
         }
-        cJSON *status=router_status();
+        cJSON *status=tools ? rb27_status() : router_status();
         char *payload=status ? cJSON_PrintUnformatted(status) : NULL;
         cJSON_Delete(status);
         if (!payload) return httpd_resp_send_500(req);
@@ -4024,10 +4089,10 @@ static esp_err_t router_handler(httpd_req_t *req)
         return sent;
     }
 
-    if (req->method == HTTP_POST && esp_timer_is_active(restart_timer))
+    if (req->method == HTTP_POST && mutation_paused())
         return api_error(req, "409 Conflict", "{\"error\":\"Restart pending\"}");
     char type[64];
-    if (!req->content_len || req->content_len>6144 ||
+    if (!req->content_len || req->content_len>(tools ? 4096 : 6144) ||
         httpd_req_get_hdr_value_str(req,"Content-Type",type,sizeof(type))!=ESP_OK ||
         strncasecmp(type,"application/json",16))
         return api_error(req,"400 Bad Request","{\"error\":\"Expected JSON\"}");
@@ -4043,7 +4108,7 @@ static esp_err_t router_handler(httpd_req_t *req)
         offset+=n;
     }
     raw[offset]=0;
-    cJSON *body=cJSON_ParseWithOpts(raw,NULL,true);
+    cJSON *body=memchr(raw,0,offset) ? NULL : recovery_parse_json(raw);
     free(raw);
     if (!cJSON_IsObject(body)) {
         cJSON_Delete(body);
@@ -4061,6 +4126,37 @@ static esp_err_t router_handler(httpd_req_t *req)
         return ret;
     }
     bool reboot=false;
+    if (tools) {
+        cJSON *result=cJSON_CreateObject();
+        if (!result) { cJSON_Delete(body); return httpd_resp_send_500(req); }
+        esp_err_t err=rb27_action(body,result,&reboot);
+        const char *op=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body,"op"));
+        if (err==ESP_OK && reboot && op && !strcmp(op,"restore")) {
+            char *saved_ip=NULL;
+            int port=80;
+            get_config_param_str("ap_ip",&saved_ip);
+            get_config_param_int("web_port",&port);
+            cJSON_AddStringToObject(result,"apIp",
+                saved_ip && valid_ap_ipv4(saved_ip) ? saved_ip : DEFAULT_AP_IP);
+            cJSON_AddNumberToObject(result,"port",port>=1 && port<=65535 ? port : 80);
+            free(saved_ip);
+        }
+        cJSON_Delete(body);
+        if (err!=ESP_OK) {
+            httpd_resp_set_status(req,err==ESP_ERR_INVALID_ARG?"400 Bad Request":"409 Conflict");
+            if (!cJSON_HasObjectItem(result,"error")) cJSON_AddStringToObject(result,"error",
+                err==ESP_ERR_INVALID_ARG?"Invalid settings":"Service unavailable or busy");
+        }
+        cJSON_AddBoolToObject(result,"ok",err==ESP_OK);
+        cJSON_AddBoolToObject(result,"reboot",reboot);
+        char *json=cJSON_PrintUnformatted(result);
+        cJSON_Delete(result);
+        httpd_resp_set_type(req,"application/json");
+        esp_err_t sent=json ? httpd_resp_sendstr(req,json) : httpd_resp_send_500(req);
+        cJSON_free(json);
+        if (reboot) restart_after_save(1200000);
+        return sent;
+    }
     esp_err_t err=router_action(body,&reboot);
     cJSON_Delete(body);
     if (err==ESP_ERR_INVALID_STATE)
@@ -4078,6 +4174,9 @@ static esp_err_t router_handler(httpd_req_t *req)
 static const httpd_uri_t router_pages[] = {
     {.uri="/config",.method=HTTP_POST,.handler=config_post_handler},
     {.uri="/router",.method=HTTP_GET,.handler=router_handler},
+    {.uri="/router-tools.js",.method=HTTP_GET,.handler=router_handler},
+    {.uri="/router/extra",.method=HTTP_GET,.handler=router_handler},
+    {.uri="/router/extra",.method=HTTP_POST,.handler=router_handler},
     {.uri="/router/status",.method=HTTP_GET,.handler=router_handler},
     {.uri="/router/action",.method=HTTP_POST,.handler=router_handler},
     {.uri="/router/qr.svg",.method=HTTP_GET,.handler=router_handler},
@@ -4094,7 +4193,7 @@ httpd_handle_t start_webserver(uint16_t port)
     config.server_port = port;
     config.stack_size = 16384;  // Large stack needed for mappings page with 3x 2KB HTML buffers
 #if CONFIG_ROUTER_UNIVERSAL
-    config.max_uri_handlers = 26;
+    config.max_uri_handlers = 30;
 #else
     config.max_uri_handlers = 20;
 #endif
@@ -4122,6 +4221,9 @@ httpd_handle_t start_webserver(uint16_t port)
         get_config_param_int("web_bind", &bind_val);
         s_web_bind = (uint8_t)(bind_val & (RC_BIND_AP | RC_BIND_STA | RC_BIND_VPN));
         if (s_web_bind == 0) s_web_bind = RC_BIND_AP;
+#if CONFIG_ROUTER_UNIVERSAL
+        if (rb27_safe_mode()) s_web_bind=RC_BIND_AP;
+#endif
     }
 
     esp_timer_create(&restart_timer_args, &restart_timer);

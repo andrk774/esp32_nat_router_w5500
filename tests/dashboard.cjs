@@ -443,7 +443,8 @@ async function main() {
     }
 }
 
-main().catch(error => {
+module.exports = { fixture };
+if (require.main === module) main().catch(error => {
     console.error(error);
     process.exitCode = 1;
 });

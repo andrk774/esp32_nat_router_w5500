@@ -2,7 +2,7 @@
 # in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "2.6.0-rc1")
+set(PROJECT_VER "2.7.0-rc1")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Optional larger NAT table (-DROUTER_NAPT_MAX=n) for boards with PSRAM
 if(DEFINED ROUTER_NAPT_MAX)

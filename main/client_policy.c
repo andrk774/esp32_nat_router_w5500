@@ -10,6 +10,7 @@
 #include "lwip/pbuf.h"
 #include "nvs.h"
 #include "client_policy.h"
+#include "rb27.h"
 #include "policy_core.h"
 #include "router_config.h"
 #include "wifi_config.h"
@@ -50,18 +51,23 @@ static int find_slot(const uint8_t mac[6], int count)
 bool client_policy_allow(const struct pbuf *p, bool download)
 {
     int count = atomic_load(&slot_limit);
-    if (!count || !p || p->tot_len < POLICY_HEADER_LEN) return true;
+    bool cutoff=rb27_mobile_blocked() && (rb27_mobile_only() || !ap_connect);
+    if ((!count && !cutoff && !rb27_priority_enabled()) || !p || p->tot_len < POLICY_HEADER_LEN) return true;
     uint8_t hdr[POLICY_HEADER_LEN];
     const uint8_t *frame = pbuf_get_contiguous(p, hdr, sizeof(hdr), sizeof(hdr), 0);
     if (!frame) return true;
     const uint8_t *mac = policy_frame_mac(frame, download, my_ap_ip);
     if (!mac || !policy_valid_mac(mac)) return true;
 
-    bool allowed = true;
+    if (cutoff) return false;
+    static policy_priority_t traffic;
+    bool priority;
+    uint32_t rate = rb27_background_rate(mac,&priority);
     uint64_t now_us = esp_timer_get_time();
     portENTER_CRITICAL(&packet_lock);
     int i = find_slot(mac, count);
-    if (i >= 0) allowed = policy_accept(&slots[i], wall_clock, download, p->tot_len, now_us);
+    bool allowed = policy_admit(i < 0 ? NULL : &slots[i],wall_clock,download,
+                                p->tot_len,now_us,&traffic,rate,priority);
     portEXIT_CRITICAL(&packet_lock);
     return allowed;
 }

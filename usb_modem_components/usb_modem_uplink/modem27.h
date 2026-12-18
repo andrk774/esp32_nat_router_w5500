@@ -1,0 +1,51 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#define MODEM27_TEXT 512
+typedef struct {
+    int rsrp, rsrq_x2, sinr_x5; // -999 for missing values
+    bool ec25;
+    uint64_t bands;
+    unsigned used, total;
+    bool sms;
+    unsigned session;
+} modem27_radio_t;
+
+typedef struct {
+    char from[48], text[MODEM27_TEXT];
+    unsigned slot;
+    bool unread;
+} modem27_message_t;
+
+static inline bool modem27_valid_band(int n)
+{
+    return n == 0 || n == 1 || n == 3 || n == 7 || n == 8 || n == 20 ||
+           n == 28 || n == 38 || n == 40;
+}
+
+typedef struct {
+    int64_t down, up, next;
+    unsigned attempts;
+} modem27_recovery_t;
+
+static inline bool modem27_restart(modem27_recovery_t *r, int64_t now, bool healthy,
+                                    bool enabled, bool manual)
+{
+    if (!enabled) *r = (modem27_recovery_t){0};
+    else if (healthy) {
+        r->down = 0;
+        if (!r->up) r->up = now + 1;
+        // Brief DHCP success between outages shouldn't defeat backoff.
+        if (now + 1 - r->up >= 300) r->next = r->attempts = 0;
+    } else {
+        r->up = 0;
+        if (!r->down) r->down = now + 1;
+    }
+    if (!manual && (!r->down || now + 1 - r->down < 120 || now < r->next)) return false;
+    unsigned interval = 180u << r->attempts;
+    r->next = now + (interval > 1800 ? 1800 : interval);
+    r->up = r->down = 0;
+    if (r->attempts < 4) ++r->attempts;
+    return true;
+}

@@ -13,6 +13,9 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include "esp_log.h"
+#if CONFIG_ROUTER_UNIVERSAL
+#include "rb27_hardware_pins.h"
+#endif
 #include "esp_console.h"
 #include "esp_system.h"
 #include "esp_sleep.h"
@@ -2220,6 +2223,12 @@ static int set_led_gpio_cmd(int argc, char **argv)
         }
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (gpio_num>=0 && rb27_hardware_pin_reserved(gpio_num)) {
+        printf("GPIO in use by a RouterBox peripheral.\n");
+        return 1;
+    }
+#endif
     err = set_config_param_int("led_gpio", gpio_num);
     if (err == ESP_OK) {
         if (gpio_num < 0) {
@@ -2327,6 +2336,12 @@ static int set_led_strip_cmd(int argc, char **argv)
         }
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (gpio_num >= 0 && rb27_hardware_pin_reserved(gpio_num)) {
+        printf("GPIO in use by a RouterBox peripheral.\n");
+        return 1;
+    }
+#endif
     esp_err_t err = set_config_param_int("ls_gpio", gpio_num);
     if (err == ESP_OK) {
         if (gpio_num < 0) {
@@ -3762,6 +3777,12 @@ static int set_oled_gpio_cmd(int argc, char **argv)
         return 1;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (rb27_oled_pins_busy(sda, scl)) {
+        printf("GPIO in use by a RouterBox peripheral.\n");
+        return 1;
+    }
+#endif
     oled_display_set_gpio(sda, scl);
     printf("OLED I2C GPIOs set to SDA=%d, SCL=%d.\n", sda, scl);
     printf("Restart the device for changes to take effect.\n");

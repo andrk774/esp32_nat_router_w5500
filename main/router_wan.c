@@ -1,6 +1,7 @@
 #include "sdkconfig.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include <errno.h>
+#include <time.h>
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <inttypes.h>
@@ -18,6 +19,7 @@
 #include "lwip/sockets.h"
 #include "lwip/pbuf.h"
 #include "router_runtime.h"
+#include "vpn_config.h"
 #include "cJSON.h"
 #include "router_globals.h"
 #include "router_settings.h"
@@ -26,6 +28,10 @@
 #include "link_quality.h"
 #include "rb_services.h"
 #include "rb_display.h"
+#include "rb27.h"
+#include "rb27_rules.h"
+#include "rb27_modem.h"
+#include "rb27_routes.h"
 
 #define TAG "wan"
 #define POINTS 60
@@ -98,6 +104,21 @@ static snapshot_t snapshot = {
 static portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
 
 const char *router_active_label(void) { return labels[atomic_load(&selected_mode)]; }
+bool rb27_outbound_allowed(void)
+{
+    int mode=atomic_load(&selected_mode);
+    return mode!=WAN_NONE && ap_connect && (mode<WAN_PPP || !rb27_mobile_blocked());
+}
+
+// Clients use one shared relay. The router's own resolver remains
+// available to establish a tunnel, including after a WAN change.
+bool rb27_dns_allowed(void)
+{
+    return rb27_outbound_allowed() &&
+        (!(vpn_enabled && vpn_route_all && vpn_killswitch) || vpn_is_connected());
+}
+
+bool rb27_mobile_only(void) { return atomic_load(&selected_mode)>=WAN_PPP; }
 bool router_ppp_active(void) { return atomic_load(&selected_mode) == WAN_PPP; }
 
 bool rb_internet_ready(void)
@@ -147,7 +168,7 @@ void router_wifi_configure(void)
 {
     station=esp_netif_create_default_wifi_sta();
     ESP_ERROR_CHECK(esp_netif_set_hostname(station,hostname));
-    if (valid_static_ipv4(static_ip,subnet_mask,gateway_addr)) {
+    if (!rb27_routes_travel() && valid_static_ipv4(static_ip,subnet_mask,gateway_addr)) {
         esp_netif_ip_info_t ip = { .ip.addr=inet_addr(static_ip),
             .gw.addr=inet_addr(gateway_addr), .netmask.addr=inet_addr(subnet_mask) };
         esp_netif_dhcpc_stop(station);
@@ -372,10 +393,11 @@ static void publish_status(int index, const link_quality_t quality[2], bool tick
     snapshot.gateway_ok=l && l->ping_generation==l->generation ? atomic_load(&l->gateway_ok) : -1;
     snapshot.dns_ok=l?l->dns_ok:-1;
     snapshot.internet=l?l->internet:-1;
+    int rssi=snapshot.rssi;
     snapshot.rx=rx;
     snapshot.tx=tx;
     portEXIT_CRITICAL(&stats_lock);
-    if (tick) rb_monitor_tick(mode,link_state(l),rx,tx);
+    if (tick) { rb27_tick(rssi); rb_monitor_tick(mode,link_state(l),rx,tx); }
 }
 
 static void modem_read(void)
@@ -471,7 +493,7 @@ static void background_task(void *arg)
             diagnose(&jobs[1]);
             xTaskNotify(monitor,PROBES_DONE,eSetBits);
         }
-        if ((commands&RESTART_MODEM) && !rb_trial_pending()) {
+        if ((commands&RESTART_MODEM) && !rb_trial_pending() && !rb27_mobile_blocked()) {
             esp_err_t err=usb_modem_restart();
             ESP_LOGI(TAG,"USB re-enumeration: %s",esp_err_to_name(err));
         } else if (commands&READ_MODEM) modem_read();
@@ -483,7 +505,7 @@ static void monitor_task(void *arg)
     int active=-1;
     uint32_t commands=0, previous_ip=0, previous_dns=0;
     int64_t probe_at=0,chart_at=0,modem_at=0,reconnect_at=0;
-    int64_t unhealthy_since=0,last_reset=0,last_tick=-1,switched_at=0;
+    int64_t last_tick=-1,switched_at=0;
     bool backup=router_profile.backup!=WAN_NONE;
     bool probing=false;
     for (;;) {
@@ -502,7 +524,7 @@ static void monitor_task(void *arg)
             portEXIT_CRITICAL(&stats_lock);
             if (!scanning) {
                 wifi_ap_record_t connected;
-                if (esp_wifi_sta_get_ap_info(&connected)!=ESP_OK) esp_wifi_connect();
+                rb27_routes_reconnect(&connected);
                 reconnect_at=sec+10;
             }
         }
@@ -524,6 +546,13 @@ static void monitor_task(void *arg)
         int old_active=active;
         int next=backup && rb_smart_enabled() ? smart_link(active,quality,sec-switched_at) :
             preferred_link(active,links[0].up,links[1].up,links[0].probes,links[1].probes);
+        // Let SNTP establish the billing month even if the previous one was
+        // exhausted. AP clients are still blocked by client_policy_allow.
+        health_t a=rb_smart_enabled()?quality[0].service:links[0].probes;
+        health_t b=rb_smart_enabled()?quality[1].service:links[1].probes;
+        next=select_route(next,rb27_preference(),backup,router_profile.mode<WAN_PPP,
+            links[0].up && a.failures<3,links[1].up && b.failures<3,
+            rb27_mobile_blocked() && time(NULL)>=1704067200);
         link_t *l=next>=0?&links[next]:NULL;
         uint32_t ip=l?l->info.ip.addr:0, dns=l?l->dns:0;
         if (next!=active || previous_ip!=ip || previous_dns!=dns) {
@@ -544,22 +573,18 @@ static void monitor_task(void *arg)
                 link_t *link=&links[i];
                 jobs[i]=(probe_job_t){.netif=link->up?link->netif:NULL,
                     .dns=link->dns,.generation=link->generation};
-                if (link->up) ping_gateway(link);
+                if (usb_ready && i==usb_slot && rb27_mobile_blocked()) jobs[i].netif=NULL;
+                if (jobs[i].netif) ping_gateway(link);
             }
             probing=true;
             work|=DIAGNOSE;
-            probe_at=sec+(backup || router_profile.watchdog ? 15 : 60);
+            probe_at=sec+(backup || router_profile.watchdog || rb27_industrial() ? 15 : 60);
         }
         if (usb_ready) {
             link_t *modem=&links[usb_slot];
-            if (modem->up && modem->probes.failures<3) unhealthy_since=0;
-            else if (!unhealthy_since) unhealthy_since=sec;
-            bool stale=unhealthy_since && sec-unhealthy_since>=120;
-            if (((commands&RESTART_MODEM) ||
-                (router_profile.watchdog && stale && sec-last_reset>=180)) && !rb_trial_pending()) {
+            if (rb27_modem_restart_due(sec,modem->up && modem->probes.failures<3,
+                    router_profile.watchdog || rb27_industrial(),commands&RESTART_MODEM)) {
                 work|=RESTART_MODEM;
-                last_reset=sec;
-                unhealthy_since=0;
                 modem_at=sec+20;
             } else if (sec>=modem_at || (commands&DIAGNOSE)) {
                 work|=READ_MODEM;
@@ -579,7 +604,7 @@ void router_start(esp_netif_t *primary)
     links[0].netif=station ? station : primary;
     usb_slot=router_profile.backup?1:0;
     wan_mode_t mode=usb_slot ? router_profile.backup : router_profile.mode;
-    if (mode>=WAN_PPP) {
+    if (!rb27_safe_mode() && mode>=WAN_PPP) {
         usb_modem_configure(wan_name(mode),router_profile.apn);
         esp_netif_t *usb=NULL;
         esp_err_t err=usb_modem_uplink_init(&usb);
@@ -590,7 +615,7 @@ void router_start(esp_netif_t *primary)
         } else ESP_LOGE(TAG,"USB modem unavailable: %s",esp_err_to_name(err));
     }
     snapshot.free=heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    if (xTaskCreate(background_task,"wan_io",5120,NULL,3,&worker)!=pdPASS ||
+    if (xTaskCreate(background_task,"wan_io",8192,NULL,3,&worker)!=pdPASS ||
         xTaskCreate(monitor_task,"wan",8192,NULL,4,&monitor)!=pdPASS) {
         if (worker) vTaskDelete(worker);
         router_services_ok=false;
@@ -600,7 +625,7 @@ void router_start(esp_netif_t *primary)
 
 esp_err_t router_request(bool restart)
 {
-    if (!monitor || (restart && (!usb_ready || rb_trial_pending()))) return ESP_ERR_INVALID_STATE;
+    if (!monitor || (restart && (!usb_ready || rb_trial_pending() || rb27_mobile_blocked() || rb27_modem_busy() || rb27_safe_mode()))) return ESP_ERR_INVALID_STATE;
     return xTaskNotify(monitor,restart?RESTART_MODEM:DIAGNOSE,eSetBits)==pdPASS ? ESP_OK : ESP_FAIL;
 }
 

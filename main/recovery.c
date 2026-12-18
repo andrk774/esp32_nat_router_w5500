@@ -23,6 +23,11 @@
 #ifndef RECOVERY_PATH
 #define RECOVERY_PATH "/data/RBTRIAL.BIN"
 #endif
+#ifndef OTA_BACKUP_A
+#define OTA_BACKUP_A "/data/RBOTA0.BIN"
+#define OTA_BACKUP_B "/data/RBOTA1.BIN"
+#endif
+#define OTA_MARKER "ota_backup"
 // Even escaped control characters need at most six bytes per byte in NVS.
 #define MAX_JSON (6 * 65536)
 static const char *TAG = "recovery";
@@ -287,12 +292,12 @@ static int64_t deadline;
 static esp_timer_handle_t timer;
 static bool reverted;
 
-static esp_err_t read_marker(uint64_t *value)
+static esp_err_t read_marker(const char *key, uint64_t *value)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(RECOVERY_NS, NVS_READONLY, &h);
     if (err != ESP_OK) return err;
-    err = nvs_get_u64(h, "marker", value);
+    err = nvs_get_u64(h, key, value);
     nvs_close(h);
     return err;
 }
@@ -300,22 +305,29 @@ static esp_err_t read_marker(uint64_t *value)
 bool recovery_allow_format(void)
 {
     uint64_t value;
-    return read_marker(&value) == ESP_ERR_NVS_NOT_FOUND;
+    return read_marker("marker", &value) == ESP_ERR_NVS_NOT_FOUND &&
+           read_marker(OTA_MARKER, &value) == ESP_ERR_NVS_NOT_FOUND;
 }
 
-static esp_err_t mark(uint64_t action)
+static esp_err_t write_marker(const char *key, uint64_t value)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(RECOVERY_NS, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
-    if (action) {
-        err = nvs_set_u64(h, "marker", action | checksum);
+    if (value) {
+        err = nvs_set_u64(h, key, value);
     } else {
-        err = nvs_erase_key(h, "marker");
+        err = nvs_erase_key(h, key);
         if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
     }
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
+    return err;
+}
+
+static esp_err_t mark(uint64_t action)
+{
+    esp_err_t err = write_marker("marker", action ? action | checksum : 0);
     if (err == ESP_OK && !action) {
         unlink(RECOVERY_PATH);
         phase = IDLE;
@@ -325,51 +337,54 @@ static esp_err_t mark(uint64_t action)
 
 void recovery_reset(void)
 {
+    unlink(OTA_BACKUP_A);
+    unlink(OTA_BACKUP_B);
+    if (write_marker(OTA_MARKER, 0) != ESP_OK) ESP_LOGE(TAG, "Cannot clear OTA backup marker");
     if (mark(0) != ESP_OK) ESP_LOGE(TAG, "Cannot cancel settings recovery");
 }
 
-static cJSON *read_snapshot(void)
+static cJSON *read_snapshot(const char *path, uint32_t crc)
 {
     struct stat st;
-    if (stat(RECOVERY_PATH, &st) || st.st_size < 2 || st.st_size > MAX_JSON) return NULL;
+    if (stat(path, &st) || st.st_size < 2 || st.st_size > MAX_JSON) return NULL;
     size_t len = st.st_size;
     char *json = malloc(len + 1);
     if (!json) return NULL;
-    FILE *file = fopen(RECOVERY_PATH, "rb");
+    FILE *file = fopen(path, "rb");
     cJSON *array = NULL;
     if (file) {
         bool ok = fread(json, 1, len, file) == len;
         fclose(file);
         json[len] = 0;
-        if (ok && checksum == esp_crc32_le(0, (uint8_t *)json, len))
+        if (ok && crc == esp_crc32_le(0, (uint8_t *)json, len))
             array = parse_settings(json, true, true);
     }
     free(json);
     return array;
 }
 
-static esp_err_t write_snapshot(void)
+static esp_err_t write_snapshot(const char *path, uint32_t *crc)
 {
     char *json = recovery_export(true);
     if (!json) return ESP_FAIL;
     size_t len = strlen(json);
-    checksum = esp_crc32_le(0, (uint8_t *)json, len);
-    FILE *file = fopen(RECOVERY_PATH, "wb");
+    *crc = esp_crc32_le(0, (uint8_t *)json, len);
+    FILE *file = fopen(path, "wb");
     bool ok = file && fwrite(json, 1, len, file) == len &&
               !fflush(file) && !fsync(fileno(file));
     if (file && fclose(file)) ok = false;
     free(json);
     // Verify the entire round trip before allowing any changes to live NVS.
-    cJSON *copy = ok ? read_snapshot() : NULL;
+    cJSON *copy = ok ? read_snapshot(path, *crc) : NULL;
     if (!copy) return ESP_FAIL;
     cJSON_Delete(copy);
-    return mark(RESTORE);
+    return ESP_OK;
 }
 
 static esp_err_t restore(void)
 {
     phase = RECOVERING;
-    cJSON *array = read_snapshot();
+    cJSON *array = read_snapshot(RECOVERY_PATH, checksum);
     esp_err_t err = array ? apply_settings(array, true) : ESP_FAIL;
     cJSON_Delete(array);
     if (err == ESP_OK) err = mark(0);
@@ -385,9 +400,11 @@ esp_err_t recovery_begin(void)
 {
     if (phase != IDLE || ota_trial_pending()) return ESP_ERR_INVALID_STATE;
     phase = WRITING;
-    esp_err_t err = write_snapshot();
+    esp_err_t err = write_snapshot(RECOVERY_PATH, &checksum);
+    if (err == ESP_OK) err = mark(RESTORE);
     if (err != ESP_OK) {
-        if (recovery_allow_format()) {
+        uint64_t marker;
+        if (read_marker("marker", &marker) == ESP_ERR_NVS_NOT_FOUND) {
             unlink(RECOVERY_PATH);
             phase = IDLE;
         } else {
@@ -421,6 +438,50 @@ esp_err_t recovery_import(const char *json, bool full)
     return err;
 }
 
+// Alternate files. The atomic NVS marker switches only after sync, readback,
+// CRC and full JSON validation. A power cut leaves the previous copy usable.
+static const char *backup_path(uint64_t marker)
+{
+    switch (marker >> 32) {
+        case 1: return OTA_BACKUP_A;
+        case 2: return OTA_BACKUP_B;
+        default: return NULL;
+    }
+}
+
+esp_err_t recovery_backup_before_ota(void)
+{
+    if (recovery_pending() || ota_trial_pending()) return ESP_ERR_INVALID_STATE;
+    uint64_t old = 0;
+    esp_err_t err = read_marker(OTA_MARKER, &old);
+    if (err != ESP_ERR_NVS_NOT_FOUND && (err != ESP_OK || !backup_path(old))) return ESP_FAIL;
+    uint64_t slot = (old >> 32) == 1 ? 2 : 1;
+    const char *path = backup_path(slot << 32);
+    uint32_t crc;
+    err = write_snapshot(path, &crc);
+    if (err == ESP_OK) err = write_marker(OTA_MARKER, (slot << 32) | crc);
+    if (err == ESP_OK && backup_path(old)) unlink(backup_path(old));
+    return err;
+}
+
+bool recovery_has_ota_backup(void)
+{
+    uint64_t marker;
+    return read_marker(OTA_MARKER, &marker) == ESP_OK && backup_path(marker);
+}
+
+esp_err_t recovery_restore_ota_backup(void)
+{
+    uint64_t marker;
+    if (read_marker(OTA_MARKER, &marker) != ESP_OK || !backup_path(marker)) return ESP_FAIL;
+    cJSON *array = read_snapshot(backup_path(marker), (uint32_t)marker);
+    if (!array) return ESP_FAIL;
+    esp_err_t err = recovery_begin();
+    if (err == ESP_OK) err = recovery_finish(apply_settings(array, true));
+    cJSON_Delete(array);
+    return err;
+}
+
 static void trial_expired(void *arg)
 {
     enum phase expected = TESTING;
@@ -433,7 +494,7 @@ static void trial_expired(void *arg)
 esp_err_t recovery_boot(void)
 {
     uint64_t marker;
-    esp_err_t err = read_marker(&marker);
+    esp_err_t err = read_marker("marker", &marker);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         phase = IDLE;
         return ESP_OK;

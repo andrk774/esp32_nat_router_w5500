@@ -24,6 +24,8 @@
 #include "lwip/ip4_addr.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "rb_display.h"
+#include "rb27_hardware_pins.h"
+#include "router_config.h"
 #endif
 
 /* Extern router globals (avoid including router_globals.h to prevent circular deps) */
@@ -91,6 +93,46 @@ static uint8_t framebuffer[FB_SIZE];
 /* I2C handle */
 static i2c_master_bus_handle_t i2c_bus = NULL;
 static i2c_master_dev_handle_t i2c_dev = NULL;
+
+#if CONFIG_ROUTER_UNIVERSAL
+static i2c_master_bus_handle_t shared_bus;
+
+esp_err_t oled_shared_i2c_bus(i2c_master_bus_handle_t *bus)
+{
+    if (!shared_bus) {
+        const i2c_master_bus_config_t cfg = {
+            .i2c_port = -1, .sda_io_num = OLED_DEFAULT_SDA, .scl_io_num = OLED_DEFAULT_SCL,
+            .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
+            .flags.enable_internal_pullup = true
+        };
+        esp_err_t err = i2c_new_master_bus(&cfg, &shared_bus);
+        if (err != ESP_OK) return err;
+    }
+    *bus = shared_bus;
+    return ESP_OK;
+}
+
+static bool safe_oled_pin(int pin)
+{
+    // Header pins only, excluding strapping, memory, USB, TF, W5500, UART and RGB.
+    bool exposed = pin == 1 || pin == 2 || (pin >= 15 && pin <= 18) ||
+                   (pin >= 38 && pin <= 42) || pin == 47 || pin == 48;
+    return exposed && pin != led_gpio && pin != led_strip_gpio && pin != antenna_gpio &&
+           pin != antenna_en_gpio && pin != CONFIG_ETH_SPI_MISO_GPIO &&
+           pin != CONFIG_ETH_SPI_MOSI_GPIO && pin != CONFIG_ETH_SPI_SCLK_GPIO &&
+           pin != CONFIG_ETH_SPI_CS_GPIO && pin != CONFIG_ETH_SPI_INT_GPIO &&
+           pin != CONFIG_ETH_SPI_RST_GPIO;
+}
+#endif
+
+static void release_oled_bus(void)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    if (i2c_bus == shared_bus) return;
+#endif
+    i2c_del_master_bus(i2c_bus);
+    i2c_bus = NULL;
+}
 
 /* ---- Framebuffer operations ---- */
 
@@ -414,7 +456,7 @@ static void oled_task(void *arg)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &i2c_bus);
+    esp_err_t err = i2c_bus ? ESP_OK : i2c_new_master_bus(&bus_cfg, &i2c_bus);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C bus init failed: %s", esp_err_to_name(err));
         vTaskDelete(NULL);
@@ -429,8 +471,7 @@ static void oled_task(void *arg)
     err = i2c_master_bus_add_device(i2c_bus, &dev_cfg, &i2c_dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C device add failed: %s", esp_err_to_name(err));
-        i2c_del_master_bus(i2c_bus);
-        i2c_bus = NULL;
+        release_oled_bus();
         vTaskDelete(NULL);
         return;
     }
@@ -439,9 +480,8 @@ static void oled_task(void *arg)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "OLED init failed: %s (check wiring SDA=%d SCL=%d)", esp_err_to_name(err), sda, scl);
         i2c_master_bus_rm_device(i2c_dev);
-        i2c_del_master_bus(i2c_bus);
+        release_oled_bus();
         i2c_dev = NULL;
-        i2c_bus = NULL;
         vTaskDelete(NULL);
         return;
     }
@@ -475,8 +515,7 @@ static void oled_task(void *arg)
         i2c_dev = NULL;
     }
     if (i2c_bus) {
-        i2c_del_master_bus(i2c_bus);
-        i2c_bus = NULL;
+        release_oled_bus();
     }
     vTaskDelete(NULL);
 }
@@ -499,6 +538,17 @@ void oled_display_init(void)
         return;
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (sda == scl || !safe_oled_pin(sda) || !safe_oled_pin(scl) || rb27_oled_pins_busy(sda, scl)) {
+        ESP_LOGE(TAG, "OLED pins unavailable");
+        return;
+    }
+    if (sda == OLED_DEFAULT_SDA && scl == OLED_DEFAULT_SCL &&
+        oled_shared_i2c_bus(&i2c_bus) != ESP_OK) {
+        ESP_LOGE(TAG, "Shared I2C bus unavailable");
+        return;
+    }
+#endif
     gpio_pins[0] = sda;
     gpio_pins[1] = scl;
 

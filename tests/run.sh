@@ -20,6 +20,11 @@ for mode in wifi eth usb; do
     echo "Settings tests passed ($mode)"
 done
 compile_and_run tests/wan_test.c
+sh tests/routes27_vpn.sh
+compile_and_run tests/system27_test.c
+compile_and_run tests/hardware27_test.c
+compile_and_run tests/modem27_test.c
+compile_and_run tests/network27_test.c
 compile_and_run tests/link_quality_test.c
 compile_and_run tests/telemetry_test.c
 compile_and_run tests/dns_filter_test.c
@@ -39,5 +44,18 @@ if [ -n "${CJSON_DIR:-}" ]; then
         -Itests/recovery_stubs -Itests/ota_stubs -Itests/stubs -Iinclude \
         -I"$CJSON_DIR" tests/recovery_test.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
     "$bin"
+    compile_and_run -I"$CJSON_DIR" -Imain -Itests/telegram27_stubs -Itests/ota_stubs \
+        -DCONFIG_ROUTER_UNIVERSAL=1 tests/telegram27_test.c "$CJSON_DIR/cJSON.c" -lm
+    compile_and_run -I"$CJSON_DIR" tests/update27_test.c "$CJSON_DIR/cJSON.c" -lm
+    "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ROUTER_UNIVERSAL=1 \
+        -Itests/recovery_stubs -Itests/ota_stubs -Itests/stubs -Iinclude \
+        -I"$CJSON_DIR" tests/update27_backup.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
+    "$bin"
+    "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ROUTER_UNIVERSAL=1 -DCONFIG_ETH_UPLINK=1 \
+        -Itests/routes27_stubs -Itests/ota_stubs -Itests/stubs -Iinclude -Imain \
+        -Icomponents/esp_wireguard/include -I"$CJSON_DIR" tests/routes27_test.c \
+        components/esp_wireguard/src/wireguard_awg.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
+    "$bin"
+    sh tests/network27_mock.sh "$CJSON_DIR"
     compile_and_run -I"$CJSON_DIR" tests/release_test.c "$CJSON_DIR/cJSON.c" -lm
 fi

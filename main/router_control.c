@@ -14,6 +14,7 @@
 #include "client_policy.h"
 #include "ota_trial.h"
 #include "rb_online.h"
+#include "rb27.h"
 #include "recovery.h"
 #include "web_password.h"
 
@@ -34,7 +35,7 @@ static rb_options_t options = {.version=1, .reboot_minute=-1};
 bool rb_smart_enabled(void) { return options.smart; }
 uint32_t rb_mobile_limit_mib(void) { return options.mobile_limit; }
 int rb_reboot_minute(void) { return options.reboot_minute; }
-bool rb_trial_pending(void) { return ota_trial_pending() || recovery_pending(); }
+bool rb_trial_pending(void) { return ota_trial_pending() || recovery_pending() || rb27_update_busy() || rb27_restart_pending(); }
 
 static bool valid_options(const rb_options_t *o)
 {
@@ -124,6 +125,7 @@ void router_load(void)
     }
     free(p);
     p = &router_profile;
+    if (rb27_safe_mode()) p->guest=0;
     if (p->guest) {
         // Consume the one-shot flag before starting the guest. Every reboot
         // returns to the normal AP, even with no clock or Internet access.
@@ -145,7 +147,7 @@ void router_load(void)
     client_stats_enabled = true;
     client_policy_init();
     if (!is_web_password_set()) options.telegram = 0;
-    rb_online_start(&options);
+    if (!rb27_safe_mode()) rb_online_start(&options);
     rb_monitor_init();
 }
 
@@ -348,6 +350,9 @@ cJSON *router_status(void)
     cJSON_AddNumberToObject(cfg,"mobileLimit",options.mobile_limit);
     cJSON_AddBoolToObject(cfg,"telegramEnabled",admin && options.telegram);
     cJSON_AddBoolToObject(cfg,"telegramConfigured",admin && options.token[0] && options.chat[0]);
+    cJSON_AddBoolToObject(root,"safeMode",rb27_safe_mode());
+    cJSON_AddBoolToObject(root,"mobileBlocked",rb27_mobile_blocked());
+    cJSON_AddBoolToObject(root,"updating",rb27_update_busy());
     recovery_status(root);
     rb_monitor_status(root);
     rb_online_status(root);

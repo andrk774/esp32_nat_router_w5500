@@ -19,6 +19,10 @@
 #include "wifi_config.h"
 #include "router_config.h"
 #include "portmap.h"
+#if CONFIG_ROUTER_UNIVERSAL
+#include <stdatomic.h>
+#include "rb27_routes.h"
+#endif
 
 static const char *TAG = "vpn_mgr";
 
@@ -100,8 +104,26 @@ IRAM_ATTR bool vpn_in_subnet(uint32_t ip) {
     return (ip & vpn_subnet_mask) == vpn_subnet_ip;
 }
 
-esp_err_t vpn_connect(void)
+#if CONFIG_ROUTER_UNIVERSAL
+// The netif itself is static, but its driver data only exists while connected.
+static _Atomic(struct netif *) active_vpn;
+static _Atomic(esp_netif_t *) requested_wan;
+static atomic_uint wan_generation;
+static atomic_bool vpn_connect_pending;
+struct netif *rb27_vpn_netif(void)
 {
+    return atomic_load(&active_vpn);
+}
+#endif
+
+static esp_err_t activate_tunnel(void *arg);
+
+static esp_err_t connect_attempt(unsigned generation)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    esp_netif_t *wan = atomic_load(&requested_wan);
+    if (!wan || rb27_vpn_paused() || atomic_load(&active_vpn)) return ESP_ERR_INVALID_STATE;
+#endif
     if (!vpn_enabled) {
         ESP_LOGI(TAG, "VPN not enabled");
         return ESP_ERR_INVALID_STATE;
@@ -122,12 +144,17 @@ esp_err_t vpn_connect(void)
     wg_config.endpoint = vpn_endpoint;
     wg_config.port = vpn_port;
     wg_config.persistent_keepalive = vpn_keepalive;
-#if CONFIG_ETH_UPLINK
+#if CONFIG_ROUTER_UNIVERSAL
+    wg_config.netif_key = esp_netif_get_ifkey(wan);
+#elif CONFIG_ETH_UPLINK
     // Works for every wired uplink: W5500/LAN8720 ("ETH_DEF") and the USB modem netifs
     wg_config.netif_key = ethNetif ? esp_netif_get_ifkey(ethNetif) : "ETH_DEF";
 #endif
     wg_config.awg = NULL;
-    if (vpn_proto == 1) {
+#if CONFIG_ROUTER_UNIVERSAL
+    wg_config.awg = rb27_routes_awg();
+#endif
+    if (vpn_proto == 1 && !wg_config.awg) {
         esp_err_t awg_err = awg_load();
         if (awg_err != ESP_OK) {
             return awg_err;
@@ -137,9 +164,26 @@ esp_err_t vpn_connect(void)
                  awg_config.s1, awg_config.s2, awg_config.s3, awg_config.s4);
     }
 
-    esp_err_t err;
+#if CONFIG_ROUTER_UNIVERSAL
+    // The sole connector owns the inactive context throughout DNS. A link
+    // loss can invalidate this request without waiting for DNS to return.
+    esp_err_t err = esp_wireguard_init(&wg_config, &wg_ctx);
+    if (err != ESP_OK) return err;
+    // DNS can lag DHCP. Retry resolution after two and five seconds on the
+    // same link, and abandon the wait promptly when the WAN changes.
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (generation != atomic_load(&wan_generation)) return ESP_ERR_INVALID_STATE;
+        err = esp_wireguard_prepare_peer(&wg_ctx);
+        if (err == ESP_OK) break;
+        if (err != ESP_FAIL || attempt >= 2) return err;
+        unsigned ticks = attempt ? 20 : 8;
+        while (ticks-- && generation == atomic_load(&wan_generation))
+            vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    return esp_netif_tcpip_exec(activate_tunnel, &generation);
+#else
     if (!wg_initialized) {
-        err = esp_wireguard_init(&wg_config, &wg_ctx);
+        esp_err_t err = esp_wireguard_init(&wg_config, &wg_ctx);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "WireGuard init failed: %s", esp_err_to_name(err));
             return err;
@@ -147,14 +191,35 @@ esp_err_t vpn_connect(void)
         wg_initialized = true;
     }
 
-    err = esp_wireguard_connect(&wg_ctx);
+    return activate_tunnel(NULL);
+#endif
+}
+
+esp_err_t vpn_connect(void)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    return connect_attempt(atomic_load(&wan_generation));
+#else
+    return connect_attempt(0);
+#endif
+}
+
+static esp_err_t activate_tunnel(void *arg)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    unsigned generation = *(unsigned *)arg;
+    if (generation != atomic_load(&wan_generation)) return ESP_ERR_INVALID_STATE;
+    esp_err_t err = esp_wireguard_connect_prepared(&wg_ctx);
+    if (generation != atomic_load(&wan_generation)) err = ESP_ERR_INVALID_STATE;
+    wg_initialized = err == ESP_OK;
+#else
+    esp_err_t err = esp_wireguard_connect(&wg_ctx);
+#endif
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "WireGuard connect failed: %s", esp_err_to_name(err));
         /* Tear down whatever connect already set up (netif, UDP pcb, timer).
          * Without this, the next attempt calls netif_add() on the same static
-         * netif again and trips lwIP's "netif already added" assert. Needs an
-         * esp_wireguard that publishes ctx->netif right after creating it;
-         * older versions leave it NULL here, so the guard makes this a no-op. */
+         * netif again and trips lwIP's "netif already added" assert. */
         if (wg_ctx.netif) {
             esp_wireguard_disconnect(&wg_ctx);
         }
@@ -183,6 +248,9 @@ esp_err_t vpn_connect(void)
     ap_mss_clamp = (uint16_t)(inner_mtu - 40);
     ap_pmtu = (uint16_t)inner_mtu;
     vpn_connected = true;
+#if CONFIG_ROUTER_UNIVERSAL
+    atomic_store(&active_vpn, wg_ctx.netif);
+#endif
 
     /* Cache VPN tunnel IP and activate VPN-bound port mappings */
     if (wg_ctx.netif) {
@@ -197,7 +265,7 @@ esp_err_t vpn_connect(void)
     return ESP_OK;
 }
 
-void vpn_reassert_default_route(void)
+static esp_err_t reassert_route(void *arg)
 {
     /* ESP-IDF's esp_netif owns lwIP's netif_default and recomputes it from
      * route_prio on every uplink GOT_IP (initial association AND periodic DHCP
@@ -213,13 +281,30 @@ void vpn_reassert_default_route(void)
     if (vpn_enabled && vpn_route_all && wg_initialized && wg_ctx.netif && vpn_connected) {
         esp_wireguard_set_default(&wg_ctx);
     }
+    return ESP_OK;
 }
 
-void vpn_disconnect(void)
+void vpn_reassert_default_route(void)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    esp_netif_tcpip_exec(reassert_route, NULL);
+#else
+    reassert_route(NULL);
+#endif
+}
+
+static esp_err_t disconnect_tunnel(void *arg)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    // During peer preparation the connector owns wg_ctx and has no netif.
+    if (!wg_initialized) return ESP_OK;
+#endif
     // Set vpn_connected false FIRST to prevent race with vpn_is_connected()
     // (called from netif hooks and HTTP handlers in other tasks)
     vpn_connected = false;
+#if CONFIG_ROUTER_UNIVERSAL
+    atomic_store(&active_vpn, NULL);
+#endif
     vpn_tunnel_ip = 0;
     ap_mss_clamp = 0;
     ap_pmtu = 0;
@@ -233,14 +318,33 @@ void vpn_disconnect(void)
         wg_initialized = false;
     }
     ESP_LOGI(TAG, "WireGuard VPN disconnected, MSS/PMTU disabled");
+    return ESP_OK;
+}
+
+void vpn_disconnect(void)
+{
+#if CONFIG_ROUTER_UNIVERSAL
+    atomic_store(&requested_wan, NULL);
+    atomic_fetch_add(&wan_generation, 1);
+    esp_netif_tcpip_exec(disconnect_tunnel, NULL);
+#else
+    disconnect_tunnel(NULL);
+#endif
 }
 
 IRAM_ATTR bool vpn_is_connected(void)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    // The netif is static. Its link flag tracks live session keys, so status
+    // readers never follow netif->state while the TCP/IP core frees it.
+    struct netif *n = atomic_load(&active_vpn);
+    return n && netif_is_up(n) && netif_is_link_up(n);
+#else
     if (!wg_initialized || !vpn_connected || !wg_ctx.netif) {
         return false;
     }
     return esp_wireguardif_peer_is_up(&wg_ctx) == ESP_OK;
+#endif
 }
 
 static void init_sntp(void)
@@ -256,15 +360,24 @@ static void init_sntp(void)
 /* Guards against a second connect task while one is still waiting for SNTP:
  * every uplink GOT_IP would otherwise spawn another 4 KB task that sits for up
  * to 30 s and then races the others inside vpn_connect() over wg_ctx. */
+#if !CONFIG_ROUTER_UNIVERSAL
 static volatile bool vpn_connect_pending = false;
+#endif
 
 bool vpn_connect_task_start(void)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    if (rb27_vpn_paused() || !ethNetif) return false;
+    atomic_store(&requested_wan, ethNetif);
+    atomic_fetch_add(&wan_generation, 1);
+    if (atomic_exchange(&vpn_connect_pending, true)) return false;
+#else
     if (vpn_connect_pending) {
         ESP_LOGI(TAG, "VPN connect already pending, skipping");
         return false;
     }
     vpn_connect_pending = true;
+#endif
     if (xTaskCreate(vpn_connect_task, "vpn_connect", 4096, NULL, 5, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create VPN connect task");
         vpn_connect_pending = false;
@@ -301,8 +414,20 @@ void vpn_connect_task(void *pvParameters)
     } else {
         ESP_LOGW(TAG, "SNTP sync timeout after %ds, proceeding with VPN anyway", max_retry / 2);
     }
+#if CONFIG_ROUTER_UNIVERSAL
+    // Release ownership before checking for more work. Either this task
+    // reclaims the new generation or a new task has already taken it.
+    for (;;) {
+        unsigned generation = atomic_load(&wan_generation);
+        connect_attempt(generation);
+        atomic_store(&vpn_connect_pending, false);
+        if (generation == atomic_load(&wan_generation) || !atomic_load(&requested_wan) ||
+            atomic_exchange(&vpn_connect_pending, true)) break;
+    }
+#else
     vpn_connect();
     vpn_connect_pending = false;
+#endif
     vTaskDelete(NULL);
 }
 

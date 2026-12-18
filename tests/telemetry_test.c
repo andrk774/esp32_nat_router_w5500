@@ -17,6 +17,14 @@ static telemetry_clock_t local_date(int year, int month, int day, int hour, int 
 
 static void traffic_samples(void)
 {
+    traffic_book_t book={0};
+    const telemetry_clock_t before=local_date(2025,10,31,23,50), unsynced={0};
+    traffic_record(&book,before,(usage_t){.mobile=123});
+    traffic_record(&book,unsynced,(usage_t){.mobile=20});
+    assert(guarded_usage(&book,unsynced)==143);
+    const telemetry_clock_t after=local_date(2025,11,1,0,5);
+    traffic_record(&book,after,(usage_t){.mobile=10});
+    assert(guarded_usage(&book,after)==30);
     traffic_meter_t meter = {0};
     usage_t sample = traffic_sample(&meter, WAN_PPP, 125, 150);
     assert(sample.rx == 125 && sample.tx == 150 && sample.mobile == 275);

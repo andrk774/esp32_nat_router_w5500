@@ -291,6 +291,32 @@ footer .link{font-size:13px}
  .entry .usage{display:flex;gap:15px}
  .entry{grid-template-columns:auto 1.1fr 1fr 1.45fr 1fr auto}
 }
+
+.widgetOff{display:none!important}
+#widgets summary{font-weight:650;cursor:pointer}
+#widgets>div{margin-top:18px}
+#toolsList{grid-template-columns:minmax(0,1fr)}
+.tool{align-self:start;overflow-wrap:anywhere}
+.tool>summary{font-weight:650;font-size:17px;cursor:pointer}
+.tool[open]>summary{padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:18px;color:var(--green)}
+.tool fieldset{border:none;min-inline-size:0;padding:0;margin:0}
+.tool fieldset:disabled{opacity:.8}
+.tool textarea{min-height:86px;resize:vertical}
+.tool code{font-size:13px;white-space:pre-wrap}
+.tool label:has(>input[type=checkbox]){display:flex;align-items:center;gap:8px}
+.tool .btn{white-space:normal}
+.tool .stack,.tool input,.tool textarea,.tool select{max-width:100%}
+.tool .tile{border-radius:13px;padding:14px;background:var(--bg)}
+.tool .mapNode{border:1px solid var(--line);border-radius:12px;padding:12px;text-align:left;display:flex;align-items:center;gap:12px;background:var(--paper)}
+.tool .mapNode:hover{border-color:var(--green)}
+.tool .branch{padding-left:15px;margin-left:17px;border-left:2px solid var(--line);gap:7px}
+.tool .radioPlot{display:flex;height:94px;align-items:flex-end;background:var(--bg);border-bottom:1px solid var(--line);gap:1px}
+.tool .radioPlot i{flex:1;background:var(--green);min-width:0;border-radius:2px 2px 0 0}
+.tool .calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.tool .calendar button{border-radius:7px;padding:9px 0;font-variant-numeric:tabular-nums}
+@media(max-width:380px){nav a{font-size:11px}nav{padding-inline:2px}}
+@media(min-width:880px) and (max-width:1050px){header .brand{font-size:17px}nav{gap:10px}nav a{font-size:13px;gap:4px}nav a .i{display:none}}
+@media(min-width:880px){#toolsList{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#toolsList>.stack{min-width:0}}
 </style>
 </head>
 <body>
@@ -302,6 +328,7 @@ footer .link{font-size:13px}
       <a href="#clients"><i data-icon="clients"></i><span data-en="Clients">Клиенты</span></a>
       <a href="#network"><i data-icon="sliders"></i><span data-en="Network">Сеть</span></a>
       <a href="#system"><i data-icon="activity"></i><span data-en="System">Система</span></a>
+      <a href="#tools"><i data-icon="grid"></i><span data-en="Tools">Ещё</span></a>
     </nav>
     <div class="flex">
       <div class="lang"><button lang="ru">RU</button><button lang="en">EN</button></div>
@@ -337,6 +364,12 @@ footer .link{font-size:13px}
   </div>
   <p id="reverted" role="status" class="notice" hidden data-en="The router restored the previous settings.">Роутер вернул предыдущие настройки.</p>
   <p id="mobileWarning" role="status" class="notice" hidden></p>
+  <p id="safeMode" class="notice" hidden data-en="Recovery mode. WAN and optional services are paused. Check settings before restarting.">Аварийный режим. WAN и дополнительные службы остановлены. Проверьте настройки перед перезапуском.</p>
+  <p id="quotaStop" class="notice" hidden data-en="Mobile data paused at the monthly limit. Open Tools to allow it temporarily.">Мобильный канал приостановлен по лимиту. В разделе «Ещё» можно разрешить его временно.</p>
+  <section class="stack" data-page="tools" hidden>
+    <p id="toolsNote" class="notice" hidden role="status"></p>
+    <div id="toolsList" class="stack"></div>
+  </section>
   <section class="grid" data-page="overview">
     <div class="card hero">
       <!-- Router illustration. Local coordinates for each visible face. -->
@@ -502,6 +535,20 @@ footer .link{font-size:13px}
       </div>
       <div class="list" id="sample"></div>
     </div>
+    <details id="widgets" class="card wide">
+      <summary data-en="Customize overview">Настроить обзор</summary>
+      <div class="stack">
+        <small data-en="Saved in this browser. Some widgets appear only when data is available.">Выбор сохранится в этом браузере. Некоторые виджеты появятся только при наличии данных.</small>
+        <div class="pair">
+          <label class="row"><span data-en="Traffic speed">Скорость трафика</span><input type="checkbox" data-widget="ratePlot" checked></label>
+          <label class="row"><span data-en="System resources">Ресурсы системы</span><input type="checkbox" data-widget="resources" checked></label>
+          <label class="row"><span data-en="Link quality">Качество связи</span><input type="checkbox" data-widget="quality" checked></label>
+          <label class="row"><span data-en="Mobile data">Мобильный трафик</span><input type="checkbox" data-widget="mobile" checked></label>
+          <label class="row"><span data-en="Data usage">Расход трафика</span><input type="checkbox" data-widget="usage" checked></label>
+          <label class="row"><span data-en="Clients">Клиенты</span><input type="checkbox" data-widget="sample" checked></label>
+        </div>
+      </div>
+    </details>
   </section>
   <section class="stack" data-page="clients" hidden>
     <div class="card">
@@ -856,8 +903,135 @@ setup.wizardMode.innerHTML = net.mode.innerHTML;
 setup.wizardBackup.innerHTML = net.backup.innerHTML;
 const pages = {
   overview:['Обзор сети','Network overview'], clients:['Клиенты','Clients'],
-  network:['Настройки сети','Network settings'], system:['Система','System']
+  network:['Настройки сети','Network settings'], system:['Система','System'],
+  tools:['Инструменты','Tools']
 };
+// Feature panels load only on demand. The public simulator has the same
+// rendering code inline, but cannot send device actions.
+const modules27 = new Map();
+const RB = window.RB = {
+  add:(name,ru,en,mount,sample={}) => modules27.set(name,{ru,en,mount,sample})
+};
+let toolsLoad, toolsLanguage, toolSignature, toolsReading=false, toolsEpoch=0;
+const toolViews = new Map();
+function featureScript() {
+  if(demo || modules27.size) return Promise.resolve();
+  if(!toolsLoad) toolsLoad = new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='/router-tools.js';
+    script.onload=()=>modules27.size ? resolve() : reject();
+    script.onerror=reject;
+    document.head.append(script);
+  }).catch(err=>{toolsLoad=null;throw err;});
+  return toolsLoad;
+}
+function lockTools() {
+  const locked=busy || authRequired || rebooting || state?.updating ||
+    state?.trial?.pending || state?.ota==='pending';
+  for(const view of toolViews.values()) {
+    view.fields.disabled=!!locked || (demo && view.name!=='system');
+  }
+}
+async function sendTool(module,op,fields={}) {
+  if(demo || busy || rebooting || authRequired || state?.trial?.pending || state?.updating ||
+      state?.ota==='pending') return null;
+  busy=true; revision++; toolsEpoch++; clearTimeout(pollTimer); controls();
+  try {
+    const result=await api('extra',{...fields,module,op});
+    if(!result.ok) throw Error();
+    if(result.reboot) {
+      rebooting=true;
+      wizardNetwork='';
+      toolRestart={op,result};
+      rebootNotice();
+      window.scrollTo(0,0);
+    } else message(tr('Запрос принят','Request accepted'));
+    return result;
+  } catch(error) {
+    message(error.detail || tr('Не удалось выполнить команду','Could not run command'));
+    return null;
+  } finally {
+    busy=false; controls(); later(rebooting ? 5200 : 800);
+  }
+}
+function clearTools() {
+  toolsEpoch++;
+  toolViews.clear();
+  $('#toolsList').replaceChildren();
+  toolSignature=undefined;
+}
+async function renderTools() {
+  const note=$('#toolsNote');
+  if(!demo && !state.adminSet) {
+    clearTools();
+    note.hidden=false;
+    note.textContent=tr('Задайте пароль администратора в мастере настройки.','Set an administrator password in the wizard.');
+    return;
+  }
+  if(toolsReading || busy || authRequired || rebooting) return;
+  toolsReading=true;
+  const epoch=toolsEpoch;
+  try {
+    await featureScript();
+    const data=demo ? Object.fromEntries([...modules27].map(([k,v])=>[k,v.sample])) : await api('extra');
+    if(page!=='tools' || epoch!==toolsEpoch || busy || authRequired) return;
+    const available=[...modules27].filter(([key])=>data[key]!==undefined);
+    const signature=available.map(([k])=>k).join(',');
+    if(toolsLanguage!==english || toolSignature!==signature) {
+      const open=[...toolViews].filter(([,v])=>v.details.open).map(([name])=>name);
+      clearTools();
+      const other=document.createElement('div');
+      other.className='stack';
+      for(const [name,mod] of available) {
+        const details=document.createElement('details');
+        details.className='card tool';
+        details.dataset.module=name;
+        const title=document.createElement('summary');
+        title.textContent=tr(mod.ru,mod.en);
+        const fields=document.createElement('fieldset');
+        const box=document.createElement('div');
+        box.className='stack';
+        fields.append(box);
+        details.append(title,fields);
+        details.open=open.length ? open.includes(name) : name==='system';
+        (name==='system' ? $('#toolsList') : other).append(details);
+        const update=mod.mount(box,{tr,send:(op,fields)=>sendTool(name,op,fields),
+          refresh:()=>later(250),demo,state:()=>state});
+        toolViews.set(name,{details,fields,update,name});
+      }
+      if(other.childElementCount) $('#toolsList').append(other);
+      toolsLanguage=english; toolSignature=signature;
+    }
+    for(const view of toolViews.values()) view.update?.(data[view.name]);
+    if(demo) all('#toolsList input[type=password]').forEach(input=>input.disabled=true);
+    note.hidden=!demo && !state.updating;
+    note.textContent=demo ? tr('Демо с тестовыми данными. Команды роутеру отключены.','Sample data. Device commands are disabled.') :
+        tr('Идёт обновление прошивки. Оставьте питание включённым.','Updating firmware. Keep power connected.');
+  } catch(err) {
+    note.hidden=false;
+    note.textContent=tr('Не удалось загрузить функции. Обновите страницу.','Could not load tools. Refresh the page.');
+    if(authRequired) clearTools();
+  } finally { toolsReading=false; lockTools(); }
+}
+
+const widgets=all('#widgets [data-widget]');
+let off=[];
+try {
+  const saved=JSON.parse(localStorage.getItem('router-widgets'));
+  if(Array.isArray(saved)) off=saved;
+} catch {}
+for(const input of widgets) {
+  const name=input.dataset.widget;
+  const card=$(name==='resources' ? '.resources' : '#'+name).closest('.card');
+  input.checked=!off.includes(name);
+  card.classList.toggle('widgetOff',!input.checked);
+  input.onchange=()=>{
+    card.classList.toggle('widgetOff',!input.checked);
+    const hidden=widgets.filter(el=>!el.checked).map(el=>el.dataset.widget);
+    try { localStorage.setItem('router-widgets',JSON.stringify(hidden)); } catch {}
+    if(state) charts(state.history);
+  };
+}
 function theme(dark) {
   document.documentElement.classList.toggle('dark',dark);
   $('#theme').setAttribute('aria-pressed',dark);
@@ -871,6 +1045,7 @@ $('#theme').onclick = () => {
 };
 function navigate() {
   const hash = location.hash.slice(1);
+  if(page==='tools' && hash!=='tools') clearTools();
   page = Object.keys(pages).includes(hash) ? hash : 'overview';
   all('[data-page]').forEach(el => el.hidden = el.dataset.page !== page);
   all('nav a').forEach(el => {
@@ -1142,6 +1317,9 @@ function render() {
   text('updated',lastUpdate.toTimeString().slice(0,8));
   $('#updated').dateTime = lastUpdate.toISOString();
   text('build',s.version);
+  $('#safeMode').hidden=!s.safeMode;
+  $('#quotaStop').hidden=!s.mobileBlocked;
+  if(page==='tools') renderTools();
   $('#trial').hidden = !['pending','rolled back','rolling back'].includes(s.ota);
   text('trial',otaState(s.ota));
   renderTrial();
@@ -1607,7 +1785,8 @@ $('#share').onclick = () => qr(false);
 $('#guestQR').onclick = () => qr(true);
 
 function controls() {
-  const locked = !state || authRequired || rebooting || busy;
+  lockTools();
+  const locked = !state || authRequired || rebooting || busy || state.updating;
   const trial = state?.trial;
   const changesLocked = locked || trial?.pending || state.ota === 'pending';
   $('#setup').hidden = state?.adminSet !== false;
@@ -1633,9 +1812,27 @@ function connectionError() {
     ? tr('Войдите в панель управления и вернитесь на эту страницу.','Sign in to the admin panel, then return to this page.')
     : tr('Нет связи с роутером. Данные могут быть устаревшими.','Router unavailable. Displayed data may be out of date.');
 }
-let wizardNetwork = '';
+let wizardNetwork = '', toolRestart;
 function rebootNotice() {
   $('#connection').hidden = false;
+  if(toolRestart?.op==='restart') {
+    $('#connection span').textContent=tr('Перезагрузка. Дождитесь подключения к Wi-Fi.',
+      'Restarting. Wait for Wi-Fi to reconnect.');
+    return;
+  }
+  if(toolRestart?.op==='restore') {
+    const {apIp,port}=toolRestart.result;
+    const dest=new URL('/router',location.href);
+    if(location.hostname===state.apIp && location.protocol==='http:' && apIp) {
+      dest.hostname=apIp;
+      dest.port=port;
+    }
+    $('#connection a').href=dest.href;
+    $('#connection span').textContent=tr(
+      'Подключитесь к прежней сети Wi-Fi, войдите с паролем из копии и подтвердите настройки в течение 3 минут.',
+      'Reconnect to the previous Wi-Fi network, sign in with the restored password and confirm settings within 3 minutes.');
+    return;
+  }
   $('#connection span').textContent = wizardNetwork ?
     tr('Подключитесь к сети «'+wizardNetwork+'», войдите с новым паролем и подтвердите настройки в течение 3 минут.',
       'Join “'+wizardNetwork+'”, sign in with your new password and confirm settings within 3 minutes.') :
@@ -1682,7 +1879,7 @@ async function refresh() {
     const data = await api('status');
     if(busy || requested !== revision) return;
     if(!data.settings || !Array.isArray(data.history) || !Array.isArray(data.policies) || !Array.isArray(data.clients)) throw Error();
-    if(rebooting) { rebooting = false; dirty = false; }
+    if(rebooting) { rebooting = false; dirty = false; toolRestart=null; $('#connection a').href='/'; }
     lastUpdate = new Date();
     state = data;
     if(data.demo && !demo) { demo = true; showDemo(); }
@@ -1694,7 +1891,8 @@ async function refresh() {
     if($('#wizard').open && (state.adminSet || state.trial?.pending)) $('#wizard').close();
     if(state.wizard && !wizardShown && !demo && !$('dialog[open]')) openWizard();
   } catch {
-    if(!rebooting || authRequired) connectionError();
+    if(rebooting && toolRestart?.op==='restore') rebootNotice();
+    else if(!rebooting || authRequired) connectionError();
   } finally {
     fetching = false;
     controls();

@@ -1,0 +1,204 @@
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include "../usb_modem_components/usb_modem_uplink/modem_status.h"
+#include "../usb_modem_components/usb_modem_uplink/modem27_parse.h"
+
+// Simulate CDC transfers. A command can have several fragmented replies,
+// time out, or lose the device before the first chunk arrives.
+typedef int esp_err_t;
+enum { ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_SIZE, ESP_ERR_INVALID_RESPONSE,
+       ESP_ERR_INVALID_STATE, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_SUPPORTED };
+typedef unsigned TickType_t;
+#define pdMS_TO_TICKS(n) (n)
+#define portMAX_DELAY UINT32_MAX
+#define pdTRUE 1
+typedef int SemaphoreHandle_t;
+typedef int *usbh_cdc_port_handle_t;
+typedef struct {int modem_itf_num, at_itf_num;} usb_modem_id_t;
+typedef struct {unsigned idVendor, idProduct;} device_t;
+typedef struct {struct {unsigned dev_addr; device_t *device_desc;} new_dev;} usbh_cdc_device_event_data_t;
+typedef struct {
+    int dev_addr, itf_num, flags, in_transfer_buffer_size, out_transfer_buffer_size;
+    struct {void (*recv_data)(usbh_cdc_port_handle_t, void *);} cbs;
+} usbh_cdc_port_config_t;
+#define USBH_CDC_FLAGS_DISABLE_NOTIFICATION 1
+static atomic_bool s_has_at_port;
+static int s_control = 1, serial_port;
+static unsigned ticks;
+static uint32_t xTaskGetTickCount(void) { return ticks; }
+static bool xSemaphoreTake(int s, unsigned wait) { (void)wait; return s != 0; }
+static void xSemaphoreGive(int s) { assert(s); }
+static esp_err_t usbh_cdc_port_open(usbh_cdc_port_config_t *cfg, int **handle)
+{
+    assert(cfg->itf_num == 2 && cfg->cbs.recv_data);
+    *handle = &serial_port;
+    return ESP_OK;
+}
+typedef struct { const char *cmd; const char *reply; } transfer_t;
+static const transfer_t *script;
+static const char *chunk;
+static size_t bytes;
+static int usbh_cdc_write_bytes(int *port, const uint8_t *cmd, size_t n, unsigned wait)
+{
+    assert(!wait && port == &serial_port && script && script->cmd && !chunk);
+    assert(n == strlen(script->cmd) && !memcmp(script->cmd, cmd, n));
+    chunk = script++->reply;
+    return ESP_OK;
+}
+static int usbh_cdc_get_rx_buffer_size(int *port, size_t *n)
+{
+    assert(port == &serial_port);
+    *n = bytes;
+    return ESP_OK;
+}
+static int usbh_cdc_read_bytes(int *port, uint8_t *buf, size_t *n, unsigned wait)
+{
+    assert(!wait && port == &serial_port && *n == bytes);
+    memcpy(buf, chunk, bytes);
+    return ESP_OK;
+}
+static void vTaskDelay(unsigned delta);
+#include "../usb_modem_components/usb_modem_uplink/modem27_at.h"
+static void vTaskDelay(unsigned delta)
+{
+    ticks += delta;
+    if (!chunk) return;
+    if (!strcmp(chunk, "unplug")) {
+        modem27_detach(1);
+        chunk = NULL;
+        return;
+    }
+    bytes = strlen(chunk);
+    if (bytes > 11) bytes = 11;
+    modem27_rx(&serial_port, NULL);
+    chunk += bytes;
+    if (!*chunk) chunk = NULL;
+}
+
+#define QCFG "AT+QCFG=\"band\"\r"
+#define SMS_PDU "0000049121430008000000000000000C041F04400438043204350442"
+#define GSM_PDU "00000491214300000000000000000005E8329BFD06"
+static void test_io(void)
+{
+    s_serial = 1;
+    device_t dev = {0x2c7c, 0x0125};
+    usbh_cdc_device_event_data_t data = {{1, &dev}};
+    modem27_radio_t radio;
+    modem27_attach(&data, &(usb_modem_id_t){3, -1});
+    assert(!usb_modem_radio(&radio));
+    modem27_attach(&data, &(usb_modem_id_t){3, 3});
+    assert(!usb_modem_radio(&radio));
+    modem27_attach(&data, &(usb_modem_id_t){3, 2});
+    assert(usb_modem_radio(&radio));
+    unsigned session = radio.session;
+    const transfer_t expected[] = {
+        {"AT+CSQ\r", "\r\n+CSQ: 18,99\r\nOK\r\n"},
+        {"AT+COPS?\r", "+COPS: 0,0,\"Sample\",7\r\nOK\r\n"},
+        {"AT+CGMM\r", "AT+CGMM\r\r\nEC25\r\nOK\r\n"},
+        {"AT+QCSQ\r", "+QCSQ: \"LTE\",-56,-85,133,-12\r\nOK\r\n"},
+        {QCFG, "+QCFG: \"band\",0x3FF,0x800C5,0x0\r\nOK\r\n"},
+        {"AT+CPMS?\r", "+CPMS: \"ME\",2,30,\"ME\",2,30\r\nOK\r\n"},
+        {"AT+CMGF?\r", "+CMGF: 1\r\nOK\r\n"},
+        {"AT+CMGF=0\r", "\r\nOK\r\n"},
+        {"AT+CMGR=11\r", "+CMS ERROR: 321\r\n"},
+        {"AT+CMGR=12\r", "+CMGR: 0,,28\r\n" SMS_PDU "\r\nOK\r\n"},
+        {"AT+CMGF=1\r", "OK\r\n"},
+        {"AT+CUSD=1,\"*100#\",15\r", "OK\r\n\r\n+CUSD: 0,\"Balance 3.50 RUB\",15\r\n"},
+        {"AT+CUSD=1,\"*102#\",15\r", "\r\nOK\r\n"},
+        {"AT+CUSD=2\r", "OK\r\n"},
+        {"AT+CGMM\r", "EC20\r\nOK\r\n"},
+        {"AT+CGMM\r", "EC25\r\nOK\r\n"},
+        {QCFG, "+QCFG: \"band\",0,0x800C5,0\r\nOK\r\n"},
+        {"AT+QCFG=\"band\",0,80000,0,0\r", "OK\r\n"},
+        {"AT+CGMM\r", "unplug"},
+        {NULL,NULL}
+    };
+    script = expected;
+    char op[32], network[16];
+    int rssi = 0;
+    modem27_read(op, sizeof(op), &rssi, network, sizeof(network));
+    assert(usb_modem_radio(&radio));
+    assert(rssi == -77 && !strcmp(op, "Sample") && !strcmp(network, "LTE"));
+    assert(radio.rsrp == -85 && radio.rsrq_x2 == -24 && radio.sinr_x5 == 33);
+    assert(radio.sms && radio.used == 2 && radio.total == 30 && radio.bands == 0x800C5);
+    modem27_message_t m = {0};
+    assert(usb_modem_sms(session, 11, 19, &m) == ESP_ERR_INVALID_ARG);
+    assert(usb_modem_sms(session, 11, 18, &m) == ESP_OK && m.slot == 12);
+    assert(!strcmp(m.text, "Привет") && !strcmp(m.from, "+1234") && m.unread);
+    assert(usb_modem_balance(session, 4, &m) == ESP_ERR_INVALID_ARG);
+    assert(usb_modem_balance(session, 1, &m) == ESP_OK);
+    assert(!strcmp(m.text, "Balance 3.50 RUB"));
+    assert(usb_modem_balance(session, 2, &m) == ESP_ERR_TIMEOUT);
+    assert(usb_modem_band(session, 99) == ESP_ERR_INVALID_ARG);
+    assert(usb_modem_band(session, 20) == ESP_ERR_NOT_SUPPORTED);
+    assert(usb_modem_band(session, 20) == ESP_OK);
+    assert(usb_modem_band(session, 1) != ESP_OK && !usb_modem_radio(&radio));
+    modem27_attach(&data, &(usb_modem_id_t){3, 2});
+    assert(usb_modem_balance(session, 1, &m) != ESP_OK);
+    assert(script->cmd == NULL);
+}
+
+static void test_decode(void)
+{
+    char result[64];
+    assert(modem27_ussd("+CUSD: 0,\"00310032002C00350020044004430431\",72\r\n", result, sizeof(result)));
+    assert(!strcmp(result, "12,5 руб"));
+    assert(!modem27_ussd("+CUSD: 0,\"0BAD0\",72", result, sizeof(result)));
+    assert(!modem27_ussd("+CUSD: 2", result, sizeof(result)));
+    assert(!modem27_ussd("+CUSD: 0,\"\xc0\x81\",15", result, sizeof(result)));
+    assert(modem27_amount("Баланс -37,42 руб.", result, sizeof(result)) && !strcmp(result, "-37,42 RUB"));
+    assert(!modem27_amount("Account +12345678910 RUB", result, sizeof(result)));
+    assert(!modem27_amount("Password 100", result, sizeof(result)));
+    assert(!modem27_amount("Balance 999.123 RUB", result, sizeof(result)));
+    assert(!modem27_amount("100 руб", result, 4));
+    modem27_message_t m = {0};
+    assert(modem27_sms("+CMGR: 1,,20\r\n" GSM_PDU "\r\n", &m));
+    assert(!m.unread && !strcmp(m.text, "hello"));
+    assert(!modem27_sms("+CMGR: 3,,20\r\n" GSM_PDU "\r\n", &m));
+    assert(!modem27_sms("+CMGR: 0,,20\r\nFF", &m));
+    assert(!modem27_sms("+CMGR: 0,,20\r\n00FF11", &m));
+    assert(!modem27_sms("+CMGR: 0,,20\r\n0000049121430008000000000000000100", &m));
+    assert(!modem27_sms("+CMGR: 0,,20\r\n00400491214300080000000000000002FF00", &m));
+    modem27_radio_t r = {.rsrp=-999, .rsrq_x2=-999};
+    assert(!modem27_cesq("+CESQ: 99,99,255,255,255,255", &r));
+    assert(modem27_cesq("+CESQ: 99,99,255,255,17,45", &r));
+    assert(r.rsrp == -96 && r.rsrq_x2 == -23);
+    assert(!modem27_qcsq("+QCSQ: \"LTE\",-70,255,255,255", &r));
+    assert(!modem27_band_mask("+QCFG: \"band\",0,0xGG,0"));
+    assert(!modem27_band_mask("+QCFG: \"band\",0,0xFFFFFFFFFFFFFFFF1,0"));
+}
+
+static void test_recovery(void)
+{
+    modem27_recovery_t r = {0};
+    assert(!modem27_restart(&r, 0, false, true, false));
+    assert(!modem27_restart(&r, 119, false, true, false));
+    assert(modem27_restart(&r, 120, false, true, false));
+    assert(r.next == 300);
+    assert(!modem27_restart(&r, 121, false, true, false));
+    assert(!modem27_restart(&r, 299, false, true, false));
+    assert(modem27_restart(&r, 300, false, true, false));
+    assert(r.next == 660);
+    assert(!modem27_restart(&r, 301, true, true, false));
+    assert(!modem27_restart(&r, 450, false, true, false));
+    assert(!modem27_restart(&r, 659, false, true, false));
+    assert(modem27_restart(&r, 660, false, true, false));
+    assert(!modem27_restart(&r, 661, true, true, false));
+    assert(!modem27_restart(&r, 961, true, true, false));
+    assert(!r.next && !r.attempts);
+    assert(!modem27_restart(&r, 2000, false, false, false));
+    assert(modem27_restart(&r, 2001, true, false, true));
+    for (int n = 0; n < 50; n++) assert(modem27_restart(&r, 2100+n, false, true, true));
+    assert(r.next == 2149 + 1800);
+}
+
+int main(void)
+{
+    test_io();
+    test_decode();
+    test_recovery();
+    puts("Modem 2.7 mocked CDC, parser and recovery tests passed");
+}

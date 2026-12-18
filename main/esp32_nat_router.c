@@ -41,6 +41,9 @@
 #if CONFIG_ROUTER_UNIVERSAL
 #include "router_runtime.h"
 #include "rb_services.h"
+#include "rb27.h"
+#include "rb27_routes.h"
+#include "rb27_hardware_pins.h"
 #include "recovery.h"
 #endif
 
@@ -415,6 +418,7 @@ void * led_status_thread(void * p)
                         nvs_close(nvs);
                     }
 #if CONFIG_ROUTER_UNIVERSAL
+                    rb27_update_forget_key();
                     recovery_reset();
                     rb_monitor_reset();
 #endif
@@ -433,7 +437,7 @@ void * led_status_thread(void * p)
         /* Reconnect watchdog: restart if uplink has been down too long */
         if (reconnect_watchdog_s > 0 && !ota_trial_pending()
 #if CONFIG_ROUTER_UNIVERSAL
-            && !recovery_pending()
+            && !rb_trial_pending() && !rb27_mobile_blocked()
 #endif
 #if !CONFIG_ETH_UPLINK
             && ssid != NULL && ssid[0] != '\0'
@@ -445,7 +449,7 @@ void * led_status_thread(void * p)
                 ESP_LOGW(TAG, "Watchdog: no uplink for %"PRIu32" s, restarting", wd_disconnected_s);
                 esp_restart();
             }
-        }
+        } else wd_disconnected_s=0;
     }
 }
 
@@ -458,7 +462,11 @@ static void uplink_lost(const char *why)
     ap_connect = false;
     my_ip = 0;
     xEventGroupClearBits(wifi_event_group, WIFI_CONNECTED_BIT);
+#if CONFIG_ROUTER_UNIVERSAL
+    if (vpn_enabled || vpn_connected) {
+#else
     if (vpn_connected) {
+#endif
         vpn_disconnect();
     }
     if (had_ip) {
@@ -596,6 +604,9 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
 
         connect_count++;
         client_stats_on_connect(event->mac);
+#if CONFIG_ROUTER_UNIVERSAL
+        rb27_client_event(event->mac,true);
+#endif
         const char* name = lookup_device_name_by_mac(event->mac);
         if (name) {
             ESP_LOGI(TAG, "Client connected: %02X:%02X:%02X:%02X:%02X:%02X (%s) - %d total",
@@ -616,6 +627,9 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
          * clients blocked (or made unknown) while connected. */
         if (client_stats_on_disconnect(event->mac) && connect_count > 0) {
             connect_count--;
+#if CONFIG_ROUTER_UNIVERSAL
+            rb27_client_event(event->mac,false);
+#endif
         }
         const char* name = lookup_device_name_by_mac(event->mac);
         if (name) {
@@ -1122,7 +1136,7 @@ void eth_init(const char* static_ip, const char* subnet_mask, const char* gatewa
     // --- Uplink device ---
 #if CONFIG_ROUTER_UNIVERSAL
     esp_netif_t *wired = NULL;
-    if (router_profile.mode == WAN_ETH) {
+    if (!rb27_safe_mode() && router_profile.mode == WAN_ETH) {
         esp_err_t err = setup_ethernet(static_ip, subnet_mask, gateway_addr);
         if (err == ESP_OK) wired = ethNetif;
         else ESP_LOGE(TAG,"W5500 init failed: %s",esp_err_to_name(err));
@@ -1202,12 +1216,16 @@ void eth_init(const char* static_ip, const char* subnet_mask, const char* gatewa
 
 #if CONFIG_ROUTER_UNIVERSAL
     if (router_guest_active()) ap_config.ap.max_connection = 1;
-    if (router_wifi_primary()) router_wifi_configure();
+    if (!rb27_safe_mode() && router_wifi_primary()) router_wifi_configure();
     else
 #endif
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(ESP_IF_WIFI_AP, &ap_config));
-    if (ap_mac != NULL) {
+    if (ap_mac != NULL
+#if CONFIG_ROUTER_UNIVERSAL
+        && !rb27_safe_mode()
+#endif
+    ) {
         ESP_ERROR_CHECK(esp_wifi_set_mac(ESP_IF_WIFI_AP, ap_mac));
     }
 
@@ -1240,6 +1258,7 @@ void eth_init(const char* static_ip, const char* subnet_mask, const char* gatewa
         ESP_LOGE(TAG,"W5500 start failed");
         wired = NULL;
     }
+    rb27_network_init();
     if (dns_filter_start(my_ap_ip, router_profile.adblock ? router_profile.domains : NULL) != ESP_OK) {
         ESP_LOGE(TAG,"DNS relay unavailable");
         router_services_ok = false;
@@ -1499,6 +1518,10 @@ esp_err_t antenna_switch_apply(void)
 
 esp_err_t antenna_switch_set(int gpio, int state, int en_gpio)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    if ((gpio>=0 && rb27_hardware_pin_reserved(gpio)) ||
+        (en_gpio>=0 && rb27_hardware_pin_reserved(en_gpio))) return ESP_ERR_INVALID_STATE;
+#endif
     if (gpio >= 0 && !GPIO_IS_VALID_OUTPUT_GPIO(gpio)) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -1548,6 +1571,7 @@ void app_main(void)
 {
     ota_trial_begin();
     initialize_nvs();
+
 #if CONFIG_STORE_HISTORY || CONFIG_ROUTER_UNIVERSAL
     initialize_filesystem();
 #endif
@@ -1571,6 +1595,7 @@ void app_main(void)
                     bool erased = nvs_erase_all(h) == ESP_OK && nvs_commit(h) == ESP_OK;
                     nvs_close(h);
                     if (erased) {
+                        rb27_update_forget_key();
                         recovery_reset();
                         rb_monitor_reset();
                         esp_restart();
@@ -1580,6 +1605,9 @@ void app_main(void)
             }
         }
     }
+#endif
+#if CONFIG_ROUTER_UNIVERSAL
+    rb27_boot();
 #endif
     load_log_level();  // Apply saved log level early
 
@@ -1667,9 +1695,15 @@ void app_main(void)
         hostname = param_set_default(DEFAULT_HOSTNAME);
     }
 
-    get_portmap_tab();
-    get_dhcp_reservations();
-    load_acl_rules();
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!rb27_safe_mode()) {
+#endif
+        get_portmap_tab();
+        get_dhcp_reservations();
+        load_acl_rules();
+#if CONFIG_ROUTER_UNIVERSAL
+    }
+#endif
 
     // Load LED GPIO setting from NVS (default -1 = disabled)
     int led_gpio_setting = -1;
@@ -1719,6 +1753,11 @@ void app_main(void)
             antenna_en_gpio = 3;
             antenna_state = 1;
         }
+    }
+#endif
+#if CONFIG_ROUTER_UNIVERSAL
+    if (rb27_safe_mode()) {
+        led_gpio=led_strip_gpio=antenna_gpio=antenna_en_gpio=-1;
     }
 #endif
     antenna_switch_apply();
@@ -1900,6 +1939,20 @@ void app_main(void)
     if (get_config_param_int("vpn_rall", &vpn_rall_setting) == ESP_OK) {
         vpn_route_all = (int32_t)vpn_rall_setting;
     }
+#if CONFIG_ROUTER_UNIVERSAL
+    if (rb27_safe_mode()) {
+        // Keep the user's AP credentials. Do not persist emergency overrides.
+        ap_disabled=false;
+        ap_nat_enabled=false;
+        ap_known_only=false;
+        ap_ssid_hidden=false;
+        ap_channel=1;
+        vpn_enabled=0;
+        reconnect_watchdog_s=0;
+        free(ap_ip);
+        ap_ip=param_set_default(DEFAULT_AP_IP);
+    } else rb27_routes_load();
+#endif
     // Cache VPN subnet for kill switch packet filtering
     if (vpn_address && vpn_address[0]) {
         ip_addr_t addr, mask;
@@ -1978,14 +2031,23 @@ void app_main(void)
         }
     }
 
+#if CONFIG_ROUTER_UNIVERSAL
+    rb27_init();
+#endif
     char* web_disabled = NULL;
-    get_config_param_str("web_disabled", &web_disabled);
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!rb27_safe_mode())
+#endif
+        get_config_param_str("web_disabled", &web_disabled);
     if (web_disabled == NULL) {
         web_disabled = param_set_default("0");
     }
     int web_port_setting = 80;
     if (strcmp(web_disabled, "0") ==0) {
-        get_config_param_int("web_port", &web_port_setting);
+#if CONFIG_ROUTER_UNIVERSAL
+        if (!rb27_safe_mode())
+#endif
+            get_config_param_int("web_port", &web_port_setting);
         if (web_port_setting < 1 || web_port_setting > 65535) {
             ESP_LOGW(TAG, "Invalid saved HTTP port, using port 80");
             web_port_setting = 80;
@@ -2024,6 +2086,9 @@ void app_main(void)
 #endif
     free(web_disabled);
 
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!rb27_safe_mode() && !rb27_mini()) {
+#endif
     // Initialize PCAP capture (TCP server on port 19000)
     pcap_init();
 
@@ -2035,6 +2100,9 @@ void app_main(void)
 
     // Optional SSD1306, default I2C pins on ESP32-S3 are GPIO17/18.
     oled_display_init();
+#if CONFIG_ROUTER_UNIVERSAL
+    }
+#endif
 
     initialize_console();
 
@@ -2044,7 +2112,10 @@ void app_main(void)
     register_router();
 
 #if CONFIG_MQTT_HOMEASSISTANT
-    mqtt_ha_init();
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!rb27_safe_mode() && !rb27_mini())
+#endif
+        mqtt_ha_init();
 #endif
 
     ota_trial_ready(local_ready);

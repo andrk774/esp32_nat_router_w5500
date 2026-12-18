@@ -17,3 +17,12 @@ bool ota_trial_update_allowed(void);
 
 // Static strings, safe for the console and web server to read during startup.
 const char *ota_trial_status(void);
+
+#if CONFIG_ROUTER_UNIVERSAL
+#include "esp_err.h"
+struct httpd_req;
+// The HTTP caller must first check password, authentication, CSRF and reboot timer.
+esp_err_t rb27_update_upload(struct httpd_req *req);
+bool rb27_update_busy(void);
+void rb27_update_forget_key(void); // Physical factory reset only.
+#endif

@@ -112,6 +112,16 @@ static inline traffic_totals_t traffic_totals(const traffic_book_t *book, teleme
     return totals;
 }
 
+// Keep an exhausted allowance exhausted across a reboot. Until the clock
+// syncs, attribute new bytes provisionally to the last known billing month.
+static inline uint64_t guarded_usage(const traffic_book_t *book, telemetry_clock_t now)
+{
+    if (now.date) return traffic_totals(book,now).month.mobile;
+    const traffic_day_t *last=&book->live.today;
+    telemetry_clock_t saved={.date=last->date,.number=last->number};
+    return book->live.pending.mobile+(last->date ? traffic_totals(book,saved).month.mobile : 0);
+}
+
 static inline unsigned traffic_alert(traffic_live_t *live, uint32_t limit_mib, uint64_t used)
 {
     uint64_t limit = (uint64_t)limit_mib << 20;

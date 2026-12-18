@@ -78,6 +78,43 @@ static inline bool dns_blocked_name(const char *name, const char *custom)
     return custom && (dns_list_matches(name, builtin) || dns_list_matches(name, custom));
 }
 
+// Starter categories, independent of the optional advertising/custom list.
+// A rule matches a whole domain and its subdomains, never arbitrary substrings.
+enum {
+    DNS_ADULT = 1, DNS_BETTING = 2, DNS_SOCIAL = 4, DNS_GAMES = 8, DNS_VIDEO = 16,
+    DNS_CATEGORIES = DNS_ADULT | DNS_BETTING | DNS_SOCIAL | DNS_GAMES | DNS_VIDEO
+};
+
+static inline bool dns_parental_blocked(const char *name, uint8_t categories)
+{
+    static const struct { uint8_t bit; const char *rules; } lists[] = {
+        {DNS_ADULT,
+            "pornhub.com\nxvideos.com\nxnxx.com\nxhamster.com\nredtube.com\nyouporn.com\n"
+            "chaturbate.com\nonlyfans.com\nstripchat.com\nspankbang.com\nrule34.xxx\n"
+            "livejasmin.com\nbongacams.com\nporntube.com\nbrazzers.com"},
+        {DNS_BETTING,
+            "bet365.com\n1xbet.com\npokerstars.com\nbetfair.com\nfanduel.com\n"
+            "draftkings.com\nstake.com\nfon.bet\nfonbet.ru\nwinline.ru\nleon.ru\n"
+            "liga-stavok.ru\nbetcity.ru\npari.ru\nbetmgm.com\nwilliamhill.com"},
+        {DNS_SOCIAL,
+            "facebook.com\nfbcdn.net\ninstagram.com\ncdninstagram.com\ntiktok.com\n"
+            "tiktokcdn.com\ntiktokv.com\nsnapchat.com\ntwitter.com\nx.com\ntwimg.com\n"
+            "threads.net\nreddit.com\nredd.it\nvk.com\nvk.ru\nuserapi.com\nok.ru\n"
+            "discord.com\ndiscord.gg\ndiscordapp.com\npinterest.com\ntumblr.com"},
+        {DNS_GAMES,
+            "roblox.com\nrbxcdn.com\nsteampowered.com\nsteamcommunity.com\nsteamcontent.com\n"
+            "epicgames.com\nfortnite.com\nminecraft.net\nmojang.com\nriotgames.com\n"
+            "battle.net\nblizzard.com\nxboxlive.com\nplaystation.net\npoki.com\ncrazygames.com"},
+        {DNS_VIDEO,
+            "youtube.com\nyoutu.be\nyoutube-nocookie.com\ngooglevideo.com\nytimg.com\n"
+            "youtubei.googleapis.com\nyoutubekids.com\ntwitch.tv\nttvnw.net\nnetflix.com\n"
+            "nflxvideo.net\nvimeo.com\nrutube.ru\nkinopoisk.ru\nivi.ru\nvkvideo.ru"}
+    };
+    for (size_t i = 0; i < sizeof(lists)/sizeof(lists[0]); ++i)
+        if ((categories & lists[i].bit) && dns_list_matches(name, lists[i].rules)) return true;
+    return false;
+}
+
 static inline uint16_t dns_read16(const uint8_t *p)
 {
     return (uint16_t)p[0] << 8 | p[1];

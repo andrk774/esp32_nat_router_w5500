@@ -119,6 +119,13 @@ esp_err_t esp_wireguard_init(wireguard_config_t *config, wireguard_ctx_t *ctx);
  */
 esp_err_t esp_wireguard_connect(wireguard_ctx_t *ctx);
 
+/* Two-stage equivalent for the WAN manager. A single owner prepares the peer
+ * (blocking DNS outside lwIP), then calls connect_prepared on the TCP/IP
+ * thread after checking the WAN is still current. On error after registration
+ * ctx->netif is non-NULL and must be released with esp_wireguard_disconnect. */
+esp_err_t esp_wireguard_prepare_peer(wireguard_ctx_t *ctx);
+esp_err_t esp_wireguard_connect_prepared(wireguard_ctx_t *ctx);
+
 /**
  * @brief Set the default gateway to the peer.
  * @param ctx Context of WireGuard

@@ -70,18 +70,21 @@ static esp_err_t esp_wireguard_peer_init(const wireguard_config_t *config, struc
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
 
-    if (!config || !peer) {
+    if (!config || !peer || !config->public_key || !config->endpoint ||
+        !config->endpoint[0] || config->port < 1 || config->port > UINT16_MAX) {
         err = ESP_ERR_INVALID_ARG;
         goto fail;
     }
 
     peer->public_key = config->public_key;
     if (config->preshared_key != NULL) {
-        size_t len;
+        size_t len = 0;
         int res;
 
-        ESP_LOGI(TAG, "using preshared_key");
-        ESP_LOGD(TAG, "preshared_key: %s", config->preshared_key);
+        if (strlen(config->preshared_key) != WG_B64_KEY_LEN) {
+            err = ESP_ERR_INVALID_ARG;
+            goto fail;
+        }
 #if defined(CONFIG_WIREGUARD_x25519_IMPLEMENTATION_DEFAULT)
         ESP_LOGI(TAG, "X25519: default");
 #elif defined(CONFIG_WIREGUARD_x25519_IMPLEMENTATION_NACL)
@@ -89,7 +92,7 @@ static esp_err_t esp_wireguard_peer_init(const wireguard_config_t *config, struc
 #endif
         res = mbedtls_base64_decode(preshared_key_decoded, WG_KEY_LEN, &len, (unsigned char *)config->preshared_key, WG_B64_KEY_LEN);
         if (res != 0 || len != WG_KEY_LEN) {
-            err = ESP_FAIL;
+            err = ESP_ERR_INVALID_ARG;
             ESP_LOGE(TAG, "base64_decode: %i", res);
             if (len != WG_KEY_LEN) {
                 ESP_LOGE(TAG, "invalid decoded length, len: %u, should be %u", len, WG_KEY_LEN);
@@ -148,7 +151,7 @@ static esp_err_t esp_wireguard_peer_init(const wireguard_config_t *config, struc
     peer->keep_alive = config->persistent_keepalive;
     err = ESP_OK;
 fail:
-    freeaddrinfo(res);
+    if (res) freeaddrinfo(res);
     return err;
 }
 
@@ -243,49 +246,57 @@ esp_err_t esp_wireguard_init(wireguard_config_t *config, wireguard_ctx_t *ctx)
     }
     ctx->config = config;
     ctx->netif = NULL;
-    ctx->netif_default = netif_default;
+    ctx->netif_default = NULL; // captured during registration on the TCP/IP thread
 
     err = ESP_OK;
 fail:
     return err;
 }
 
+esp_err_t esp_wireguard_prepare_peer(wireguard_ctx_t *ctx)
+{
+    if (!ctx || ctx->netif) return ESP_ERR_INVALID_ARG;
+
+    /* DNS may block or fail on a new WAN. Do not register the static netif
+     * before we have a usable peer, or a retry might register it twice. */
+    esp_err_t err = esp_wireguard_peer_init(ctx->config, &peer);
+    if (err != ESP_OK) return err;
+    return ip_addr_isany(&peer.endpoint_ip) ? ESP_ERR_INVALID_ARG : ESP_OK;
+}
+
 esp_err_t esp_wireguard_connect(wireguard_ctx_t *ctx)
+{
+    if (!ctx) return ESP_ERR_INVALID_ARG;
+    if (!ctx->netif) {
+        esp_err_t err = esp_wireguard_prepare_peer(ctx);
+        if (err != ESP_OK) return err;
+    }
+    return esp_wireguard_connect_prepared(ctx);
+}
+
+esp_err_t esp_wireguard_connect_prepared(wireguard_ctx_t *ctx)
 {
     esp_err_t err = ESP_FAIL;
     err_t lwip_err = -1;
 
-    if (!ctx) {
-        err = ESP_ERR_INVALID_ARG;
-        goto fail;
-    }
-
+    if (!ctx) return ESP_ERR_INVALID_ARG;
     if (ctx->netif == NULL) {
         err = esp_wireguard_netif_create(ctx->config);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_wireguard_netif_create: %s", esp_err_to_name(err));
             goto fail;
         }
-
-        /* Initialize the first WireGuard peer structure */
-        err = esp_wireguard_peer_init(ctx->config, &peer);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "esp_wireguard_peer_init: %s", esp_err_to_name(err));
-            goto fail;
-        }
-
-        /* Register the new WireGuard peer with the network interface */
+        /* Publish ownership immediately so vpn_connect can unwind every
+         * failure after netif_add, including a rejected public key. */
+        ctx->netif = wg_netif;
+        ctx->netif_default = netif_default;
+        wireguard_peer_index = WIREGUARDIF_INVALID_INDEX;
         lwip_err = wireguardif_add_peer(wg_netif, &peer, &wireguard_peer_index);
         if (lwip_err != ERR_OK || wireguard_peer_index == WIREGUARDIF_INVALID_INDEX) {
             ESP_LOGE(TAG, "wireguardif_add_peer: %i", lwip_err);
-            goto fail;
-        }
-        if (ip_addr_isany(&peer.endpoint_ip)) {
             err = ESP_FAIL;
             goto fail;
         }
-        ctx->netif = wg_netif;
-        ctx->netif_default = netif_default;
     }
 
     ESP_LOGI(TAG, "Connecting to %s:%i", ctx->config->endpoint, ctx->config->port);
@@ -318,7 +329,7 @@ esp_err_t esp_wireguard_disconnect(wireguard_ctx_t *ctx)
     esp_err_t err;
     err_t lwip_err;
 
-    if (!ctx) {
+    if (!ctx || !ctx->netif) {
         err = ESP_ERR_INVALID_ARG;
         goto fail;
     }
@@ -330,14 +341,16 @@ esp_err_t esp_wireguard_disconnect(wireguard_ctx_t *ctx)
     netif_set_ipaddr(ctx->netif, IP4_ADDR_ANY4);
     ctx->netif->state = device;
 
-    lwip_err = wireguardif_disconnect(ctx->netif, wireguard_peer_index);
-    if (lwip_err != ERR_OK) {
-        ESP_LOGW(TAG, "wireguardif_disconnect: peer_index: %" PRIu8 " err: %i", wireguard_peer_index, lwip_err);
-    }
+    if (wireguard_peer_index != WIREGUARDIF_INVALID_INDEX) {
+        lwip_err = wireguardif_disconnect(ctx->netif, wireguard_peer_index);
+        if (lwip_err != ERR_OK) {
+            ESP_LOGW(TAG, "wireguardif_disconnect: peer_index: %" PRIu8 " err: %i", wireguard_peer_index, lwip_err);
+        }
 
-    lwip_err = wireguardif_remove_peer(ctx->netif, wireguard_peer_index);
-    if (lwip_err != ERR_OK) {
-        ESP_LOGW(TAG, "wireguardif_remove_peer: peer_index: %" PRIu8 " err: %i", wireguard_peer_index, lwip_err);
+        lwip_err = wireguardif_remove_peer(ctx->netif, wireguard_peer_index);
+        if (lwip_err != ERR_OK) {
+            ESP_LOGW(TAG, "wireguardif_remove_peer: peer_index: %" PRIu8 " err: %i", wireguard_peer_index, lwip_err);
+        }
     }
 
     wireguard_peer_index = WIREGUARDIF_INVALID_INDEX;

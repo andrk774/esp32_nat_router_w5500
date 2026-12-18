@@ -153,3 +153,31 @@ static inline bool policy_accept(policy_slot_t *slot, policy_time_t now, bool do
     if (policy_over_quota(p, 1)) slot->urgent = true;
     return true;
 }
+
+typedef struct {
+    policy_bucket_t background[2];
+    uint64_t last_us;
+} policy_priority_t;
+
+// Shape background traffic in each direction for two seconds after an
+// admitted priority frame. A rejected packet should spend neither quota
+// nor shared bandwidth. Retain checkpoint requests on a quota denial.
+static inline bool policy_admit(policy_slot_t *slot, policy_time_t now, bool download,
+                                uint16_t bytes, uint64_t now_us, policy_priority_t *p,
+                                uint32_t rate, bool priority)
+{
+    if (!rate) return !slot || policy_accept(slot,now,download,bytes,now_us);
+    policy_slot_t next;
+    if (slot) {
+        next = *slot;
+        if (!policy_accept(&next,now,download,bytes,now_us)) {
+            *slot = next;
+            return false;
+        }
+    }
+    if (priority) p->last_us = now_us;
+    else if (p->last_us && now_us - p->last_us <= 2000000 &&
+             !policy_take(&p->background[download],rate,bytes,now_us)) return false;
+    if (slot) *slot = next;
+    return true;
+}

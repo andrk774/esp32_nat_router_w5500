@@ -62,3 +62,18 @@ esp_err_t usb_modem_restart(void);
 #ifdef __cplusplus
 }
 #endif
+
+#if CONFIG_ROUTER_UNIVERSAL
+#include "modem27.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+void usb_modem_power_hook(esp_err_t (*power)(bool on));
+bool usb_modem_radio(modem27_radio_t *radio);
+esp_err_t usb_modem_sms(unsigned session, unsigned index, unsigned last, modem27_message_t *message);
+esp_err_t usb_modem_balance(unsigned session, unsigned preset, modem27_message_t *message);
+esp_err_t usb_modem_band(unsigned session, int band);
+#ifdef __cplusplus
+}
+#endif
+#endif

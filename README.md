@@ -1,23 +1,23 @@
 # <img src="docs/logo.svg" width="42" alt=""> RouterBox S3
 
-**[Руководство 2.6 на русском](ROUTER_2_6_RU.md) · [English guide](ROUTER_2_6_EN.md)**
+**[Руководство 2.7 на русском](ROUTER_2_7_RU.md) · [English guide](ROUTER_2_7_EN.md)**
 
 [Открыть демо](https://andrk774.github.io/esp32_nat_router_w5500/) ·
 [Прошить через USB](https://andrk774.github.io/esp32_nat_router_w5500/install/) ·
 [Скачать прошивку](https://github.com/andrk774/esp32_nat_router_w5500/releases) ·
-[Схема подключения](docs/wiring.svg) · [USB-модемы](ROUTER_2_6_RU.md#usb)
+[Схема подключения](docs/wiring.svg) · [USB-модемы](ROUTER_2_7_RU.md#usb)
 
 RouterBox S3 раздаёт интернет по Wi-Fi 2,4 ГГц. В панели можно выбрать
 Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем в режиме PPP, RNDIS
 или CDC-ECM. Для Ethernet можно включить резерв через модем.
 
-**2.6.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
+**2.7.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
 с ESP32-S3R8, **16 МБ flash, 8 МБ octal PSRAM и W5500**.
 Это кандидат в релиз. Проверка на физической плате ещё предстоит.
 
 1. [Откройте демо](https://andrk774.github.io/esp32_nat_router_w5500/)
    с тестовыми данными. Демо и установщик также можно
-   [запустить локально](ROUTER_2_6_RU.md#site) из архива сайта.
+   [запустить локально](ROUTER_2_7_RU.md#site) из архива сайта.
 2. Для установки сохраните настройки, отсоедините модем и откройте установщик
    на компьютере в Chrome или Edge. Для сборки из исходников выполните
    `pio run -e esp32-s3-router -t upload`.
@@ -26,17 +26,36 @@ Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем �
    После перезагрузки подключитесь к новой сети и **подтвердите настройки
    в течение 180 секунд**. Иначе роутер вернётся к предыдущим параметрам.
 
-В версии 2.6 панель показывает качество каждого канала, события потери связи,
-температуру чипа и расход трафика. Можно выбирать источник интернета по качеству,
-подобрать канал Wi-Fi, включить уведомления Telegram, задать время перезагрузки
-и проверить наличие обновлений. [Подробности форка](README_RU.md) ·
-[Предыдущая версия 2.5](ROUTER_2_5_RU.md)
+## Новое в 2.7
 
-**English** · The [universal firmware](ROUTER_2_6_EN.md) for Waveshare ESP32-S3
+В универсальной сборке войдите с паролем администратора и откройте
+[«Ещё»](ROUTER_2_7_RU.md#tools).
+В «Моей сети» можно выбрать приоритетное устройство на карте, переключиться
+между Ethernet и резервным модемом, посмотреть календарь трафика и оценить,
+на сколько дней хватит пакета 4G. При желании включите остановку мобильного
+интернета по лимиту. В демо команды роутеру отключены.
+
+| Задача | Где настроить |
+|---|---|
+| Загрузить профили WireGuard или AmneziaWG, выбрать клиентов по MAC, сохранить сети для поездки | [Профили VPN и Wi-Fi](docs/27/routes.md) |
+| Подобрать APN, прочитать SMS или запросить баланс при наличии отдельного AT-порта | [USB-модем и SIM](docs/27/modem.md) |
+| Получать уведомления и разрешить управление в личном чате | [Telegram](docs/27/telegram.md) |
+| Настроить DNS-over-HTTPS, фильтр по возрасту, DuckDNS и Wake-on-LAN | [DNS и локальная сеть](docs/27/network.md) |
+| Подключить часы, монитор питания USB, ИБП, microSD, экран или кнопки | [Оборудование](docs/27/hardware.md) |
+| Установить обновление с GitHub, настроить проверку подписи или восстановить параметры до OTA | [Обновление прошивки](docs/27/update.md) |
+
+В панели также доступны выбор канала по качеству, журнал сбоев, графики
+нагрузки, поиск свободного канала Wi-Fi и перезагрузка по расписанию.
+[О форке](README_RU.md) · [Проверка на плате](ROUTER_2_7_RU.md#check) ·
+[Руководство 2.6](ROUTER_2_6_RU.md) · [Руководство 2.5](ROUTER_2_5_RU.md)
+
+**English** · The [universal firmware](ROUTER_2_7_EN.md) for Waveshare ESP32-S3
 boards with a W5500 supports Ethernet, Wi-Fi and USB modems.
 [Try the simulator](https://andrk774.github.io/esp32_nat_router_w5500/),
 [install via USB](https://andrk774.github.io/esp32_nat_router_w5500/install/)
-or [run both locally](ROUTER_2_6_EN.md#site).
+or [run both locally](ROUTER_2_7_EN.md#site).
+Sign in as an administrator to open [Tools](ROUTER_2_7_EN.md#tools).
+This release candidate still needs [hardware testing](ROUTER_2_7_EN.md#check).
 The original upstream README below covers different firmware.
 
 ## Как выглядит панель
@@ -44,6 +63,10 @@ The original upstream README below covers different firmware.
 На компьютере видны активное подключение, скорость передачи данных,
 загрузка процессора и расход памяти. Скриншоты сделаны в браузере
 с тестовыми данными. Нажмите на изображение, чтобы увеличить его.
+
+[![Инструменты администратора в разделе «Ещё» версии 2.7](docs/screenshots/desktop-tools.png)](docs/screenshots/desktop-tools.png)
+
+Ниже сохранены примеры панели 2.6.
 
 [![Обзор сети на компьютере с графиками трафика, загрузки процессора и памяти](docs/screenshots/desktop-overview.png)](docs/screenshots/desktop-overview.png)
 
@@ -64,7 +87,7 @@ The original upstream README below covers different firmware.
 ## Подробный запуск ESP32-S3 с W5500 из исходников
 
 Ниже приведены команды для отдельных сборок и распиновка Waveshare.
-Для универсальной сборки см. [инструкцию 2.6](ROUTER_2_6_RU.md).
+Для универсальной сборки см. [инструкцию 2.7](ROUTER_2_7_RU.md).
 В конце страницы сохранён исходный README проекта
 [martin-ger/esp32_nat_router](https://github.com/martin-ger/esp32_nat_router).
 Его установщик, бинарники и команды предназначены для исходного проекта.
@@ -334,8 +357,10 @@ pio run -e esp32-s3-eth-w5500 -t upload --upload-port COM5
 `pull --ff-only` обновляет ветку без автоматического слияния расходящейся истории.
 Обычная загрузка не предназначена для сброса NVS, но смена разметки flash
 может нарушить сохранённые данные. Не выполняйте полное стирание для каждого обновления.
-Если обновляетесь через OTA, используйте `firmware.bin` **своего окружения**;
-OTA не заменяет полноценную прошивку при смене таблицы разделов.
+При обновлении отдельных сборок через OTA используйте `firmware.bin`
+**своего окружения**. Для универсальной сборки см. [порядок OTA и требования
+к подписи](ROUTER_2_7_RU.md#backup). При смене таблицы разделов нужна
+полная запись по кабелю.
 
 | Проблема | Проверка |
 |---|---|
@@ -362,10 +387,9 @@ pio run -e esp32-s3-eth-w5500 -t clean
 
 ### Что проверено
 
-По зафиксированному статусу проекта W5500/DHCP/NAT, PSRAM и LED проверялись
-на целевой плате. USB-модемы и Wi-Fi uplink аппаратно не проверены; VPN проверялся
-на компьютере. Этот раздел документирует существующие настройки и команды,
-а не сообщает о новой аппаратной проверке.
+В более ранней сборке `esp32-s3-eth-w5500` на плате проверялись W5500,
+DHCP, NAT, PSRAM и светодиод. VPN проверялся на компьютере. Аппаратная
+проверка универсальной 2.7, USB-модемов и внешнего Wi-Fi ещё предстоит.
 
 ---
 
@@ -385,13 +409,19 @@ PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_
 
 ## What this adds
 
-- **Universal 2.6.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
+- **Universal 2.7.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
   [the bilingual dashboard](http://192.168.4.1/router) to choose the uplink,
   configure Ethernet to 4G failover, check connectivity and manage client limits.
   Guest mode temporarily replaces the home AP for one device. This candidate
-  still needs board testing. See the [installation guide](ROUTER_2_6_EN.md),
-  [wiring diagram](docs/wiring.svg) and [modem profiles](ROUTER_2_6_EN.md#usb).
+  still needs board testing. See the [installation guide](ROUTER_2_7_EN.md),
+  [wiring diagram](docs/wiring.svg) and [modem profiles](ROUTER_2_7_EN.md#usb).
 
+- The **[Tools](ROUTER_2_7_EN.md#tools)** tab in 2.7 includes a client map, traffic
+  calendar, optional mobile cutoff, [VPN and Wi-Fi profiles](docs/27/routes.md),
+  [modem controls](docs/27/modem.md), [Telegram control](docs/27/telegram.md),
+  [DNS and LAN tools](docs/27/network.md), [accessories](docs/27/hardware.md)
+  and [GitHub OTA](docs/27/update.md). The [2.6 guide](ROUTER_2_6_EN.md)
+  remains available.
 - **Ethernet uplink via WIZnet W5500 (SPI)** for chips without an RMII EMAC (ESP32-S3 and others).
   Uses the ESP-IDF 5.x driver API and gives the W5500 the chip's own MAC address.
 - **USB 4G modem uplink** on the ESP32-S3 USB OTG port, in two modes:
@@ -422,8 +452,9 @@ PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_
 pio run -e esp32-s3-eth-w5500 -t upload
 ```
 
-The five single-uplink builds use a fixed source. The universal and modem builds
-use UART0 (IO43/IO44) for the console so that native USB can host a modem.
+The five single-uplink builds use a fixed source. The **Tools** tab requires
+the universal build. The universal and modem builds use UART0 (IO43/IO44)
+for the console so that native USB can host a modem.
 
 Run `./tests/run.sh` on a host with a C11 compiler to check captive DNS, IPv4
 settings, Wi-Fi credential handling, simulated NVS writes, uplink selection

@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = "esp32-s3-router"
 BUILD = ROOT / ".pio/build" / PROFILE
 INSTALLER = ROOT / "web/installer"
+FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update")
+SCRIPTS = [ROOT / "web/features" / f"{name}.js" for name in FEATURES]
 PARTS = {
     "bootloader.bin": ("bootloader", 0),
     "partitions.bin": ("partition-table", 0x8000),
@@ -83,10 +85,10 @@ def checked_images(version):
             require(any(s.startswith(key + ": ") and s.endswith(" (valid)") for s in info),
                     f"Invalid {key} in {name}")
     web = ROOT / "components/http_server"
-    assets = [web / "pages/router.html"]
+    assets = [web / "pages/router.html", *SCRIPTS]
     assets.extend(web / "pwa" / name for name in ("router.webmanifest", "router-sw.js", "icon-192.png", "icon-512.png"))
     for asset in assets:
-        require(asset.read_bytes() in images["firmware.bin"], f"Embedded {asset.name} is stale")
+        require(asset.stat().st_size and asset.read_bytes() in images["firmware.bin"], f"Embedded {asset.name} is stale")
     return images
 
 
@@ -122,6 +124,9 @@ def install_site(site, images, version, qr_license):
     require({p.name for p in site.iterdir()} == demo and
             all(p.is_file() and not p.is_symlink() for p in site.iterdir()),
             "Use a fresh directory containing only the output of tools/demo.cjs")
+    page = (site / "index.html").read_bytes()
+    for script in SCRIPTS:
+        require(script.read_bytes() in page, f"Demo is missing the current {script.name}")
     install = site / "install"
     vendor = INSTALLER / "node_modules/esp-web-tools"
     require((vendor / "dist/web/install-button.js").is_file(),
@@ -172,12 +177,17 @@ def package(output, site, tag):
     qr = (ROOT / "components/http_server/qr/qrcodegen.c").read_bytes()
     files = {**images, "QR-LICENSE.txt": qr.split(b"*/", 1)[0] + b"*/\n"}
     major, minor, _ = version.split(".")
+    for name in FEATURES:
+        if name == "system":  # System settings live in the main guide.
+            continue
+        path = f"docs/{major}{minor}/{name}.md"
+        files[path] = (ROOT / path).read_bytes()
     for language in ("RU", "EN"):
         guide = ROOT / f"ROUTER_{major}_{minor}_{language}.md"
         source = f"https://github.com/andrk774/esp32_nat_router_w5500/blob/v{version}/"
         def guide_link(match):
             dest = match.group(1)
-            if dest == "docs/wiring.svg" or dest.startswith(f"ROUTER_{major}_{minor}_"):
+            if dest in files or dest == "docs/wiring.svg" or dest.startswith(f"ROUTER_{major}_{minor}_"):
                 return match.group()
             return f"]({source}{dest})"
 

@@ -90,6 +90,14 @@ static const usb_modem_id_t s_modem_id_list[] = {
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x1E0E, 0x9205}, 2, -1, "SIMCom SIM7080G"},
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x2CB7, 0x0D01}, 2, 6,  "Fibocom LE270-CN"},
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x2C7C, 0x6001}, 4, -1, "Quectel EC600N-CN"},
+#if CONFIG_ROUTER_UNIVERSAL
+    /* EC25 composite layouts have a vendor-specific modem port #3, AT on
+     * #2. Keep the single-port profile below for other configurations. */
+    {.match_id = {.match_flags = USB_DEVICE_ID_MATCH_VID_PID | USB_DEVICE_ID_MATCH_INT_NUMBER |
+                                 USB_DEVICE_ID_MATCH_INT_CLASS,
+                  .idVendor = 0x2C7C, .idProduct = 0x0125,
+                  .bInterfaceClass = 0xff, .bInterfaceNumber = 3}, 3, 2, "Quectel EC20 / EC25 (dual)"},
+#endif
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x2C7C, 0x0125}, 2, -1, "Quectel EC20 / EC25"},
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x19D1, 0x1003}, 2, -1, "YUGE YM310 X09"},
     {.match_id = {USB_DEVICE_ID_MATCH_VID_PID, 0x19D1, 0x0001}, 2, -1, "Luat Air780E"},
@@ -99,16 +107,28 @@ static const usb_modem_id_t s_modem_id_list[] = {
 /* Avoid polling a shared PPP data port. Recheck the profile on every plug
  * because a replacement modem can expose different interfaces. */
 static atomic_bool s_has_at_port;
+#if CONFIG_ROUTER_UNIVERSAL
+#include "modem27_at.h"
+#endif
 
 static void modem_port_event(usbh_cdc_device_event_t event, usbh_cdc_device_event_data_t *data,
                              void *arg)
 {
     if (event == CDC_HOST_DEVICE_EVENT_DISCONNECTED) {
+#if CONFIG_ROUTER_UNIVERSAL
+        modem27_detach(data->dev_gone.dev_addr);
+#else
         s_has_at_port = false;
+#endif
     } else if (event == CDC_HOST_DEVICE_EVENT_CONNECTED) {
         for (const usb_modem_id_t *id = s_modem_id_list; id->match_id.match_flags; ++id) {
-            if (usbh_match_device(data->new_dev.device_desc, &id->match_id)) {
+            if (usbh_match_device(data->new_dev.device_desc, &id->match_id) &&
+                usbh_match_interface_in_configuration(data->new_dev.active_config_desc, &id->match_id, NULL)) {
+#if CONFIG_ROUTER_UNIVERSAL
+                modem27_attach(data, id);
+#else
                 s_has_at_port = id->at_itf_num >= 0;
+#endif
                 break;
             }
         }
@@ -130,6 +150,15 @@ static esp_err_t create_ppp_modem(void)
         modem_cfg.pdp.type = "IP";
         modem_cfg.pdp.apn = s_apn;
     }
+#if CONFIG_ROUTER_UNIVERSAL
+    // Keep modem_at's dial-up parser isolated from unsolicited replies.
+    static usb_modem_id_t dial_ids[sizeof(s_modem_id_list) / sizeof(*s_modem_id_list)];
+    memcpy(dial_ids, s_modem_id_list, sizeof(dial_ids));
+    for (usb_modem_id_t *id = dial_ids; id->match_id.match_flags; ++id) id->at_itf_num = -1;
+    modem_cfg.modem_id_list = dial_ids;
+    static StaticSemaphore_t serial_storage;
+    s_serial = xSemaphoreCreateMutexStatic(&serial_storage);
+#endif
     if (usbh_cdc_register_dev_event_cb(ESP_USB_DEVICE_MATCH_ID_ANY, modem_port_event, NULL) != ESP_OK) {
         ESP_LOGW(TAG, "modem telemetry unavailable");
     }
@@ -234,6 +263,9 @@ void usb_modem_info(char *operator_name, size_t op_len, int *rssi_dbm, char *net
     if (rssi_dbm) *rssi_dbm = -999;
     if (s_mode != MODE_PPP || !s_control || xSemaphoreTake(s_control, 0) != pdTRUE) return;
 
+#if CONFIG_ROUTER_UNIVERSAL
+    modem27_read(operator_name, op_len, rssi_dbm, network, net_len);
+#else
     at_handle_t at = s_has_at_port && esp_netif_is_netif_up(s_netif) ? usbh_modem_get_atparser() : NULL;
     if (at) {
         esp_modem_at_csq_t csq = { .rssi = 99 };
@@ -244,6 +276,7 @@ void usb_modem_info(char *operator_name, size_t op_len, int *rssi_dbm, char *net
             modem_parse_cops(reply, operator_name, op_len, network, net_len);
         }
     }
+#endif
     xSemaphoreGive(s_control);
 }
 
@@ -256,13 +289,24 @@ esp_err_t usb_modem_restart(void)
      * a failed initial PPP dial, while keeping the router's netif alive. */
     esp_err_t err = usb_host_lib_set_root_port_power(false);
     if (err == ESP_OK) {
+#if CONFIG_ROUTER_UNIVERSAL
+        modem_power_fn power = atomic_load(&s_power);
+        esp_err_t off_err = power ? power(false) : ESP_OK;
+#endif
         vTaskDelay(pdMS_TO_TICKS(2000));
+#if CONFIG_ROUTER_UNIVERSAL
+        esp_err_t power_err = power ? power(true) : ESP_OK;
+        if (power_err == ESP_OK) power_err = off_err;
+#endif
         /* A slow disconnect can leave the controller in recovery briefly. */
         for (int i = 0; i < 5; ++i) {
             if (i) vTaskDelay(pdMS_TO_TICKS(200));
             err = usb_host_lib_set_root_port_power(true);
             if (err != ESP_ERR_INVALID_STATE) break;
         }
+#if CONFIG_ROUTER_UNIVERSAL
+        if (err == ESP_OK && power_err != ESP_OK) err = power_err;
+#endif
     }
     xSemaphoreGive(s_control);
     return err;

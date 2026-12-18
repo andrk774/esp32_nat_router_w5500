@@ -1,5 +1,7 @@
 /* All outbound HTTPS runs on a separate task. Do not log bot URLs, tokens,
  * responses or chat IDs. Credentials never leave the configured endpoint. */
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +16,8 @@
 #include "cJSON.h"
 #include "wifi_config.h"
 #include "rb_online.h"
+#include "rb27.h"
+#include "rb27_telegram.h"
 #include "rb_release.h"
 #include "web_password.h"
 
@@ -23,7 +27,7 @@
 #define RESPONSE_LIMIT (80u * 1024)
 #define RETRY_US (60LL * 1000000)
 
-typedef struct { char *text; size_t length; bool overflow; } response_t;
+typedef struct { char *text; size_t length, limit; bool overflow, failed; } response_t;
 typedef struct { char text[256]; } message_t;
 typedef struct {
     char tag[32];
@@ -43,13 +47,14 @@ static esp_err_t receive(esp_http_client_event_t *event)
     response_t *r = event->user_data;
     if (!r || event->event_id != HTTP_EVENT_ON_DATA || event->data_len <= 0) return ESP_OK;
     size_t n = event->data_len;
-    if (r->overflow || n > RESPONSE_LIMIT - r->length) {
+    if (r->failed) return ESP_ERR_NO_MEM;
+    if (r->overflow || n > r->limit - r->length) {
         r->overflow = true;
         return ESP_FAIL;
     }
     char *buf = realloc(r->text, r->length + n + 1);
     if (!buf) {
-        r->overflow = true;
+        r->failed = true;
         return ESP_ERR_NO_MEM;
     }
     memcpy(buf + r->length,event->data,n);
@@ -59,45 +64,98 @@ static esp_err_t receive(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
-static bool exchange(const char *url, const char *post, response_t *response)
+// Only the HTTPS task owns these. Reuse the connection for idle long polls,
+// releasing its TLS buffers before another request or when polling stops.
+static esp_http_client_handle_t poller;
+static response_t incoming;
+
+static void close_poll(void)
 {
+    if (poller) esp_http_client_cleanup(poller);
+    poller = NULL;
+}
+
+static esp_http_client_handle_t open_client(const char *method, response_t *response)
+{
+    char path[160];
+    if (method) snprintf(path,sizeof(path),"/bot%s/%s",cfg->token,method);
     esp_http_client_config_t conf = {
-        .url = url, .user_agent = "RouterBox-S3", .timeout_ms = 10000,
-        .method = post ? HTTP_METHOD_POST : HTTP_METHOD_GET,
+        .url = method ? NULL : RELEASE_API,
+        .host = method ? "api.telegram.org" : NULL,
+        .path = method ? path : NULL, .transport_type = HTTP_TRANSPORT_OVER_SSL,
+        .user_agent = "RouterBox-S3", .timeout_ms = response == &incoming ? 20000 : 10000,
+        .method = method ? HTTP_METHOD_POST : HTTP_METHOD_GET,
         .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true,
         .event_handler = receive, .user_data = response, .buffer_size_tx = 1024
     };
-    esp_http_client_handle_t client = esp_http_client_init(&conf);
+    return esp_http_client_init(&conf);
+}
+
+static bool exchange(esp_http_client_handle_t client, const char *post)
+{
+    if (post && (esp_http_client_set_header(client,"Content-Type","application/json")!=ESP_OK ||
+        esp_http_client_set_post_field(client,post,strlen(post))!=ESP_OK)) return false;
+    return esp_http_client_perform(client)==ESP_OK && esp_http_client_get_status_code(client)==200;
+}
+
+bool rb_online_alerts_enabled(void)
+{
+    return cfg && cfg->telegram && notices && worker;
+}
+
+bool rb_online_telegram_poll(int64_t offset, char **json, size_t *length)
+{
+    static char body[128];
+    snprintf(body,sizeof(body),"{\"offset\":%" PRId64 ",\"limit\":1,\"timeout\":10,"
+             "\"allowed_updates\":[\"message\"]}",offset);
+    incoming = (response_t){.limit=8192};
+    if (!poller) poller = open_client("getUpdates",&incoming);
+    bool ok = poller && exchange(poller,body) && !incoming.failed;
+    if (!ok || incoming.overflow) {
+        close_poll();
+        free(incoming.text);
+        incoming.text = NULL;
+        incoming.length = 0;
+    }
+    *json = incoming.text;
+    *length = incoming.length;
+    incoming.text = NULL;
+    return ok;
+}
+
+static bool one_request(const char *method, const char *post, response_t *response)
+{
+    close_poll();
+    esp_http_client_handle_t client = open_client(method,response);
     if (!client) return false;
-    bool success = true;
-    if (post) success = esp_http_client_set_header(client,"Content-Type","application/json")==ESP_OK &&
-        esp_http_client_set_post_field(client,post,strlen(post))==ESP_OK;
-    success = success && esp_http_client_perform(client)==ESP_OK &&
-        esp_http_client_get_status_code(client)==200;
+    bool ok = exchange(client,post);
     esp_http_client_cleanup(client);
-    return success;
+    return ok;
+}
+
+bool rb_online_telegram_send(const char *json)
+{
+    return one_request("sendMessage",json,NULL);
 }
 
 static bool send_message(const char *message)
 {
-    char url[200];
-    snprintf(url,sizeof(url),"https://api.telegram.org/bot%s/sendMessage",cfg->token);
     cJSON *obj = cJSON_CreateObject();
     if (!obj) return false;
     char *json = NULL;
     if (cJSON_AddStringToObject(obj,"chat_id",cfg->chat) &&
         cJSON_AddStringToObject(obj,"text",message)) json = cJSON_PrintUnformatted(obj);
     cJSON_Delete(obj);
-    bool ok = json && exchange(url,json,NULL);
+    bool ok = json && rb_online_telegram_send(json);
     cJSON_free(json);
     return ok;
 }
 
 static void check_releases(void)
 {
-    response_t r = {0};
+    response_t r = {.limit=RESPONSE_LIMIT};
     update_t result = {.failed = true};
-    if (exchange(RELEASE_API,NULL,&r) && !r.overflow && r.text) {
+    if (one_request(NULL,NULL,&r) && !r.overflow && !r.failed && r.text) {
         cJSON *list = cJSON_ParseWithOpts(r.text,NULL,true);
         if (cJSON_IsArray(list)) {
             const char *tag = rb_release_tag(list);
@@ -120,10 +178,10 @@ static void check_releases(void)
 static void online_task(void *arg)
 {
     message_t pending = {0};
-    int64_t retry_at = 0;
+    int64_t retry_at = 0, poll_at = 0;
     unsigned attempts = 0;
     for (;;) {
-        bool ready = ap_connect && time(NULL)>=1704067200;
+        bool ready = rb27_outbound_allowed() && time(NULL)>=1704067200;
         portENTER_CRITICAL(&status_lock);
         bool check = update.busy;
         portEXIT_CRITICAL(&status_lock);
@@ -146,13 +204,20 @@ static void online_task(void *arg)
             }
             retry_at = esp_timer_get_time() + (ok ? 1500000 : RETRY_US);
         }
-        ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(3000));
+        bool active = ready && rb_online_alerts_enabled() && rb_internet_ready() && rb27_telegram_active();
+        if (active && esp_timer_get_time() >= poll_at) {
+            bool ok = rb27_telegram_poll();
+            if (!ok) close_poll();
+            poll_at = esp_timer_get_time() + (ok ? 1000000 : RETRY_US);
+        } else if (!active) close_poll();
+        ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(active ? 1000 : 3000));
     }
 }
 
 void rb_online_start(const rb_options_t *options)
 {
     cfg = options;
+    if (!rb27_mini() && !rb27_safe_mode()) rb27_telegram_init();
     if (cfg->telegram && is_web_password_set()) {
         notices = xQueueCreate(12,sizeof(message_t));
         atomic_store(&delivery, notices ? WAITING : FAILED);
@@ -180,7 +245,7 @@ void rb_notice(const char *message)
 esp_err_t rb_check_updates(void)
 {
     int64_t now = esp_timer_get_time();
-    if (!worker || !ap_connect || time(NULL)<1704067200 || now-last_check<RETRY_US)
+    if (!worker || !rb27_outbound_allowed() || time(NULL)<1704067200 || now-last_check<RETRY_US)
         return ESP_ERR_INVALID_STATE;
     portENTER_CRITICAL(&status_lock);
     bool busy = update.busy;

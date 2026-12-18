@@ -18,6 +18,8 @@
 #include "ping/ping_sock.h"
 #include "lwip/sockets.h"
 #include "lwip/pbuf.h"
+#include "lwip/netif.h"
+#include "esp_netif_net_stack.h"
 #include "router_runtime.h"
 #include "vpn_config.h"
 #include "cJSON.h"
@@ -31,6 +33,8 @@
 #include "rb27.h"
 #include "rb27_rules.h"
 #include "rb27_modem.h"
+#include "rb27_modem_ppp.h"
+#include "rb28_rules.h"
 #include "rb27_routes.h"
 
 #define TAG "wan"
@@ -64,6 +68,8 @@ typedef struct {
     unsigned generation;
     uint32_t dns;
     int dns_ok, internet, latency;
+    uint32_t tested_dns;
+    bool active;
 } probe_job_t;
 static probe_job_t jobs[2];
 static atomic_int selected_mode;
@@ -83,7 +89,7 @@ typedef struct {
 typedef struct {
     network_t networks[SCAN_NETWORKS];
     unsigned count, channel;
-    bool busy, error;
+    bool busy, error, crowded;
 } scan_t;
 typedef struct {
     point_t history[POINTS];
@@ -253,11 +259,13 @@ static int dns_check(const probe_job_t *job)
     struct timeval tv={.tv_usec=800000};
     struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons(53),.sin_addr.s_addr=job->dns};
     uint8_t reply[512];
+    ssize_t received;
     bool ok=setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv))==0 &&
         connect(fd,(struct sockaddr *)&addr,sizeof(addr))==0 &&
         send(fd,query,sizeof(query),0)==sizeof(query) &&
-        recv(fd,reply,sizeof(reply),0)>=12 && !memcmp(query,reply,2) &&
-        (reply[2]&0x80) && !(reply[3]&15) && (reply[6] || reply[7]);
+        (received=recv(fd,reply,sizeof(reply),0))>0 &&
+        dns_reply_matches(reply,received,dns_read16(query),query,sizeof(query)) &&
+        !(reply[2]&2) && !(reply[3]&15) && (reply[6] || reply[7]);
     close(fd);
     return ok;
 }
@@ -322,6 +330,17 @@ static void diagnose(probe_job_t *job)
 {
     if (!job->netif) return;
     job->dns_ok=dns_check(job);
+    if (job->active && job->dns_ok==0) {
+        probe_job_t test=*job;
+        for (unsigned i=0;i<3;i++) {
+            test.dns=rb28_dns_candidate(job->dns,i);
+            if (!test.dns) break;
+            if (test.dns!=job->dns && dns_check(&test)==1) {
+                job->tested_dns=test.dns;
+                break;
+            }
+        }
+    }
     job->internet=internet_check(job,inet_addr("1.1.1.1"));
     if (job->internet==0) job->internet=internet_check(job,inet_addr("8.8.8.8"));
 }
@@ -332,7 +351,9 @@ static void accept_probes(void)
         link_t *l=&links[i];
         const probe_job_t *job=&jobs[i];
         if (!job->netif || l->generation!=job->generation) continue;
-        l->dns_ok=job->dns_ok;
+        bool active=job->active && l->netif==ethNetif;
+        bool fallback=active && job->dns_ok>=0 && rb28_rules_dns(l->dns,job->tested_dns);
+        l->dns_ok=fallback ? 1 : job->dns_ok;
         l->internet=job->internet;
         if (l->internet>=0) record_probe(&l->probes,l->internet==1);
         quality_probe(&l->history,l->internet,l->dns_ok,job->latency);
@@ -381,6 +402,7 @@ static void publish_status(int index, const link_quality_t quality[2], bool tick
     link_t *l=index>=0 ? &links[index] : NULL;
     uint64_t rx=get_sta_bytes_received(),tx=get_sta_bytes_sent();
     wan_mode_t mode=atomic_load(&selected_mode);
+    uint32_t resolver=l ? rb28_dns_effective(l->dns) : 0;
     portENTER_CRITICAL(&stats_lock);
     snapshot.mode=mode;
     memcpy(snapshot.quality,quality,sizeof(snapshot.quality));
@@ -389,7 +411,7 @@ static void publish_status(int index, const link_quality_t quality[2], bool tick
             snapshot.quality[i].packet_loss=packet_loss(&links[i].pings);
     snapshot.ip=l?l->info.ip.addr:0;
     snapshot.gateway=l?l->info.gw.addr:0;
-    snapshot.dns=l?l->dns:0;
+    snapshot.dns=resolver;
     snapshot.gateway_ok=l && l->ping_generation==l->generation ? atomic_load(&l->gateway_ok) : -1;
     snapshot.dns_ok=l?l->dns_ok:-1;
     snapshot.internet=l?l->internet:-1;
@@ -416,6 +438,10 @@ static esp_err_t read_scan(scan_t *scan)
 {
     uint16_t count=0;
     channel_load_t load={0};
+    uint8_t current=0;
+    wifi_second_chan_t secondary;
+    esp_wifi_get_channel(&current,&secondary);
+    uint32_t cost=0;
     esp_err_t err=esp_wifi_scan_get_ap_num(&count);
     if (err!=ESP_OK) return err;
     /* Score every result but keep only the strongest few for the dashboard.
@@ -425,8 +451,12 @@ static esp_err_t read_scan(scan_t *scan)
         err=esp_wifi_scan_get_ap_record(&ap);
         if (err!=ESP_OK) return err;
         channel_observe(&load,ap.primary,ap.rssi);
-        if (ap.second==WIFI_SECOND_CHAN_ABOVE) channel_observe(&load,ap.primary+4,ap.rssi);
-        if (ap.second==WIFI_SECOND_CHAN_BELOW) channel_observe(&load,ap.primary-4,ap.rssi);
+        cost+=rb28_overlap(current,ap.primary,ap.rssi);
+        if (ap.second==WIFI_SECOND_CHAN_ABOVE || ap.second==WIFI_SECOND_CHAN_BELOW) {
+            int adjacent=ap.primary+(ap.second==WIFI_SECOND_CHAN_ABOVE ? 4 : -4);
+            channel_observe(&load,adjacent,ap.rssi);
+            cost+=rb28_overlap(current,adjacent,ap.rssi);
+        }
         unsigned pos=0;
         while (pos<scan->count && scan->networks[pos].rssi>=ap.rssi) ++pos;
         if (pos==SCAN_NETWORKS) continue;
@@ -440,10 +470,8 @@ static esp_err_t read_scan(scan_t *scan)
     wifi_country_t country;
     err=esp_wifi_get_country(&country);
     if (err!=ESP_OK) return err;
-    uint8_t current=0;
-    wifi_second_chan_t secondary;
-    esp_wifi_get_channel(&current,&secondary);
     scan->channel=best_channel(&load,country.schan,country.nchan,current);
+    scan->crowded=scan->channel && rb28_crowded(cost,load.cost[(scan->channel-1)/5]);
     return ESP_OK;
 }
 
@@ -471,6 +499,7 @@ static void scan_channels(void)
         }
         if (temporary && esp_wifi_set_mode(WIFI_MODE_AP)!=ESP_OK) err=ESP_FAIL;
     }
+    rb28_rules_channel(err==ESP_OK && scan.crowded ? scan.channel : 0);
     if (err!=ESP_OK) {
         ESP_LOGW(TAG,"Channel scan failed: %s",esp_err_to_name(err));
         scan=(scan_t){.error=true};
@@ -489,8 +518,10 @@ static void background_task(void *arg)
         xTaskNotifyWait(0,UINT32_MAX,&commands,portMAX_DELAY);
         if (commands&SCAN_WIFI) scan_channels();
         if (commands&DIAGNOSE) {
-            diagnose(&jobs[0]);
-            diagnose(&jobs[1]);
+            for (unsigned i=0;i<2;i++) {
+                if (usb_ready && i==usb_slot && rb27_mobile_blocked()) jobs[i].netif=NULL;
+                else diagnose(&jobs[i]);
+            }
             xTaskNotify(monitor,PROBES_DONE,eSetBits);
         }
         if ((commands&RESTART_MODEM) && !rb_trial_pending() && !rb27_mobile_blocked()) {
@@ -552,7 +583,7 @@ static void monitor_task(void *arg)
         health_t b=rb_smart_enabled()?quality[1].service:links[1].probes;
         next=select_route(next,rb27_preference(),backup,router_profile.mode<WAN_PPP,
             links[0].up && a.failures<3,links[1].up && b.failures<3,
-            rb27_mobile_blocked() && time(NULL)>=1704067200);
+            rb27_roaming_blocked() || (rb27_mobile_blocked() && time(NULL)>=1704067200));
         link_t *l=next>=0?&links[next]:NULL;
         uint32_t ip=l?l->info.ip.addr:0, dns=l?l->dns:0;
         if (next!=active || previous_ip!=ip || previous_dns!=dns) {
@@ -572,7 +603,7 @@ static void monitor_task(void *arg)
             for (int i=0;i<2;i++) {
                 link_t *link=&links[i];
                 jobs[i]=(probe_job_t){.netif=link->up?link->netif:NULL,
-                    .dns=link->dns,.generation=link->generation};
+                    .dns=link->dns,.generation=link->generation,.active=link==l};
                 if (usb_ready && i==usb_slot && rb27_mobile_blocked()) jobs[i].netif=NULL;
                 if (jobs[i].netif) ping_gateway(link);
             }
@@ -582,11 +613,12 @@ static void monitor_task(void *arg)
         }
         if (usb_ready) {
             link_t *modem=&links[usb_slot];
+            rb27_modem_link(modem->up,modem->internet,modem->dns_ok);
             if (rb27_modem_restart_due(sec,modem->up && modem->probes.failures<3,
                     router_profile.watchdog || rb27_industrial(),commands&RESTART_MODEM)) {
                 work|=RESTART_MODEM;
                 modem_at=sec+20;
-            } else if (sec>=modem_at || (commands&DIAGNOSE)) {
+            } else if (sec>=modem_at || rb27_modem_poll_due(sec) || (commands&DIAGNOSE)) {
                 work|=READ_MODEM;
                 modem_at=sec+60;
             }
@@ -597,6 +629,11 @@ static void monitor_task(void *arg)
         TickType_t delay=remaining>0 ? pdMS_TO_TICKS(remaining/1000)+1 : 0;
         xTaskNotifyWait(0,UINT32_MAX,&commands,delay);
     }
+}
+
+static esp_err_t guard_ppp_output(void *ctx)
+{
+    return rb28_guard_ppp(esp_netif_get_netif_impl(ctx));
 }
 
 void router_start(esp_netif_t *primary)
@@ -610,8 +647,12 @@ void router_start(esp_netif_t *primary)
         esp_err_t err=usb_modem_uplink_init(&usb);
         if (err==ESP_OK) err=usb_modem_uplink_start();
         if (err==ESP_OK) {
-            links[usb_slot].netif=usb_modem_uplink_netif();
-            usb_ready=links[usb_slot].netif!=NULL;
+            usb=usb_modem_uplink_netif();
+            if (mode==WAN_PPP) err=esp_netif_tcpip_exec(guard_ppp_output,usb);
+        }
+        if (err==ESP_OK) {
+            links[usb_slot].netif=usb;
+            usb_ready=usb!=NULL;
         } else ESP_LOGE(TAG,"USB modem unavailable: %s",esp_err_to_name(err));
     }
     snapshot.free=heap_caps_get_free_size(MALLOC_CAP_8BIT);
@@ -700,6 +741,25 @@ static void scan_status(cJSON *root, const scan_t *scan)
         cJSON_AddStringToObject(row,"ssid",n->ssid);
         cJSON_AddNumberToObject(row,"channel",n->channel);
         cJSON_AddNumberToObject(row,"rssi",n->rssi);
+    }
+}
+
+void router_wan_public(cJSON *root, bool observer)
+{
+    portENTER_CRITICAL(&stats_lock);
+    int mode=snapshot.mode, gw=snapshot.gateway_ok, dns=snapshot.dns_ok;
+    int net=snapshot.internet, rssi=snapshot.rssi;
+    uint64_t rx=snapshot.rx, tx=snapshot.tx;
+    portEXIT_CRITICAL(&stats_lock);
+    cJSON_AddStringToObject(root,"mode",wan_name(mode));
+    result(root,"gatewayOk",gw);
+    result(root,"dnsOk",dns);
+    result(root,"internet",net);
+    if (observer) {
+        if (rssi==-999) cJSON_AddNullToObject(root,"rssi");
+        else cJSON_AddNumberToObject(root,"rssi",rssi);
+        cJSON_AddNumberToObject(root,"rx",rx);
+        cJSON_AddNumberToObject(root,"tx",tx);
     }
 }
 

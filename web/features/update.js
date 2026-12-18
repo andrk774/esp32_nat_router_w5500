@@ -2,7 +2,7 @@ RB.add('update','Обновление прошивки','Firmware update',(box,{
   box.innerHTML =
     '<div class="row wrapline"><b data-version></b><span data-stage role="status"></span></div>'+
     '<small data-policy></small><small data-fingerprint style="overflow-wrap:anywhere"></small>'+
-    '<label>'+tr('Тег релиза GitHub, например v2.7.0-rc2','GitHub release tag, e.g. v2.7.0-rc2')+
+    '<label>'+tr('Тег релиза GitHub, например v2.8.0-rc2','GitHub release tag, e.g. v2.8.0-rc2')+
     '<input name="tag" autocomplete="off" autocapitalize="off" maxlength="29" spellcheck="false" placeholder="'+
     tr('Последний стабильный релиз','Latest stable release')+'"></label>'+
     '<small>'+tr('Источник — andrk774/esp32_nat_router_w5500. Роутер проверит SHA-256, сохранит настройки и перезапустится. Не отключайте питание.',
@@ -77,4 +77,4 @@ RB.add('update','Обновление прошивки','Firmware update',(box,{
     el('[data-restore]').disabled = demo || data.busy || !data.backup;
     el('[data-enroll]').disabled = demo || data.busy || !open;
   };
-},{version:'2.7.0-rc1',policy:'open',stage:'idle',backup:false});
+},{version:'2.8.0-rc1',policy:'open',stage:'idle',backup:false});

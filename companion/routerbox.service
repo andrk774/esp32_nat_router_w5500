@@ -1,0 +1,24 @@
+[Unit]
+Description=RouterBox S3 Companion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=routerbox
+Group=routerbox
+EnvironmentFile=/etc/routerbox/companion.env
+ExecStart=/opt/routerbox/venv/bin/python -B /opt/routerbox/companion/service.py /var/lib/routerbox/config.toml
+StateDirectory=routerbox
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

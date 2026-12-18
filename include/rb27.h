@@ -5,7 +5,7 @@
 #include "cJSON.h"
 #include "rb_services.h"
 
-#define RB27_MODULES(M) M(system) M(modem) M(telegram) M(network) M(routes) M(hardware) M(update)
+#define RB27_MODULES(M) M(system) M(modem) M(telegram) M(network) M(routes) M(hardware) M(update) M(access) M(rules) M(maintenance)
 #define RB27_DECLARE(m) void rb27_##m##_init(void); \
     void rb27_##m##_status(cJSON *out); \
     esp_err_t rb27_##m##_action(const char *op, const cJSON *in, cJSON *out);
@@ -24,6 +24,7 @@ bool rb27_mobile_blocked(void);
 void rb27_mobile_override(bool enabled);
 void rb27_traffic(int month, uint64_t bytes);
 void rb27_tick(int rssi);
+bool rb28_record_absent(const char *key);
 bool rb27_load_record(const char *key, void *data, size_t size);
 esp_err_t rb27_save_record(const char *key, const void *data, size_t size);
 cJSON *rb27_status(void);
@@ -39,3 +40,21 @@ uint32_t rb27_background_rate(const uint8_t mac[6], bool *priority);
 bool rb27_mini(void);
 bool rb27_industrial(void);
 bool rb27_travel(void);
+
+bool rb27_car(void);
+bool rb27_dacha(void);
+void rb27_dashboard(cJSON *root);
+void rb27_temperature(float celsius, bool valid);
+void rb27_history_checkpoint(void);
+void rb27_history_reset(void);
+void rb27_record_notice(const char *message);
+unsigned rb28_billing_day(void);
+void rb28_maintenance_tick(void);
+bool rb28_testing(void);
+bool rb28_temporary_wifi(void);
+void rb28_reset_plan(void);
+void rb28_set_server(void *handle);
+bool rb28_image_allowed(const uint8_t *data,size_t length);
+bool rb28_update_permitted(bool plain);
+bool rb28_mutation_paused(void);
+bool rb28_signed_only(void);

@@ -14,9 +14,12 @@ static bool admin, trial, writing;
 static int begins,rollbacks,probes;
 static char home_name[33];
 
+bool rb27_roaming_blocked(void){return false;}
+void rb27_dashboard(cJSON *root){ (void)root; }
 bool rb27_restart_pending(void){return false;}
 bool rb27_update_busy(void){return false;}
 bool rb27_safe_mode(void){return false;}
+bool rb28_temporary_wifi(void){return false;}
 bool rb27_mobile_blocked(void){return false;}
 bool is_web_password_set(void){return admin;}
 int set_web_password_hashed(const char *value){admin = strlen(value)>=8; return admin ? ESP_OK : ESP_FAIL;}

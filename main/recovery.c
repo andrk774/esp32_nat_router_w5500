@@ -11,6 +11,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "esp_crc.h"
+#include "esp_random.h"
+extern void xchacha20poly1305_encrypt(uint8_t *,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,const uint8_t *);
+extern bool xchacha20poly1305_decrypt(uint8_t *,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,const uint8_t *);
+extern void crypto_zero(void *,size_t);
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -28,6 +32,14 @@
 #define OTA_BACKUP_B "/data/RBOTA1.BIN"
 #endif
 #define OTA_MARKER "ota_backup"
+#define FILE_MAGIC "RB28ENC1"
+#define SEALED_HEADER 32u  // format identifier + random 192-bit XChaCha nonce
+#define SEALED_EXTRA (SEALED_HEADER + 16u)
+#define KEY_NAME "snapshot_key"
+#ifndef MANUAL_DIR
+#define MANUAL_DIR "/data"
+#endif
+static const char *const versions[3]={"copy1","copy2","copy3"};
 // Even escaped control characters need at most six bytes per byte in NVS.
 #define MAX_JSON (6 * 65536)
 static const char *TAG = "recovery";
@@ -305,6 +317,8 @@ static esp_err_t read_marker(const char *key, uint64_t *value)
 bool recovery_allow_format(void)
 {
     uint64_t value;
+    for (int i=0;i<3;i++)
+        if (read_marker(versions[i],&value)!=ESP_ERR_NVS_NOT_FOUND) return false;
     return read_marker("marker", &value) == ESP_ERR_NVS_NOT_FOUND &&
            read_marker(OTA_MARKER, &value) == ESP_ERR_NVS_NOT_FOUND;
 }
@@ -335,56 +349,125 @@ static esp_err_t mark(uint64_t action)
     return err;
 }
 
+static void version_path(char *path, size_t n, unsigned i, unsigned slot)
+{
+    snprintf(path,n,"%s/RBVER%u%u.BIN",MANUAL_DIR,i,slot);
+}
+
 void recovery_reset(void)
 {
+    for (int i=0;i<3;i++) {
+        for (int slot=1;slot<=2;slot++) {
+            char path[144];
+            version_path(path,sizeof(path),i,slot);
+            unlink(path);
+        }
+        write_marker(versions[i],0);
+    }
+    nvs_handle_t handle;
+    if (nvs_open(RECOVERY_NS,NVS_READWRITE,&handle)==ESP_OK) {
+        if (nvs_erase_key(handle,KEY_NAME)==ESP_OK) nvs_commit(handle);
+        nvs_close(handle);
+    }
     unlink(OTA_BACKUP_A);
     unlink(OTA_BACKUP_B);
     if (write_marker(OTA_MARKER, 0) != ESP_OK) ESP_LOGE(TAG, "Cannot clear OTA backup marker");
     if (mark(0) != ESP_OK) ESP_LOGE(TAG, "Cannot cancel settings recovery");
 }
 
-static cJSON *read_snapshot(const char *path, uint32_t crc)
+// The device key lives outside the exported settings. Never replace a key
+// that could not be read, or create one in response to a failed restore.
+static bool snapshot_key(uint8_t key[32],bool create)
+{
+    nvs_handle_t h;
+    if (nvs_open(RECOVERY_NS,create ? NVS_READWRITE : NVS_READONLY,&h)!=ESP_OK) return false;
+    size_t n=32;
+    esp_err_t err=nvs_get_blob(h,KEY_NAME,key,&n);
+    if (create && err==ESP_ERR_NVS_NOT_FOUND) {
+        esp_fill_random(key,32);
+        err=nvs_set_blob(h,KEY_NAME,key,32);
+        if (err==ESP_OK) err=nvs_commit(h);
+        n=32;
+    }
+    nvs_close(h);
+    return err==ESP_OK && n==32;
+}
+
+static cJSON *read_snapshot(const char *path, uint32_t crc, bool legacy)
 {
     struct stat st;
-    if (stat(path, &st) || st.st_size < 2 || st.st_size > MAX_JSON) return NULL;
-    size_t len = st.st_size;
-    char *json = malloc(len + 1);
-    if (!json) return NULL;
-    FILE *file = fopen(path, "rb");
-    cJSON *array = NULL;
-    if (file) {
-        bool ok = fread(json, 1, len, file) == len;
-        fclose(file);
-        json[len] = 0;
-        if (ok && crc == esp_crc32_le(0, (uint8_t *)json, len))
-            array = parse_settings(json, true, true);
+    if (stat(path,&st) || st.st_size<2 || st.st_size>MAX_JSON+SEALED_EXTRA) return NULL;
+    size_t len=st.st_size;
+    uint8_t *file=malloc(len+1), key[32]={0};
+    if (!file) return NULL;
+    FILE *stream=fopen(path,"rb");
+    bool ok=stream && fread(file,1,len,stream)==len;
+    if (stream) fclose(stream);
+    ok=ok && crc==esp_crc32_le(0,file,len);
+    char *json=NULL;
+    size_t size=0;
+    if (ok && len>=SEALED_EXTRA+2 && !memcmp(file,FILE_MAGIC,8)) {
+        size=len-SEALED_EXTRA;
+        if (snapshot_key(key,false)) {
+            json=malloc(size+1);
+            ok=json && xchacha20poly1305_decrypt((uint8_t*)json,file+SEALED_HEADER,len-SEALED_HEADER,
+                (const uint8_t*)path,strlen(path),file+8,key);
+        }
+    } else if (ok && legacy && len<=MAX_JSON && file[0]=='[') {
+        // Read old 2.7 snapshots only when their existing CRC matches.
+        json=(char *)file;
+        size=len;
+        file=NULL;
     }
-    free(json);
+    crypto_zero(key,sizeof(key));
+    cJSON *array=NULL;
+    if (json) {
+        json[size]=0;
+        if (ok && !memchr(json,0,size)) array=parse_settings(json,true,true);
+        crypto_zero(json,size);
+        free(json);
+    }
+    free(file);
     return array;
 }
 
-static esp_err_t write_snapshot(const char *path, uint32_t *crc)
+// Takes ownership of the exported JSON, including on failure.
+static esp_err_t seal_snapshot(const char *path, uint32_t *crc, char *json)
 {
-    char *json = recovery_export(true);
     if (!json) return ESP_FAIL;
-    size_t len = strlen(json);
-    *crc = esp_crc32_le(0, (uint8_t *)json, len);
-    FILE *file = fopen(path, "wb");
-    bool ok = file && fwrite(json, 1, len, file) == len &&
-              !fflush(file) && !fsync(fileno(file));
-    if (file && fclose(file)) ok = false;
+    size_t size=strlen(json),len=size+SEALED_EXTRA;
+    uint8_t key[32]={0};
+    uint8_t *data=size<=MAX_JSON ? malloc(len) : NULL;
+    bool ok=data && snapshot_key(key,true);
+    if (ok) {
+        memcpy(data,FILE_MAGIC,8);
+        esp_fill_random(data+8,24);
+        xchacha20poly1305_encrypt(data+SEALED_HEADER,(const uint8_t *)json,size,
+            (const uint8_t*)path,strlen(path),data+8,key);
+        *crc=esp_crc32_le(0,data,len);
+        FILE *file=fopen(path,"wb");
+        ok=file && fwrite(data,1,len,file)==len && !fflush(file) && !fsync(fileno(file));
+        if (file && fclose(file)) ok=false;
+    }
+    crypto_zero(key,sizeof(key));
+    crypto_zero(json,size);
+    free(data);
     free(json);
-    // Verify the entire round trip before allowing any changes to live NVS.
-    cJSON *copy = ok ? read_snapshot(path, *crc) : NULL;
+    cJSON *copy=ok ? read_snapshot(path,*crc,false) : NULL;
     if (!copy) return ESP_FAIL;
     cJSON_Delete(copy);
     return ESP_OK;
 }
 
+static esp_err_t write_snapshot(const char *path, uint32_t *crc)
+{
+    return seal_snapshot(path,crc,recovery_export(true));
+}
+
 static esp_err_t restore(void)
 {
     phase = RECOVERING;
-    cJSON *array = read_snapshot(RECOVERY_PATH, checksum);
+    cJSON *array = read_snapshot(RECOVERY_PATH, checksum, true);
     esp_err_t err = array ? apply_settings(array, true) : ESP_FAIL;
     cJSON_Delete(array);
     if (err == ESP_OK) err = mark(0);
@@ -464,6 +547,35 @@ esp_err_t recovery_backup_before_ota(void)
     return err;
 }
 
+// Upgrade a 2.7 restore point after the new firmware is confirmed. Keep
+// the old file and marker intact until the replacement passes readback.
+// Never substitute current settings for those saved by the previous image.
+esp_err_t recovery_migrate_ota(void)
+{
+    if (recovery_pending() || ota_trial_pending()) return ESP_ERR_INVALID_STATE;
+    uint64_t old;
+    esp_err_t err=read_marker(OTA_MARKER,&old);
+    if (err==ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (err!=ESP_OK || !backup_path(old)) return ESP_FAIL;
+    const char *source=backup_path(old);
+    FILE *fp=fopen(source,"rb");
+    if (!fp) return ESP_FAIL;
+    int magic=fgetc(fp);
+    fclose(fp);
+    if (magic==FILE_MAGIC[0]) return ESP_OK;
+    if (magic!='[') return ESP_FAIL;
+    cJSON *array=read_snapshot(source,(uint32_t)old,true);
+    if (!array) return ESP_FAIL;
+    char *json=cJSON_PrintUnformatted(array);
+    cJSON_Delete(array);
+    uint64_t target=((old>>32)==1 ? UINT64_C(2) : UINT64_C(1))<<32;
+    uint32_t crc;
+    err=seal_snapshot(backup_path(target),&crc,json);
+    if (err==ESP_OK) err=write_marker(OTA_MARKER,target|crc);
+    if (err==ESP_OK && unlink(source)) err=ESP_FAIL;
+    return err;
+}
+
 bool recovery_has_ota_backup(void)
 {
     uint64_t marker;
@@ -474,11 +586,50 @@ esp_err_t recovery_restore_ota_backup(void)
 {
     uint64_t marker;
     if (read_marker(OTA_MARKER, &marker) != ESP_OK || !backup_path(marker)) return ESP_FAIL;
-    cJSON *array = read_snapshot(backup_path(marker), (uint32_t)marker);
+    cJSON *array = read_snapshot(backup_path(marker), (uint32_t)marker, true);
     if (!array) return ESP_FAIL;
     esp_err_t err = recovery_begin();
     if (err == ESP_OK) err = recovery_finish(apply_settings(array, true));
     cJSON_Delete(array);
+    return err;
+}
+
+// Three independent restore points. The marker selects one of two files
+// so a failed replacement leaves the previously committed version intact.
+bool recovery_has_version(unsigned i)
+{
+    uint64_t marker;
+    return i<3 && read_marker(versions[i],&marker)==ESP_OK && backup_path(marker);
+}
+
+esp_err_t recovery_version(unsigned i, bool load)
+{
+    if (i>=3) return ESP_ERR_INVALID_ARG;
+    if (recovery_pending() || ota_trial_pending()) return ESP_ERR_INVALID_STATE;
+    char path[144];
+    uint64_t previous=0;
+    esp_err_t err=read_marker(versions[i],&previous);
+    if (err==ESP_OK && !backup_path(previous)) return ESP_FAIL;
+    if (err!=ESP_OK && (load || err!=ESP_ERR_NVS_NOT_FOUND)) return ESP_FAIL;
+    unsigned slot=(unsigned)(previous>>32);
+    if (load) {
+        version_path(path,sizeof(path),i,slot);
+        cJSON *array=read_snapshot(path,(uint32_t)previous,false);
+        if (!array) return ESP_FAIL;
+        err=recovery_begin();
+        if (err==ESP_OK) err=recovery_finish(apply_settings(array,true));
+        cJSON_Delete(array);
+        return err;
+    }
+    unsigned next=slot==1 ? 2 : 1;
+    version_path(path,sizeof(path),i,next);
+    uint32_t crc;
+    err=write_snapshot(path,&crc);
+    if (err==ESP_OK) err=write_marker(versions[i],((uint64_t)next<<32)|crc);
+    if (err==ESP_OK && slot) {
+        version_path(path,sizeof(path),i,slot);
+        unlink(path);
+    }
     return err;
 }
 

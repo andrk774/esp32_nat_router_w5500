@@ -17,7 +17,7 @@
     "if(pass)hdrs['X-Config-Pass64']=btoa(String.fromCharCode(...new TextEncoder().encode(pass)));"
 #define CONFIG_IMPORT_TIMER \
     "var target=new URL('/router',location.href);" \
-    "if(location.protocol==='http:'){if(location.hostname===d.oldIp)target.hostname=d.apIp;target.port=d.port;}" \
+    "if(location.hostname===d.oldIp){target.hostname=d.apIp;target.port=d.port;}else if(location.protocol==='http:'){target.port=d.port;}" \
     "document.getElementById('rebootMsg').textContent+=' '+target.href;" \
     "var c=12;var el=document.getElementById('countdown');" \
     "var t=setInterval(function(){c--;el.textContent=c;if(c<=0){clearInterval(t);location.replace(target);}},1000);"

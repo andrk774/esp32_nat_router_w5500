@@ -61,6 +61,13 @@ static int usbh_cdc_read_bytes(int *port, uint8_t *buf, size_t *n, unsigned wait
     return ESP_OK;
 }
 static void vTaskDelay(unsigned delta);
+static unsigned dial_count;
+static esp_err_t usbh_modem_ppp_start(unsigned timeout)
+{
+    assert(!timeout);
+    ++dial_count;
+    return ESP_OK;
+}
 #include "../usb_modem_components/usb_modem_uplink/modem27_at.h"
 static void vTaskDelay(unsigned delta)
 {
@@ -94,13 +101,20 @@ static void test_io(void)
     modem27_attach(&data, &(usb_modem_id_t){3, 2});
     assert(usb_modem_radio(&radio));
     unsigned session = radio.session;
+    usb_modem_policy(true,true);
+    modem28_dial();
+    assert(!dial_count && !usb_modem_auto_apn());
     const transfer_t expected[] = {
+        {"AT+CEREG?\r", "\r\n+CEREG: 0,1\r\nOK\r\n"},
+        {"AT+CPIN?\r", "+CPIN: READY\r\nOK\r\n"},
         {"AT+CSQ\r", "\r\n+CSQ: 18,99\r\nOK\r\n"},
         {"AT+COPS?\r", "+COPS: 0,0,\"Sample\",7\r\nOK\r\n"},
         {"AT+CGMM\r", "AT+CGMM\r\r\nEC25\r\nOK\r\n"},
         {"AT+QCSQ\r", "+QCSQ: \"LTE\",-56,-85,133,-12\r\nOK\r\n"},
+        {"AT+QENG=\"servingcell\"\r", "+QENG: \"servingcell\",\"CONNECT\",\"LTE\",\"FDD\",250,01,FA112,45,567,1,5,5\r\nOK\r\n"},
         {QCFG, "+QCFG: \"band\",0x3FF,0x800C5,0x0\r\nOK\r\n"},
         {"AT+CPMS?\r", "+CPMS: \"ME\",2,30,\"ME\",2,30\r\nOK\r\n"},
+        {"AT+CGDCONT=1,\"IP\",\"internet.mts.ru\"\r", "OK\r\n"},
         {"AT+CMGF?\r", "+CMGF: 1\r\nOK\r\n"},
         {"AT+CMGF=0\r", "\r\nOK\r\n"},
         {"AT+CMGR=11\r", "+CMS ERROR: 321\r\n"},
@@ -113,6 +127,17 @@ static void test_io(void)
         {"AT+CGMM\r", "EC25\r\nOK\r\n"},
         {QCFG, "+QCFG: \"band\",0,0x800C5,0\r\nOK\r\n"},
         {"AT+QCFG=\"band\",0,80000,0,0\r", "OK\r\n"},
+        {"AT+CMGF?\r", "+CMGF: 1\r\nOK\r\n"},
+        {"AT+CMGF=0\r", "OK\r\n"},
+        {"AT+CMGS=17\r", "AT+CMGS=17\r\r\n> "},
+        {"0001000B912143658709F1000804042F0021\032", "\r\n+CMGS: 42\r\nOK\r\n"},
+        {"AT+CMGF=1\r", "OK\r\n"},
+        {"AT+CMGF?\r", "+CMGF: 0\r\nOK\r\n"},
+        {"AT+CMGS=17\r", "\r\n> "},
+        {"0001000B912143658709F1000804042F0021\032", "\r\nOK\r\n"},
+        {"AT+CMGF?\r", "+CMGF: 0\r\nOK\r\n"},
+        {"AT+CMGS=17\r", NULL},
+        {"\033", "\r\nOK\r\n"},
         {"AT+CGMM\r", "unplug"},
         {NULL,NULL}
     };
@@ -121,6 +146,13 @@ static void test_io(void)
     int rssi = 0;
     modem27_read(op, sizeof(op), &rssi, network, sizeof(network));
     assert(usb_modem_radio(&radio));
+    assert(radio.registration==1 && radio.sim==SIM_READY && radio.sector && radio.pci==45);
+    assert(usb_modem_home());
+    modem28_dial();
+    modem28_dial();
+    assert(dial_count==1 && !strcmp(usb_modem_auto_apn(),"internet.mts.ru"));
+    ticks+=15001;
+    assert(!usb_modem_home());
     assert(rssi == -77 && !strcmp(op, "Sample") && !strcmp(network, "LTE"));
     assert(radio.rsrp == -85 && radio.rsrq_x2 == -24 && radio.sinr_x5 == 33);
     assert(radio.sms && radio.used == 2 && radio.total == 30 && radio.bands == 0x800C5);
@@ -135,10 +167,47 @@ static void test_io(void)
     assert(usb_modem_band(session, 99) == ESP_ERR_INVALID_ARG);
     assert(usb_modem_band(session, 20) == ESP_ERR_NOT_SUPPORTED);
     assert(usb_modem_band(session, 20) == ESP_OK);
+    assert(usb_modem_send(session,"bad","test")==ESP_ERR_INVALID_ARG);
+    assert(usb_modem_send(session,"+12345678901","Я!")==ESP_OK);
+    assert(usb_modem_send(session,"+12345678901","Я!")==ESP_ERR_INVALID_RESPONSE);
+    assert(usb_modem_send(session,"+12345678901","Я!")==ESP_ERR_TIMEOUT);
     assert(usb_modem_band(session, 1) != ESP_OK && !usb_modem_radio(&radio));
     modem27_attach(&data, &(usb_modem_id_t){3, 2});
     assert(usb_modem_balance(session, 1, &m) != ESP_OK);
+    modem28_dial();
+    assert(!usb_modem_auto_apn() && !usb_modem_home() && dial_count==1);
     assert(script->cmd == NULL);
+
+    // Delayed registration and carrier discovery must not start a default
+    // PPP session if the APN appears during the discovery window.
+    usb_modem_policy(false,true);
+    modem28_dial();
+    ticks+=5000;
+    s_radio.registration=1;
+    atomic_store(&s_home_tick,ticks);
+    modem28_dial();
+    assert(dial_count==1);
+    strcpy(s_radio.carrier,"MTS");
+    const transfer_t late[]={{"AT+CGDCONT=1,\"IP\",\"internet.mts.ru\"\r","OK\r\n"},{NULL,NULL}};
+    script=late;
+    modem28_dial();
+    assert(dial_count==2 && script->cmd==NULL);
+    modem27_detach(1);
+    modem27_attach(&data,&(usb_modem_id_t){3,2});
+    ticks+=29999;
+    modem28_dial();
+    assert(dial_count==2);
+    ++ticks;
+    modem28_dial();
+    assert(dial_count==3);
+    ticks+=44999;
+    s_radio.registration=1;
+    strcpy(s_radio.carrier,"MTS");
+    atomic_store(&s_home_tick,ticks);
+    assert(!usb_modem_retry_apn(false));
+    ++ticks;
+    assert(usb_modem_retry_apn(false));
+    assert(!usb_modem_retry_apn(false));
 }
 
 static void test_decode(void)

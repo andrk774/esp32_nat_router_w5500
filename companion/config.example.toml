@@ -1,0 +1,39 @@
+[panel]
+token_env = "RB_PANEL"
+port = 8787
+interval = 60
+# ha_token_env = "RB_HA"
+
+[routers.home]
+url = "https://router.home.arpa"
+token_env = "RB_HOME"
+ca_file = "/etc/routerbox/home-ca.pem"
+timezone = "Europe/Moscow"
+# backup_pass_env = "RB_HOME_BACKUP"
+# daily_at = "08:00"
+# events = true
+# sim_expires = "2027-04-30"
+# sim_days = 3
+
+# [routers.office]
+# url = "https://router.office.home.arpa"
+# token_env = "RB_OFFICE"
+# ca_file = "/etc/routerbox/office-ca.pem"
+
+# [telegram]
+# token_env = "RB_TELEGRAM"
+# users = []
+# notify = []
+# backups = []
+
+# [vk]
+# group_id = 0
+# token_env = "RB_VK"
+# users = []
+# notify = []
+# backups = []
+
+# [ntfy]
+# url = "https://ntfy.home.arpa/routerbox"
+# token_env = "RB_NTFY"
+# ca_file = "/etc/routerbox/ntfy-ca.pem"

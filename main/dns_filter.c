@@ -16,6 +16,9 @@
 #include "dns_filter_core.h"
 #include "rb27_network.h"
 #include "rb27.h"
+#include "rb28_rules.h"
+#include "router_control.h"
+#include "vpn_config.h"
 
 #define DNS_PENDING 16
 #define DNS_TIMEOUT_MS 2000
@@ -23,7 +26,7 @@
 #define DOH_TIMEOUT_MS 5000
 
 static const char *TAG = "dns_filter";
-static _Atomic uint32_t upstream_ip;
+static _Atomic uint32_t upstream_ip, backup_ip;
 static _Atomic uint32_t blocked, parental, answered, errors;
 
 dns_network_stats_t dns_network_stats(void)
@@ -78,7 +81,53 @@ bool dns_filter_validate(const char *domains)
 
 void dns_filter_upstream(uint32_t ip)
 {
-    atomic_store(&upstream_ip, ip);
+    atomic_store(&backup_ip,0);
+    atomic_store(&upstream_ip,ip);
+}
+
+// The WAN worker probes only fixed public addresses, never a client name.
+// Keep checking the primary. Do not send extra probes through a VPN or
+// substitute an unencrypted server when DoH is selected.
+static const char *const public_dns[]={"1.1.1.1","9.9.9.9","8.8.8.8"};
+
+uint32_t rb28_dns_candidate(uint32_t primary,unsigned attempt)
+{
+    unsigned first=rb28_settings.fallback;
+    if (!primary || !first || attempt>=3 || rb27_doh_enabled() || vpn_enabled ||
+        atomic_load(&rb28_paused) || atomic_load(&upstream_ip)!=primary || !rb27_dns_allowed())
+        return 0;
+    return inet_addr(public_dns[(first-1+attempt)%3]);
+}
+
+bool rb28_rules_dns(uint32_t primary,uint32_t tested)
+{
+    if (atomic_load(&upstream_ip)!=primary) return false;
+    bool allowed=false;
+    if (tested && tested!=primary) {
+        for (unsigned i=0;i<3 && !allowed;i++) allowed=rb28_dns_candidate(primary,i)==tested;
+    }
+    atomic_store(&backup_ip,allowed ? tested : 0);
+    return allowed;
+}
+
+const char *rb28_dns_fallback(void)
+{
+    uint32_t ip=atomic_load(&backup_ip);
+    if (rb27_doh_enabled() || vpn_enabled) return "";
+    for (unsigned i=0;ip && i<3;i++) if (inet_addr(public_dns[i])==ip) return public_dns[i];
+    return "";
+}
+
+uint32_t rb28_dns_effective(uint32_t primary)
+{
+    uint32_t ip=atomic_load(&backup_ip);
+    return ip && primary==atomic_load(&upstream_ip) && !vpn_enabled && !rb27_doh_enabled()
+        ? ip : primary;
+}
+
+static uint32_t relay_upstream(void)
+{
+    return rb28_dns_effective(atomic_load(&upstream_ip));
 }
 
 uint32_t dns_filter_blocked(void)
@@ -104,7 +153,7 @@ static pending_t *find_query(dns_relay_t *relay, uint16_t id)
 
 static bool current_job(const doh_job_t *job)
 {
-    return rb27_dns_allowed() && job->upstream && atomic_load(&upstream_ip) == job->upstream &&
+    return !atomic_load(&rb28_paused) && rb27_dns_allowed() && job->upstream && atomic_load(&upstream_ip) == job->upstream &&
            xTaskGetTickCount() - job->started < pdMS_TO_TICKS(DOH_TIMEOUT_MS);
 }
 
@@ -202,6 +251,11 @@ static void handle_query(dns_relay_t *relay)
     char name[254];
     size_t end = dns_query(packet, len, name);
     if (!end) return;
+    size_t local=rb28_local(&rb28_settings,name,relay->ap_ip,router_guest_active(),packet,end);
+    if (local) {
+        sendto(relay->listener,packet,local,0,(const struct sockaddr *)&client,sizeof(client));
+        return;
+    }
     bool restricted = dns_parental_blocked(name, rb27_dns_categories());
     if (restricted || dns_blocked_name(name, relay->filter ? relay->domains : NULL)) {
         if (restricted) atomic_fetch_add(&parental, 1);
@@ -210,7 +264,7 @@ static void handle_query(dns_relay_t *relay)
         return;
     }
 
-    if (!rb27_dns_allowed()) {
+    if (atomic_load(&rb28_paused) || !rb27_dns_allowed()) {
         send_error(relay, &client, packet, end, DNS_SERVFAIL);
         return;
     }
@@ -301,11 +355,11 @@ static void dns_task(void *arg)
             continue;
         }
 
-        uint32_t ip = atomic_load(&upstream_ip);
+        uint32_t ip = relay_upstream();
         TickType_t now = xTaskGetTickCount();
         for (unsigned i = 0; i < DNS_PENDING; ++i) {
             pending_t *q = &relay->pending[i];
-            if (q->end && (ip != relay->server.sin_addr.s_addr ||
+            if (q->end && (atomic_load(&rb28_paused) || ip != relay->server.sin_addr.s_addr ||
                            now - q->started >= pdMS_TO_TICKS(DNS_TIMEOUT_MS))) {
                 send_error(relay, &q->client, q->query, q->end, DNS_SERVFAIL);
                 q->end = 0;

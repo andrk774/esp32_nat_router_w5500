@@ -9,7 +9,7 @@
 enum {
     UPS_BAT = 1, UPS_LOW = 2, TF_CS = 4, TF_MISO = 5, TF_MOSI = 6, TF_CLK = 7,
     TFT_CLK = 15, MODEM_EN = 16, HW_SDA = 17, HW_SCL = 18,
-    TFT_MOSI = 38, BTN_WAN = 39, BTN_VPN = 41, BTN_MODEM = 42, TFT_DC = 47, TFT_CS = 48
+    TFT_MOSI = 38, BTN_WAN = 39, FAN_EN = 40, BTN_VPN = 41, BTN_MODEM = 42, TFT_DC = 47, TFT_CS = 48
 };
 
 #define HW_PIN(n) (UINT64_C(1) << (n))
@@ -19,26 +19,53 @@ enum {
 #define HW_BUTTONS (HW_PIN(BTN_WAN) | HW_PIN(BTN_VPN) | HW_PIN(BTN_MODEM))
 #define HW_UPS (HW_PIN(UPS_BAT) | HW_PIN(UPS_LOW))
 #define HW_POWER HW_PIN(MODEM_EN)
+#define HW_FAN HW_PIN(FAN_EN)
+#define HW_RELAYS (HW_PIN(BTN_WAN) | HW_PIN(BTN_VPN))
 
 static inline bool hw_has_pin(uint64_t pins, int pin)
 {
     return pin >= 0 && pin < 64 && (pins & HW_PIN(pin));
 }
 
+enum { RGB_ONLINE, RGB_OFFLINE, RGB_TRAFFIC, RGB_UPS, RGB_LOW, RGB_HOT, RGB_COUNT };
+enum { HW_LOG_DAYS = 31, HW_MAX_RELAY_SECONDS = 300 };
+
 typedef struct {
+    // First nine bytes exactly match the 2.7 x27_hw record.
     uint8_t version, rtc, ina, ups, tf, tft, buttons, power, shunt_mohm;
+    uint8_t bme, gauge, fan, relays, saver, fan_c, low_pct, retention, rgb;
+    uint8_t colors[RGB_COUNT][3];
 } hw_config_t;
+#define HW_V1_SIZE offsetof(hw_config_t, bme)
+_Static_assert(HW_V1_SIZE == 9, "v1 hardware record layout changed");
+
+static inline hw_config_t hw_defaults(void)
+{
+    return (hw_config_t){
+        .version = 2, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20,
+        .colors = {{0,160,48}, {220,0,0}, {80,180,255}, {255,120,0}, {255,0,120}, {150,0,255}}
+    };
+}
 
 static inline bool hw_valid(const hw_config_t *c)
 {
-    return c->version == 1 && c->rtc <= 1 && c->ina <= 1 && c->ups <= 1 &&
+    if (c->version == 1) {
+        if (c->bme || c->gauge || c->fan || c->relays || c->saver || c->retention || c->rgb)
+            return false;
+    } else if (c->version != 2 || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
+               c->relays > 1 || c->saver > 1 || c->rgb > 1 || c->fan_c < 15 || c->fan_c > 80 ||
+               c->low_pct < 5 || c->low_pct > 50 || c->retention > HW_LOG_DAYS ||
+               (c->fan && !c->bme) || (c->relays && c->buttons) ||
+               (c->saver && !c->ups) || (c->retention && !c->tf)) return false;
+    return c->rtc <= 1 && c->ina <= 1 && c->ups <= 1 &&
            c->tf <= 1 && c->tft <= 1 && c->buttons <= 1 && c->power <= 1 &&
            c->shunt_mohm >= 1 && c->shunt_mohm <= 100;
 }
 
 static inline uint64_t hw_pins(const hw_config_t *c)
 {
-    return ((c->rtc || c->ina) ? HW_I2C : 0) | (c->tf ? HW_TF : 0) |
+    return ((c->rtc || c->ina || c->bme || c->gauge) ? HW_I2C : 0) |
+           (c->fan ? HW_FAN : 0) | (c->relays ? HW_RELAYS : 0) | (c->tf ? HW_TF : 0) |
            (c->tft ? HW_TFT : 0) | (c->ups ? HW_UPS : 0) |
            (c->buttons ? HW_BUTTONS : 0) | (c->power ? HW_POWER : 0);
 }
@@ -119,12 +146,124 @@ typedef struct {
     int64_t sampled_ms, changed_ms;
 } hw_ups_t;
 
-static inline bool hw_stable_ups(hw_ups_t *u, int bits, int64_t now_ms)
+enum { HW_UPS_MAX_GAP_MS = 500 };
+
+static inline bool hw_ups_delay(hw_ups_t *u, int bits, int64_t now_ms, int delay_ms)
 {
-    if (!u->sampled_ms || u->bits != bits || now_ms - u->sampled_ms > 500) {
+    if (!u->sampled_ms || u->bits != bits || now_ms - u->sampled_ms > HW_UPS_MAX_GAP_MS) {
         u->changed_ms = now_ms;
         u->bits = bits;
     }
     u->sampled_ms = now_ms;
-    return now_ms - u->changed_ms >= 2000;
+    return now_ms - u->changed_ms >= delay_ms;
+}
+
+static inline bool hw_stable_ups(hw_ups_t *u, int bits, int64_t now_ms)
+{
+    return hw_ups_delay(u, bits, now_ms, 2000);
+}
+
+static inline bool hw_fan(bool running, bool valid, int centi_c, int threshold)
+{
+    // Loss of the temperature sensor requests cooling.
+    return !valid || centi_c >= threshold * 100 || (running && centi_c > (threshold - 3) * 100);
+}
+
+static inline bool hw_gauge_low(bool low, int pct, int threshold)
+{
+    return pct <= threshold || (low && pct < threshold + 5);
+}
+
+static inline int hw_rgb_event(bool online, bool traffic, bool hot, int ups, bool low)
+{
+    if (low || (ups >= 0 && (ups & 2))) return RGB_LOW;
+    if (hot) return RGB_HOT;
+    if (ups >= 0 && (ups & 1)) return RGB_UPS;
+    if (!online) return RGB_OFFLINE;
+    return traffic ? RGB_TRAFFIC : RGB_ONLINE;
+}
+
+// MAX17048 single-cell gauge, 78.125 uV/LSB and 1/256 percent/LSB.
+static inline bool hw_charge(uint16_t version, uint16_t cell, uint16_t soc, int *mv, int *pct)
+{
+    if ((version & 0xfff0) != 0x0010) return false;
+    int v = (cell * 5 + 32) / 64;
+    if (v < 2000 || v > 4600 || soc > 110 * 256) return false;
+    *mv = v;
+    *pct = soc >= 25600 ? 100 : (soc + 128) >> 8;
+    return true;
+}
+
+static inline bool hw_ups_fresh(int64_t valid_ms, int64_t now)
+{
+    return valid_ms > 0 && now - valid_ms <= HW_UPS_MAX_GAP_MS;
+}
+
+static inline bool hw_relay_allowed(int ups, bool ups_enabled, bool gauge_enabled,
+                                    bool gauge_ok, bool gauge_low, int64_t low_valid_ms, int64_t now)
+{
+    return (!ups_enabled || (hw_ups_fresh(low_valid_ms, now) && ups >= 0 && !(ups & 2))) &&
+           (!gauge_enabled || (gauge_ok && !gauge_low));
+}
+
+enum {
+    HW_MAINS_LOST = 1, HW_MAINS_BACK = 2, HW_UPS_LOW = 4, HW_OUTAGE_REMINDER = 8,
+    HW_REMINDER_MS = 30 * 60 * 1000
+};
+typedef struct {
+    hw_ups_t mains, low;
+    int64_t reminder, low_valid_ms;
+    int current, levels;
+} hw_supervisor_t;
+
+static inline unsigned hw_power_events(hw_supervisor_t *s, int bits, int64_t ms,
+                                       bool car, bool dacha, int *stable)
+{
+    unsigned events = 0;
+    // After an I/O stall both inputs must qualify again. Retain prior edges
+    // only to avoid duplicate notifications once sampling resumes.
+    if (!hw_ups_fresh(s->low.sampled_ms, ms)) s->current = 0;
+    if (hw_stable_ups(&s->low, bits & 2, ms)) {
+        if ((bits & 2) && !(s->levels & 2)) events |= HW_UPS_LOW;
+        s->levels = (s->levels & 1) | (bits & 2);
+        s->current |= 2;
+        s->low_valid_ms = ms;
+    } else {
+        // Inhibit relays while the low-battery contact is unsettled.
+        s->low_valid_ms = 0;
+    }
+    // A confirmed low charge overrides the longer car startup delay.
+    int delay = car && (bits & 1) && !(s->levels & 2) ? 10000 : 2000;
+    if (hw_ups_delay(&s->mains, bits & 1, ms, delay)) {
+        if ((bits & 1) && !(s->levels & 1)) {
+            events |= HW_MAINS_LOST;
+            s->reminder = ms + HW_REMINDER_MS;
+        }
+        if (!(bits & 1) && (s->levels & 1)) events |= HW_MAINS_BACK;
+        s->levels = (s->levels & 2) | (bits & 1);
+        s->current |= 1;
+        if (dacha && (bits & 1) && ms >= s->reminder) {
+            events |= HW_OUTAGE_REMINDER;
+            s->reminder = ms + HW_REMINDER_MS;
+        }
+    }
+    *stable = s->current == 3 ? s->levels : -1;
+    return events;
+}
+
+static inline bool hw_relay_expired(int64_t until, int64_t now, bool trial, bool allowed)
+{
+    return until > 0 && (now >= until || trial || !allowed);
+}
+
+static inline int hw_relay_left(int64_t until, int64_t now)
+{
+    // Keep Stop available until GPIO off succeeds, even after the deadline.
+    if (!until) return 0;
+    return until <= now ? 1 : (int)((until - now + 999) / 1000);
+}
+
+static inline bool hw_saving(bool enabled, bool car, int ups)
+{
+    return (enabled || car) && ups >= 0 && (ups & 1);
 }

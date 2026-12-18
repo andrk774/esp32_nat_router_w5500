@@ -44,7 +44,7 @@ static inline bool rb_after(rb_version_t a, rb_version_t b)
     return a.rc > b.rc;
 }
 
-static inline const char *rb_release_tag(const cJSON *list)
+static inline const char *rb_release_channel(const cJSON *list,bool testing,bool signed_only)
 {
     rb_version_t best = {0};
     const char *tag = NULL;
@@ -54,8 +54,10 @@ static inline const char *rb_release_tag(const cJSON *list)
         const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(release, "tag_name"));
         rb_version_t candidate;
         if (!name || *name != 'v' || !rb_parse_version(name, &candidate) || !rb_after(candidate,best)) continue;
+        if (!testing && (candidate.rc!=65536 ||
+            !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(release,"prerelease")))) continue;
         char expected[72];
-        snprintf(expected, sizeof(expected), "esp32-s3-router-%s.bin", name+1);
+        snprintf(expected, sizeof(expected), "esp32-s3-router-%s%s.bin", name+1, signed_only ? ".signed" : "");
         const cJSON *file;
         cJSON_ArrayForEach(file, cJSON_GetObjectItemCaseSensitive(release, "assets")) {
             const char *item = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(file, "name"));

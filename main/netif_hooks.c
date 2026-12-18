@@ -23,6 +23,7 @@
 #include "client_stats.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "client_policy.h"
+#include "rb27_modem.h"
 #include "router_control.h"
 #include "router_logic.h"
 #endif
@@ -81,6 +82,7 @@ static netif_linkoutput_fn original_ap_netif_linkoutput = NULL;
 static struct netif *ap_netif = NULL;
 
 // Per-client traffic statistics for AP clients
+static portMUX_TYPE stats_lock = portMUX_INITIALIZER_UNLOCKED;
 static client_stats_entry_t client_stats[CLIENT_STATS_MAX];
 
 // Per-client stats enabled flag (default off; persisted in NVS "cstats_en")
@@ -96,10 +98,12 @@ static IRAM_ATTR client_stats_entry_t* find_client_stats(const uint8_t *mac) {
 }
 
 void client_stats_on_connect(const uint8_t *mac) {
+    portENTER_CRITICAL(&stats_lock);
     // Keep existing stats on reconnect
     client_stats_entry_t *existing = find_client_stats(mac);
     if (existing) {
         existing->connected = 1;
+        portEXIT_CRITICAL(&stats_lock);
         return;
     }
     // Find free slot: prefer inactive, then disconnected
@@ -123,18 +127,23 @@ void client_stats_on_connect(const uint8_t *mac) {
         client_stats[slot].active = 1;
         client_stats[slot].connected = 1;
     }
+    portEXIT_CRITICAL(&stats_lock);
 }
 
 bool client_stats_on_disconnect(const uint8_t *mac) {
+    portENTER_CRITICAL(&stats_lock);
     client_stats_entry_t *entry = find_client_stats(mac);
     if (entry && entry->connected) {
         entry->connected = 0;
+        portEXIT_CRITICAL(&stats_lock);
         return true;
     }
+    portEXIT_CRITICAL(&stats_lock);
     return false;
 }
 
 int client_stats_get_all(client_stats_entry_t *out, int max_entries) {
+    portENTER_CRITICAL(&stats_lock);
     int count = 0;
     for (int i = 0; i < CLIENT_STATS_MAX && count < max_entries; i++) {
         if (client_stats[i].active) {
@@ -142,10 +151,12 @@ int client_stats_get_all(client_stats_entry_t *out, int max_entries) {
             count++;
         }
     }
+    portEXIT_CRITICAL(&stats_lock);
     return count;
 }
 
 void client_stats_reset_all(void) {
+    portENTER_CRITICAL(&stats_lock);
     for (int i = 0; i < CLIENT_STATS_MAX; i++) {
         if (client_stats[i].active) {
             client_stats[i].bytes_sent = 0;
@@ -154,6 +165,7 @@ void client_stats_reset_all(void) {
             client_stats[i].packets_received = 0;
         }
     }
+    portEXIT_CRITICAL(&stats_lock);
 }
 
 void format_bytes_human(uint64_t bytes, char *buf, size_t len) {
@@ -361,6 +373,9 @@ static IRAM_ATTR void ppp_note_traffic(void)
 
 static IRAM_ATTR err_t ppp_output_hook(struct netif *netif, struct pbuf *p, const ip4_addr_t *ipaddr)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    if (rb27_roaming_blocked()) return ERR_RTE;
+#endif
     bool is_acl_monitored = false;
 
     if (!acl_is_empty(ACL_FROM_ESP)) {
@@ -427,6 +442,8 @@ void init_byte_counter(void) {
     if (router_ppp_active()) {
         ppp_interface = n;
         if (n->output != ppp_output_hook) {
+            // Preserve the WAN manager's registration guard, installed on
+            // both IP families before PPP became eligible for selection.
             original_ppp_output = n->output;
             n->output = ppp_output_hook;
         }
@@ -778,11 +795,13 @@ static IRAM_ATTR err_t ap_netif_input_hook(struct pbuf *p, struct netif *netif) 
     // Per-client byte counting: source MAC = client
     if (client_stats_enabled && p != NULL && p->len >= 14) {
         const uint8_t *src_mac = ((const uint8_t *)p->payload) + 6;
+        portENTER_CRITICAL(&stats_lock);
         client_stats_entry_t *entry = find_client_stats(src_mac);
         if (entry) {
             entry->bytes_received += p->tot_len;
             entry->packets_received++;
         }
+        portEXIT_CRITICAL(&stats_lock);
     }
 
     // Capture packet based on mode and ACL monitor flag (AP interface = true)
@@ -828,11 +847,13 @@ static IRAM_ATTR err_t ap_netif_linkoutput_hook(struct netif *netif, struct pbuf
     // Per-client byte counting: dest MAC = client
     if (client_stats_enabled && p != NULL && p->len >= 14) {
         const uint8_t *dst_mac = (const uint8_t *)p->payload;
+        portENTER_CRITICAL(&stats_lock);
         client_stats_entry_t *entry = find_client_stats(dst_mac);
         if (entry) {
             entry->bytes_sent += p->tot_len;
             entry->packets_sent++;
         }
+        portEXIT_CRITICAL(&stats_lock);
     }
 
     // Capture packet based on mode and ACL monitor flag (AP interface = true)

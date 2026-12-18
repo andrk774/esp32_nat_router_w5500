@@ -15,6 +15,7 @@
 #include "ota_trial.h"
 #include "rb_online.h"
 #include "rb27.h"
+#include "rb27_modem.h"
 #include "recovery.h"
 #include "web_password.h"
 
@@ -350,13 +351,16 @@ cJSON *router_status(void)
     cJSON_AddNumberToObject(cfg,"mobileLimit",options.mobile_limit);
     cJSON_AddBoolToObject(cfg,"telegramEnabled",admin && options.telegram);
     cJSON_AddBoolToObject(cfg,"telegramConfigured",admin && options.token[0] && options.chat[0]);
+    cJSON_AddBoolToObject(root,"temporaryWifi",rb28_temporary_wifi());
     cJSON_AddBoolToObject(root,"safeMode",rb27_safe_mode());
+    cJSON_AddBoolToObject(root,"roamingBlocked",rb27_roaming_blocked());
     cJSON_AddBoolToObject(root,"mobileBlocked",rb27_mobile_blocked());
     cJSON_AddBoolToObject(root,"updating",rb27_update_busy());
     recovery_status(root);
     rb_monitor_status(root);
     rb_online_status(root);
     add_clients(root);
+    if (admin) rb27_dashboard(root);
     cJSON_AddItemToObject(root,"policies",client_policy_list());
     router_wan_status(root);
     return root;

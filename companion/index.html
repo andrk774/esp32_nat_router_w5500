@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RouterBox S3 · Companion</title>
+<link rel="stylesheet" href="/panel.css">
+<script src="/panel.js" defer></script>
+</head>
+<body>
+<header><div class="wrap row">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h18v7H3zM7 13V8m10 5V8M7 16.5h1m3 0h1M9 6q3-3 6 0M6 3q6-5 12 0"/></svg>
+    RouterBox S3
+  </div>
+  <div class="row"><button id="lang">EN</button><button id="lock" data-en="Lock" hidden>Выйти</button></div>
+</div></header>
+<main class="wrap">
+  <form id="login" autocomplete="off">
+    <h1 data-en="Local console">Локальная панель</h1>
+    <label for="key" data-en="Panel access token">Токен панели</label>
+    <input id="key" type="password" autocomplete="off" required minlength="32" spellcheck="false">
+    <button type="submit" data-en="Sign in">Войти</button>
+    <small data-en="The token stays in this tab until you lock the panel or reload the page.">Токен хранится в памяти вкладки до выхода или перезагрузки страницы.</small>
+  </form>
+  <div class="row" id="summary" hidden>
+    <h1 data-en="Routers">Роутеры</h1><strong id="count"></strong>
+  </div>
+  <p id="note" role="status"></p>
+  <div id="routers"></div>
+</main>
+</body>
+</html>

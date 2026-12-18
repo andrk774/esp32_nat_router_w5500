@@ -14,7 +14,11 @@ int main(void)
         "{\"tag_name\":\"v2.6.1\",\"draft\":false,\"assets\":[{\"name\":\"other.bin\"}]},"
         "{\"tag_name\":\"v2.6.0-rc1\",\"draft\":false,\"assets\":[{\"name\":\"esp32-s3-router-2.6.0-rc1.bin\"}]},"
         "{\"tag_name\":\"v2.5.0\",\"draft\":false,\"assets\":[{\"name\":\"esp32-s3-router-2.5.0.bin\"}]}]");
-    assert(list && !strcmp(rb_release_tag(list),"v2.6.0-rc1"));
+    assert(list && !strcmp(rb_release_channel(list,true,false),"v2.6.0-rc1"));
+    assert(!rb_release_channel(list,true,true));
+    assert(!rb_release_channel(list,false,false));
+    cJSON_AddBoolToObject(cJSON_GetArrayItem(list,3),"prerelease",false);
+    assert(!strcmp(rb_release_channel(list,false,false),"v2.5.0"));
     cJSON_Delete(list);
     puts("Release matching tests passed");
 }

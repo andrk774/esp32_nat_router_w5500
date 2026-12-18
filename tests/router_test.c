@@ -47,6 +47,10 @@ static void test_settings(void)
     assert(strcmp(url, "http://192.168.4.1/") == 0);
     format_web_url(url, sizeof(url), inet_addr("255.255.255.255"), 65535);
     assert(strcmp(url, "http://255.255.255.255:65535/") == 0);
+    format_web_endpoint(url,sizeof(url),inet_addr("192.168.4.1"),443,true);
+    assert(!strcmp(url,"https://192.168.4.1/"));
+    format_web_endpoint(url,sizeof(url),inet_addr("255.255.255.255"),8443,true);
+    assert(!strcmp(url,"https://255.255.255.255:8443/"));
     assert(valid_static_ipv4("192.168.1.4", "255.255.255.0", "192.168.1.1"));
     assert(!valid_static_ipv4("0.0.0.0", "255.255.255.0", "192.168.1.1"));
     assert(!valid_static_ipv4("192.168.1.4", "255.0.255.0", "192.168.1.1"));

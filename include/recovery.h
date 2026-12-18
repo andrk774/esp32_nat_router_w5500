@@ -28,5 +28,9 @@ cJSON *recovery_parse_json(const char *json);
 // A separate local copy survives a successful OTA and subsequent settings trials.
 // Restoring the copy starts a normal, reversible settings trial.
 esp_err_t recovery_backup_before_ota(void);
+esp_err_t recovery_migrate_ota(void);
 bool recovery_has_ota_backup(void);
 esp_err_t recovery_restore_ota_backup(void);
+
+bool recovery_has_version(unsigned i);
+esp_err_t recovery_version(unsigned i, bool load);

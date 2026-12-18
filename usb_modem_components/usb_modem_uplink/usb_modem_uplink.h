@@ -70,6 +70,11 @@ extern "C" {
 #endif
 void usb_modem_power_hook(esp_err_t (*power)(bool on));
 bool usb_modem_radio(modem27_radio_t *radio);
+bool usb_modem_home(void);
+bool usb_modem_retry_apn(bool connected);
+void usb_modem_policy(bool home_only, bool automatic_apn);
+const char *usb_modem_auto_apn(void);
+esp_err_t usb_modem_send(unsigned session, const char *phone, const char *text);
 esp_err_t usb_modem_sms(unsigned session, unsigned index, unsigned last, modem27_message_t *message);
 esp_err_t usb_modem_balance(unsigned session, unsigned preset, modem27_message_t *message);
 esp_err_t usb_modem_band(unsigned session, int band);

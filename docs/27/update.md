@@ -1,4 +1,8 @@
-# OTA · RouterBox S3
+# OTA · RouterBox S3 2.7
+
+> **Изменения в 2.8** — локальные копии шифруются. Установка требует маркера совместимой платы. Для возврата к 2.7 нужен USB. См. [Обслуживание](../28/maintenance.md).
+>
+> **Changes in 2.8** — local snapshots are encrypted and incoming OTA images require a matching board marker. Use USB to return to 2.7. See [Maintenance](../28/maintenance.md).
 
 ## Русский
 

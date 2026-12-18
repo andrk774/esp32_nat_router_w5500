@@ -7,7 +7,7 @@
 
 В **Settings → Pages → Source** выберите **GitHub Actions**. Оставьте
 развёртывание в окружении `github-pages` за веткой `master`. Отправьте тег,
-соответствующий `PROJECT_VER`, например `v2.7.0-rc1`. Сборка создаст релиз.
+соответствующий `PROJECT_VER`, например `v2.8.0-rc1`. Сборка создаст релиз.
 Метка `-rcN` означает предварительный релиз.
 
 После успешной сборки тега [RouterBox Pages](../../.github/workflows/pages.yml)
@@ -34,23 +34,29 @@ out=$(mktemp -d)
 pio run -e esp32-s3-router
 npm ci --prefix web/installer --ignore-scripts
 node tools/demo.cjs "$out/site"
-python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v2.7.0-rc1
+python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v2.8.0-rc1
 (cd "$out/release" && sha256sum -c SHA256SUMS)
 export NODE_PATH="$PWD/web/installer/node_modules"
 node tests/dashboard.cjs
 node tests/tools27.cjs
+for name in access hardware insight maintenance modem rules; do node "tests/${name}28.cjs"; done
+python3 -B -m unittest discover -s companion
+node companion/panel_test.cjs
 node tests/demo.cjs "$out/site"
 node tools/distribution/test-installer.cjs "$out/site"
 python3 -m http.server --bind 127.0.0.1 --directory "$out/site" 8000
 ```
 
 Для каждой сборки используйте новый каталог. Без `--site` скрипт создаст
-только ZIP прошивки, файл OTA и контрольные суммы. В архиве прошивки есть
-свой `SHA256SUMS`. Тест установщика подменяет последовательный порт,
+ZIP прошивки, файл OTA, архив Companion и контрольные суммы. Для включения
+[тестового APK](../../docs/28/android.md) сначала выполните `sh android/build.sh`,
+затем добавьте флаг `--android` к команде упаковки. CI собирает APK автоматически.
+В архивах прошивки и Companion есть свои файлы `SHA256SUMS`.
+Тест установщика подменяет последовательный порт,
 проверяет запрос на сохранение данных, диалог стирания и загрузку файлов.
 Проверку записи на плату выполняйте отдельно.
 
-Если Actions недоступны, распакуйте `routerbox-site-2.7.0-rc1.zip` в корне
+Если Actions недоступны, распакуйте `routerbox-site-2.8.0-rc1.zip` в корне
 отдельной ветки сайта, например `gh-pages`. Сохраните `.nojekyll`.
 Выберите **Settings → Pages → Deploy from a branch** и корень этой ветки.
 Также можно разместить каталог на HTTPS-сервере или запустить его локально.
@@ -68,7 +74,9 @@ commit to be part of `master` and checks the published site and firmware
 against their SHA-256 sums. To deploy again, select **Actions → RouterBox Pages
 → Run workflow**, choose `master` and enter the published release tag.
 
-The commands above run locally with PlatformIO, Node and Chromium.
+Local packaging always includes Companion. To include the Android test APK
+as CI does, run `sh android/build.sh` and pass `--android` to the packager.
+The commands above run locally with PlatformIO, Python 3.12, Node and Chromium.
 Use a fresh site directory each time. The browser test simulates a serial
 port and stops before writing. For branch hosting, extract the site ZIP,
 including `.nojekyll`, at the root of the Pages branch. Serve that directory

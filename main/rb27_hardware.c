@@ -8,6 +8,9 @@
 #include <sys/time.h>
 #include <inttypes.h>
 #include "esp_timer.h"
+#include "esp_wifi.h"
+#include "led_strip_status.h"
+#include "rb27_hardware_bme.h"
 #include "esp_sntp.h"
 #include "esp_vfs_fat.h"
 #include "driver/sdspi_host.h"
@@ -20,6 +23,7 @@
 #include "rb27_routes.h"
 #include "rb27_hardware.h"
 #include "rb27_hardware_core.h"
+#include "rb27_hardware_json.h"
 #include "rb27_hardware_log.h"
 #include "rb27_hardware_tft.h"
 
@@ -30,16 +34,24 @@
 static hw_config_t cfg;
 static uint64_t used;
 static bool invalid, conflict, started;
-static atomic_bool power_ready;
+static atomic_bool power_ready, rgb_ready;
 static i2c_master_bus_handle_t bus;
-static i2c_master_dev_handle_t rtc, ina;
+static i2c_master_dev_handle_t rtc, ina, gauge, bme;
 typedef struct {
     bool clock_ok, seeded, meter_ok, tft_started, buttons_ok;
     int mv, ma, ups, card;
-    unsigned records;
+    unsigned records, removed;
+    bool bme_ok, gauge_ok, gauge_low, saving, tx_limited;
+    int ambient_centi, humidity_centi;
+    int battery_mv, charge_pct;
+    int64_t sample_ms, low_valid_ms;
 } readings_t;
 static readings_t values = {.ups = -1};
 static portMUX_TYPE values_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static bool fan_ready, fan_on, relays_ready;
+static const int relay_pins[] = {BTN_WAN, BTN_VPN};
+static int64_t relay_until[2];
 
 bool rb27_hardware_pin_reserved(int gpio)
 {
@@ -87,6 +99,45 @@ static void add_device(i2c_master_dev_handle_t *dev, int addr)
 static bool read_regs(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *bytes, size_t n)
 {
     return dev && i2c_master_transmit_receive(dev, &reg, 1, bytes, n, 100) == ESP_OK;
+}
+
+static bool write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t value)
+{
+    uint8_t data[] = {reg, value};
+    return dev && i2c_master_transmit(dev, data, sizeof(data), 100) == ESP_OK;
+}
+
+static bool bme_sample(readings_t *v)
+{
+    uint8_t id, status, t[6], h1, h[7], raw[5];
+    if (!read_regs(bme, 0xd0, &id, 1) || id != 0x60 ||
+        !read_regs(bme, 0xf3, &status, 1) || (status & 9) ||
+        !read_regs(bme, 0x88, t, sizeof(t)) || !read_regs(bme, 0xa1, &h1, 1) ||
+        !read_regs(bme, 0xe1, h, sizeof(h)) ||
+        !write_reg(bme, 0xf2, 1) || !write_reg(bme, 0xf4, 0x21)) return false;
+    // Forced measurement at 1x temperature and humidity, no pressure.
+    vTaskDelay(pdMS_TO_TICKS(20) + 1);
+    float c, rh;
+    if (!read_regs(bme, 0xf3, &status, 1) || (status & 9) ||
+        !read_regs(bme, 0xfa, raw, sizeof(raw)) ||
+        !bme_compensate(t, h1, h, raw, &c, &rh)) return false;
+    v->ambient_centi = (int)(c * 100);
+    v->humidity_centi = (int)(rh * 100);
+    return true;
+}
+
+static bool gauge_sample(readings_t *v)
+{
+    uint8_t ver[2], cell[2], soc[2], config[2];
+    if (!read_regs(gauge, 8, ver, 2) || !read_regs(gauge, 0x0c, config, 2) ||
+        (config[1] & 0x80) || !read_regs(gauge, 2, cell, 2) || !read_regs(gauge, 4, soc, 2) ||
+        !hw_charge(ver[0] << 8 | ver[1], cell[0] << 8 | cell[1], soc[0] << 8 | soc[1],
+                   &v->battery_mv, &v->charge_pct)) return false;
+    bool low = hw_gauge_low(v->gauge_low, v->charge_pct, cfg.low_pct);
+    if (low && !v->gauge_low) rb_notice("Низкий заряд аккумулятора");
+    if (!low && v->gauge_low) rb_notice("Заряд аккумулятора восстановлен");
+    v->gauge_low = low;
+    return true;
 }
 
 static bool set_rtc(time_t now, uint8_t status)
@@ -159,7 +210,7 @@ static bool mount_card(void)
     return false;
 }
 
-static int append_csv(const readings_t *v)
+static int append_csv(readings_t *v)
 {
     char line[192], metrics[32] = ",";
     time_t now = time(NULL);
@@ -170,11 +221,28 @@ static int append_csv(const readings_t *v)
                      router_active_label(), vpn_is_connected(), get_sta_bytes_received(),
                      get_sta_bytes_sent(), v->ups, metrics);
     if (n <= 0 || (size_t)n >= sizeof(line)) return -1;
-    // No formatting, truncation, rotation or arbitrary filename. Refuse a
-    // pre-existing file without our exact header or an incomplete last row.
-    FILE *fp = fopen(CSV_FILE, "a+");
+    char path[64] = CSV_FILE, header[HW_HEADER_SIZE] = HW_COLUMNS;
+    if (cfg.retention) {
+        static int swept;
+        if (now < VALID_CLOCK || now >= 4102444800LL || rb_trial_pending()) return 2;
+        char bme_fields[24] = ",", battery_fields[24] = ",";
+        if (v->bme_ok) snprintf(bme_fields, sizeof(bme_fields), "%d,%d", v->ambient_centi, v->humidity_centi);
+        if (v->gauge_ok) snprintf(battery_fields, sizeof(battery_fields), "%d,%d", v->battery_mv, v->charge_pct);
+        size_t left = sizeof(line) - (n - 1);
+        int extra = snprintf(line + n - 1, left, ",%s,%s,%d\n", bme_fields, battery_fields, v->saving);
+        if (extra <= 0 || (size_t)extra >= left) return -1;
+        n += extra - 1;
+        int today = now / 86400;
+        if (swept != today) {
+            if (!hw_log_sweep("/rbcard", today, cfg.retention, &v->removed)) return -1;
+            swept = today;
+        }
+        hw_day_path(path, "/rbcard", today % HW_LOG_DAYS);
+        hw_day_header(header, today);
+    }
+    FILE *fp = fopen(path, "a+");
     if (!fp) return -1;
-    int result = hardware_log_write(fp, line, n);
+    int result = hw_write_row(fp, line, n, header);
     return fclose(fp) ? -1 : result;
 }
 
@@ -199,23 +267,122 @@ static void tft_draw(const readings_t *v)
     tft_row(7, v->meter_ok ? line : "USB --", TFT_BLUE);
     tft_row(8, v->ups < 0 ? "UPS --" : v->ups & 2 ? "UPS battery low" :
             v->ups ? "UPS on battery" : "UPS mains", v->ups > 0 ? TFT_AMBER : TFT_WHITE);
-    tft_row(9, v->card > 0 ? "SD logging" : v->card < 0 ? "SD stopped" : "SD --",
+    tft_row(9, v->card == 2 ? "SD waiting" : v->card > 0 ? "SD logging" : v->card < 0 ? "SD stopped" : "SD --",
             v->card < 0 ? TFT_AMBER : TFT_WHITE);
+}
+
+// Runs separately from the SD/I2C task so an I/O stall cannot extend a
+// relay pulse or keep cooling inhibited. No filesystem or network calls.
+static bool relay_allowed(int64_t now)
+{
+    return values.sample_ms && now - values.sample_ms < 10000 &&
+           hw_relay_allowed(values.ups, cfg.ups, cfg.gauge, values.gauge_ok, values.gauge_low,
+                            values.low_valid_ms, now);
+}
+
+static void supervise_outputs(void *arg)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    bool trial = rb_trial_pending();
+    portENTER_CRITICAL(&values_lock);
+    if (fan_ready) {
+        bool valid = values.bme_ok && now - values.sample_ms < 10000;
+        bool on = hw_fan(fan_on, valid, values.ambient_centi, cfg.fan_c);
+        if (on != fan_on && gpio_set_level(FAN_EN, on) == ESP_OK) fan_on = on;
+    }
+    if (relays_ready) {
+        for (int i = 0; i < 2; i++) {
+            if (hw_relay_expired(relay_until[i], now, trial, relay_allowed(now))) {
+                if (gpio_set_level(relay_pins[i], 0) == ESP_OK) relay_until[i] = 0;
+            }
+        }
+    }
+    portEXIT_CRITICAL(&values_lock);
+}
+
+static void init_outputs(void)
+{
+    if (!cfg.relays && !cfg.fan) return;
+    gpio_config_t io = {.pin_bit_mask = HW_FAN, .mode = GPIO_MODE_OUTPUT_OD};
+    bool fan = cfg.fan && gpio_set_level(FAN_EN, 1) == ESP_OK && gpio_config(&io) == ESP_OK;
+    io.pin_bit_mask = HW_RELAYS;
+    io.mode = GPIO_MODE_OUTPUT;
+    bool relays = cfg.relays && gpio_set_level(relay_pins[0], 0) == ESP_OK &&
+                  gpio_set_level(relay_pins[1], 0) == ESP_OK && gpio_config(&io) == ESP_OK;
+    if (!relays && !fan) return;
+    esp_timer_handle_t timer;
+    const esp_timer_create_args_t args = {.name = "outputs", .callback = supervise_outputs};
+    if (esp_timer_create(&args, &timer) != ESP_OK) return;
+    if (esp_timer_start_periodic(timer, 100000) != ESP_OK) {
+        esp_timer_delete(timer);
+        return;
+    }
+    portENTER_CRITICAL(&values_lock);
+    fan_ready = fan_on = fan;
+    relays_ready = relays;
+    portEXIT_CRITICAL(&values_lock);
+}
+
+static esp_err_t relay_command(const cJSON *in)
+{
+    int i, seconds;
+    if (!hw_parse_relay(in, &i, &seconds)) return ESP_ERR_INVALID_ARG;
+    int64_t now = esp_timer_get_time() / 1000;
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    if (seconds && rb_trial_pending()) return result;
+    portENTER_CRITICAL(&values_lock);
+    if (relays_ready && (!seconds || (relay_allowed(now) && !relay_until[i]))) {
+        result = gpio_set_level(relay_pins[i], seconds > 0);
+        if (result == ESP_OK) relay_until[i] = seconds ? now + seconds * 1000 : 0;
+    }
+    portEXIT_CRITICAL(&values_lock);
+    return result;
+}
+
+// Keep WAN and AP alive. Never increase a lower user limit, or overwrite a
+// power setting changed independently while the cap was in effect.
+static void saver_update(readings_t *v)
+{
+    static int8_t prior;
+    v->saving = hw_saving(cfg.saver, rb27_car(), v->ups);
+    if (!v->saving && !v->tx_limited) return;
+    int8_t power;
+    if (esp_wifi_get_max_tx_power(&power) != ESP_OK) return;
+    if (v->tx_limited && power != 28) v->tx_limited = false;
+    if (v->saving && power > 28 && esp_wifi_set_max_tx_power(28) == ESP_OK) {
+        prior = power;
+        v->tx_limited = true;
+    } else if (!v->saving && v->tx_limited && esp_wifi_set_max_tx_power(prior) == ESP_OK) {
+        v->tx_limited = false;
+    }
+}
+
+bool rb27_event_rgb(bool traffic, uint8_t color[3])
+{
+    if (!atomic_load(&rgb_ready)) return false;
+    portENTER_CRITICAL(&values_lock);
+    readings_t v = values;
+    portEXIT_CRITICAL(&values_lock);
+    if (!cfg.rgb && !v.saving) return false;
+    int event = hw_rgb_event(rb_internet_ready(), traffic, v.bme_ok && v.ambient_centi >= cfg.fan_c * 100,
+                             v.ups, v.gauge_ok && v.gauge_low);
+    for (int i = 0; i < 3; i++)
+        color[i] = v.saving ? 0 : cfg.colors[event][i] / 4;
+    return true;
 }
 
 static void poll_inputs(readings_t *v, bool ups_ready, int64_t ms)
 {
     static hw_button_t wan, vpn, modem;
-    static hw_ups_t ups;
+    static hw_supervisor_t supervisor;
     if (ups_ready) {
         int bits = (!gpio_get_level(UPS_BAT)) | ((!gpio_get_level(UPS_LOW)) << 1);
-        if (hw_stable_ups(&ups, bits, ms) && bits != v->ups) {
-            int old = v->ups;
-            v->ups = bits;
-            if ((bits & 1) && (old < 0 || !(old & 1))) rb_notice("ИБП работает от батареи");
-            if (!(bits & 1) && old >= 0 && (old & 1)) rb_notice("Сетевое питание ИБП восстановлено");
-            if ((bits & 2) && (old < 0 || !(old & 2))) rb_notice("Низкий заряд батареи ИБП");
-        }
+        unsigned events = hw_power_events(&supervisor, bits, ms, rb27_car(), rb27_dacha(), &v->ups);
+        v->low_valid_ms = supervisor.low_valid_ms;
+        if (events & HW_MAINS_LOST) rb_notice("Основное питание отключено. ИБП работает от батареи");
+        if (events & HW_MAINS_BACK) rb_notice("Сетевое питание ИБП восстановлено");
+        if (events & HW_UPS_LOW) rb_notice("Низкий заряд батареи ИБП");
+        if (events & HW_OUTAGE_REMINDER) rb_notice("Дача · Основное питание всё ещё отключено");
     }
     if (!v->buttons_ok) return;
     bool a = hw_press(&wan, !gpio_get_level(BTN_WAN), ms);
@@ -234,6 +401,13 @@ static bool input_pins(uint64_t mask)
     return gpio_config(&io) == ESP_OK;
 }
 
+static void publish_readings(const readings_t *v)
+{
+    portENTER_CRITICAL(&values_lock);
+    values = *v;
+    portEXIT_CRITICAL(&values_lock);
+}
+
 static void hardware_task(void *arg)
 {
     readings_t v = {.ups = -1};
@@ -241,6 +415,8 @@ static void hardware_task(void *arg)
     v.buttons_ok = cfg.buttons && input_pins(HW_BUTTONS);
     if (bus && cfg.rtc) add_device(&rtc, 0x68);
     if (bus && cfg.ina) add_device(&ina, 0x40);
+    if (bus && cfg.bme) add_device(&bme, 0x76);
+    if (bus && cfg.gauge) add_device(&gauge, 0x36);
     if (rtc) clock_sample(&v);
     if (cfg.tf) v.card = mount_card() ? 1 : -1;
     v.tft_started = cfg.tft && tft_init();
@@ -248,6 +424,7 @@ static void hardware_task(void *arg)
     for (;;) {
         int64_t ms = esp_timer_get_time() / 1000;
         poll_inputs(&v, ups_ready, ms);
+        if (ups_ready) publish_readings(&v);
         if (rtc && ms >= clock_at) {
             clock_at = ms + 60000;
             clock_sample(&v);
@@ -255,27 +432,41 @@ static void hardware_task(void *arg)
         if (ms >= sample_at) {
             sample_at = ms + 2000;
             if (ina) v.meter_ok = meter_sample(&v);
+            if (bme) v.bme_ok = bme_sample(&v);
+            if (gauge) v.gauge_ok = gauge_sample(&v);
+            saver_update(&v);
+            v.sample_ms = ms;
+            // Let the independent outputs timer see alarm states before SD/display I/O.
+            publish_readings(&v);
             if (v.card > 0 && ms >= log_at) {
-                log_at = ms + 60000;
                 v.card = append_csv(&v);
-                if (v.card > 0) ++v.records;
+                log_at = ms + (v.card == 2 ? 5000 : v.saving ? 300000 : 60000);
+                if (v.card == 1) ++v.records;
             }
-            if (v.tft_started) tft_draw(&v);
+            static int64_t tft_at;
+            if (v.tft_started && ms >= tft_at) {
+                tft_draw(&v);
+                tft_at = ms + (v.saving ? 30000 : 2000);
+            }
         }
-        portENTER_CRITICAL(&values_lock);
-        values = v;
-        portEXIT_CRITICAL(&values_lock);
+        publish_readings(&v);
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
 
 void rb27_hardware_init(void)
 {
-    hw_config_t saved;
-    cfg = (hw_config_t){.version = 1, .shunt_mohm = 10};
+    cfg = hw_defaults();
+    hw_config_t saved = cfg;
     if (rb27_load_record(HARDWARE_KEY, &saved, sizeof(saved))) {
-        invalid = !hw_valid(&saved);
+        invalid = saved.version != 2 || !hw_valid(&saved);
         if (!invalid) cfg = saved;
+    } else if (rb27_load_record(HARDWARE_KEY, &saved, HW_V1_SIZE)) {
+        invalid = saved.version != 1 || !hw_valid(&saved);
+        if (!invalid) {
+            cfg = saved;
+            cfg.version = 2;
+        }
     }
     bool enabled;
     int sda, scl;
@@ -283,10 +474,12 @@ void rb27_hardware_init(void)
     if (enabled && sda >= 0 && sda < 64 && scl >= 0 && scl < 64)
         used = HW_PIN(sda) | HW_PIN(scl);
     uint64_t pins = hw_pins(&cfg);
-    if (!pins) return;
     used |= pins;
     conflict = pins_busy(&cfg);
     if (conflict) return;
+    atomic_store(&rgb_ready, led_strip_is_active());
+    if (!pins) return;
+    init_outputs();
     if (cfg.power) {
         const gpio_config_t en = {.pin_bit_mask = HW_POWER, .mode = GPIO_MODE_OUTPUT_OD};
         // Preload the high-impedance level before enabling the output.
@@ -300,9 +493,55 @@ void rb27_hardware_init(void)
 
 void rb27_hardware_status(cJSON *out)
 {
+    int64_t now = esp_timer_get_time() / 1000;
     portENTER_CRITICAL(&values_lock);
     readings_t v = values;
+    bool ready = relays_ready && relay_allowed(now);
+    bool fan = fan_on;
+    int left1 = hw_relay_left(relay_until[0], now);
+    int left2 = hw_relay_left(relay_until[1], now);
     portEXIT_CRITICAL(&values_lock);
+    if (now - v.sample_ms >= 10000) {
+        v.bme_ok = v.gauge_ok = v.meter_ok = false;
+    }
+    if (!hw_ups_fresh(v.low_valid_ms, now)) v.ups = -1;
+    cJSON_AddBoolToObject(out, "bme", cfg.bme);
+    cJSON_AddBoolToObject(out, "gauge", cfg.gauge);
+    cJSON_AddBoolToObject(out, "fan", cfg.fan);
+    cJSON_AddBoolToObject(out, "relays", cfg.relays);
+    cJSON_AddBoolToObject(out, "saver", cfg.saver);
+    cJSON_AddBoolToObject(out, "rgb", cfg.rgb);
+    cJSON_AddNumberToObject(out, "fanC", cfg.fan_c);
+    cJSON_AddNumberToObject(out, "lowPct", cfg.low_pct);
+    cJSON_AddNumberToObject(out, "retention", cfg.retention);
+    cJSON_AddNumberToObject(out, "removed", v.removed);
+    cJSON_AddBoolToObject(out, "saving", v.saving);
+    cJSON_AddBoolToObject(out, "txLimited", v.tx_limited);
+    cJSON_AddBoolToObject(out, "car", rb27_car());
+    cJSON_AddBoolToObject(out, "dacha", rb27_dacha());
+    if (v.ups >= 0) cJSON_AddBoolToObject(out, "mains", !(v.ups & 1));
+    if (v.bme_ok) {
+        cJSON_AddNumberToObject(out, "ambientC", v.ambient_centi / 100.0);
+        cJSON_AddNumberToObject(out, "humidityPct", v.humidity_centi / 100.0);
+    }
+    if (v.gauge_ok) {
+        cJSON_AddNumberToObject(out, "batteryMv", v.battery_mv);
+        cJSON_AddNumberToObject(out, "chargePct", v.charge_pct);
+        cJSON_AddBoolToObject(out, "chargeLow", v.gauge_low);
+    }
+    if (fan_ready) cJSON_AddBoolToObject(out, "fanOn", fan);
+    if (relays_ready) {
+        cJSON_AddBoolToObject(out, "relayOn", left1 > 0 || left2 > 0);
+        cJSON_AddNumberToObject(out, "left1", left1);
+        cJSON_AddNumberToObject(out, "left2", left2);
+    }
+    cJSON_AddBoolToObject(out, "relayReady", ready);
+    cJSON_AddBoolToObject(out, "rgbReady", atomic_load(&rgb_ready));
+    cJSON *colors = cJSON_AddArrayToObject(out, "colors");
+    if (colors) for (int i = 0; i < RGB_COUNT; i++) {
+        const uint8_t *rgb = cfg.colors[i];
+        cJSON_AddItemToArray(colors, cJSON_CreateNumber(rgb[0] << 16 | rgb[1] << 8 | rgb[2]));
+    }
     cJSON_AddBoolToObject(out, "rtc", cfg.rtc);
     cJSON_AddBoolToObject(out, "ina", cfg.ina);
     cJSON_AddBoolToObject(out, "ups", cfg.ups);
@@ -329,21 +568,10 @@ void rb27_hardware_status(cJSON *out)
 
 esp_err_t rb27_hardware_action(const char *op, const cJSON *in, cJSON *out)
 {
+    if (!strcmp(op, "relay")) return relay_command(in);
     if (strcmp(op, "save")) return ESP_ERR_INVALID_ARG;
-    hw_config_t next = {.version = 1};
-    const struct { const char *name; uint8_t *dest; } fields[] = {
-        {"rtc", &next.rtc}, {"ina", &next.ina}, {"ups", &next.ups}, {"tf", &next.tf},
-        {"tft", &next.tft}, {"buttons", &next.buttons}, {"power", &next.power}
-    };
-    for (unsigned i = 0; i < sizeof(fields)/sizeof(*fields); ++i) {
-        const cJSON *j = cJSON_GetObjectItemCaseSensitive(in, fields[i].name);
-        if (!cJSON_IsBool(j)) return ESP_ERR_INVALID_ARG;
-        *fields[i].dest = cJSON_IsTrue(j);
-    }
-    const cJSON *shunt = cJSON_GetObjectItemCaseSensitive(in, "shunt");
-    if (!cJSON_IsNumber(shunt) || shunt->valuedouble != shunt->valueint ||
-        shunt->valueint < 1 || shunt->valueint > 100) return ESP_ERR_INVALID_ARG;
-    next.shunt_mohm = shunt->valueint;
+    hw_config_t next;
+    if (!hw_parse_settings(in, &next)) return ESP_ERR_INVALID_ARG;
     if (pins_busy(&next)) {
         cJSON_AddStringToObject(out, "error", "GPIO/SPI conflict");
         return ESP_ERR_INVALID_STATE;

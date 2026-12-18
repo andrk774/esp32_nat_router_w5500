@@ -8,6 +8,7 @@
 static int64_t tick=100000000, last_offset;
 static unsigned update_id, sends, reboots, resets, checks, overrides;
 static bool safe, guest, trial, blocked, password=true, alerts=true, send_ok=true;
+static bool roaming, quota_offered;
 static bool trial_during_poll, oversize, request_error;
 static char response[2048], answer[2048], first_button[128], recipient[20];
 static bot_config_t saved;
@@ -23,7 +24,8 @@ bool rb_internet_ready(void) { return true; }
 bool rb_online_alerts_enabled(void) { return alerts; }
 bool rb_smart_enabled(void) { return true; }
 uint32_t rb_mobile_limit_mib(void) { return 99; }
-bool rb27_mobile_blocked(void) { return blocked; }
+bool rb27_roaming_blocked(void) { return roaming; }
+bool rb27_mobile_blocked(void) { return blocked || roaming; }
 void rb27_mobile_override(bool value) { assert(value); ++overrides; blocked=false; }
 void rb27_reboot(void) { ++reboots; }
 int router_request(bool reset) { if (reset) ++resets; else ++checks; return ESP_OK; }
@@ -93,6 +95,10 @@ bool rb_online_telegram_send(const char *json)
     snprintf(recipient,sizeof(recipient),"%s",string(root,"chat_id"));
     const cJSON *keys=item(item(root,"reply_markup"),"keyboard");
     assert(cJSON_IsArray(keys) && keys->child && keys->child->child);
+    quota_offered=false;
+    const cJSON *row,*key;
+    cJSON_ArrayForEach(row,keys) cJSON_ArrayForEach(key,row)
+        if (!strcmp(cJSON_GetStringValue(key),buttons[QUOTA])) quota_offered=true;
     snprintf(first_button,sizeof(first_button),"%s",cJSON_GetStringValue(keys->child->child));
     cJSON_Delete(root);
     return send_ok;
@@ -169,7 +175,7 @@ int main(void)
     assert(!sends);
     send_text("/start"); assert(!strcmp(first_button,"Статистика"));
     assert(!rb27_telegram_poll() && sends==1); // same update ID
-    send_text("Статистика"); assert(strstr(answer,"3.0"));
+    send_text("Статистика"); assert(strstr(answer,"3.0") && strstr(answer,"расчётный период"));
     send_text("Клиенты"); assert(strstr(answer,":9F"));
     send_text("Модем"); assert(strstr(answer,"-71") && strstr(answer,"-11.5"));
     send_text("Баланс"); assert(strstr(answer,"42 RUB"));
@@ -194,7 +200,22 @@ int main(void)
     send_text("Отмена"); send_text(confirmation); assert(!resets);
     send_text("Перезапуск модема");
     send_text(first_button); assert(resets==1);
+    roaming=true;
+    send_text("WAN");
+    assert(!quota_offered && strstr(answer,"роуминг"));
+    send_text(buttons[QUOTA]);
+    assert(!quota_offered && !overrides && strstr(answer,"роуминг"));
     blocked=true;
+    send_text("/menu"); assert(!quota_offered);
+    roaming=false;
+    send_text("/menu"); assert(quota_offered);
+    send_text(buttons[QUOTA]);
+    strcpy(confirmation,first_button);
+    assert(strstr(confirmation,"Подтвердить "));
+    roaming=true; // The backup may start roaming during the challenge.
+    send_text(confirmation);
+    assert(!overrides && !quota_offered && strstr(answer,"роуминг"));
+    roaming=false;
     send_text("Перезапуск модема");
     assert(!strcmp(first_button,"Статистика") && resets==1);
     send_text("Снять лимит до перезагрузки");

@@ -1,0 +1,10 @@
+<resources>
+    <style name="RouterTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#007760</item>
+        <item name="android:windowBackground">#F2F6F5</item>
+        <item name="android:statusBarColor">#F2F6F5</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#102E33</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

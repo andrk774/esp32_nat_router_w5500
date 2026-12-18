@@ -151,6 +151,8 @@ static esp_err_t create_ppp_modem(void)
         modem_cfg.pdp.apn = s_apn;
     }
 #if CONFIG_ROUTER_UNIVERSAL
+    // An explicit network APN takes precedence over automatic selection.
+    if (s_apn[0]) s_auto_apn = false;
     // Keep modem_at's dial-up parser isolated from unsolicited replies.
     static usb_modem_id_t dial_ids[sizeof(s_modem_id_list) / sizeof(*s_modem_id_list)];
     memcpy(dial_ids, s_modem_id_list, sizeof(dial_ids));
@@ -163,6 +165,10 @@ static esp_err_t create_ppp_modem(void)
         ESP_LOGW(TAG, "modem telemetry unavailable");
     }
     ESP_RETURN_ON_ERROR(usbh_modem_install(&modem_cfg), TAG, "usbh_modem_install failed");
+#if CONFIG_ROUTER_UNIVERSAL
+    if (s_home_only || s_auto_apn)
+        ESP_RETURN_ON_ERROR(usbh_modem_ppp_auto_connect(false), TAG, "PPP manual start unavailable");
+#endif
     s_netif = usbh_modem_get_netif();
     ESP_RETURN_ON_FALSE(s_netif != NULL, ESP_FAIL, TAG, "modem netif is NULL");
     return ESP_OK;
@@ -215,6 +221,10 @@ esp_err_t usb_modem_uplink_init(esp_netif_t **out_netif)
     ESP_RETURN_ON_FALSE(!s_initialized, ESP_ERR_INVALID_STATE, TAG, "already initialized");
     ESP_RETURN_ON_FALSE(s_mode != MODE_UNSET && (s_mode != MODE_PPP || s_apn),
                         ESP_ERR_INVALID_ARG, TAG, "invalid modem settings");
+#if CONFIG_ROUTER_UNIVERSAL
+    // HiLink/RNDIS/ECM expose no trusted registration state.
+    if (s_home_only && s_mode != MODE_PPP) return ESP_ERR_NOT_SUPPORTED;
+#endif
     ESP_LOGI(TAG, "USB modem uplink: %s", usb_modem_uplink_name());
     if (s_mode != MODE_PPP) {
         ESP_RETURN_ON_ERROR(install_usb_host(), TAG, "USB host / CDC driver install failed");
@@ -265,6 +275,7 @@ void usb_modem_info(char *operator_name, size_t op_len, int *rssi_dbm, char *net
 
 #if CONFIG_ROUTER_UNIVERSAL
     modem27_read(operator_name, op_len, rssi_dbm, network, net_len);
+    modem28_dial();
 #else
     at_handle_t at = s_has_at_port && esp_netif_is_netif_up(s_netif) ? usbh_modem_get_atparser() : NULL;
     if (at) {

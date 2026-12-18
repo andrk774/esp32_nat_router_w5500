@@ -31,7 +31,7 @@ typedef struct { char *text; size_t length, limit; bool overflow, failed; } resp
 typedef struct { char text[256]; } message_t;
 typedef struct {
     char tag[32];
-    bool busy, failed, available;
+    bool busy, failed, available, empty;
 } update_t;
 enum delivery { DISABLED, WAITING, SENT, FAILED };
 static atomic_int delivery;
@@ -158,9 +158,12 @@ static void check_releases(void)
     if (one_request(NULL,NULL,&r) && !r.overflow && !r.failed && r.text) {
         cJSON *list = cJSON_ParseWithOpts(r.text,NULL,true);
         if (cJSON_IsArray(list)) {
-            const char *tag = rb_release_tag(list);
+            const char *tag = rb_release_channel(list,rb28_testing(),rb28_signed_only());
             rb_version_t remote, local;
-            if (tag && rb_parse_version(tag,&remote) &&
+            if (!tag) {
+                result.empty=true;
+                result.failed=false;
+            } else if (rb_parse_version(tag,&remote) &&
                 rb_parse_version(esp_app_get_description()->version,&local)) {
                 strlcpy(result.tag,tag,sizeof(result.tag));
                 result.available = rb_after(remote,local);
@@ -229,6 +232,7 @@ void rb_online_start(const rb_options_t *options)
 
 void rb_notice(const char *message)
 {
+    if (message && *message) rb27_record_notice(message);
     if (!worker || !notices || !message || !*message || strlen(message)>=sizeof(((message_t *)0)->text)) return;
     message_t item;
     strlcpy(item.text,message,sizeof(item.text));
@@ -268,6 +272,7 @@ void rb_online_status(cJSON *root)
     if (!obj) return;
     cJSON_AddBoolToObject(obj,"busy",state.busy);
     cJSON_AddBoolToObject(obj,"error",state.failed);
+    cJSON_AddBoolToObject(obj,"empty",state.empty);
     cJSON_AddBoolToObject(obj,"available",state.available);
     cJSON_AddStringToObject(obj,"version",state.tag[0] ? state.tag+1 : "");
     char url[128] = RELEASES;

@@ -20,6 +20,12 @@ for mode in wifi eth usb; do
     echo "Settings tests passed ($mode)"
 done
 compile_and_run tests/wan_test.c
+compile_and_run tests/maintenance28_test.c
+compile_and_run tests/modem28_test.c
+compile_and_run tests/insight28_test.c
+compile_and_run tests/hardware28_test.c
+compile_and_run tests/rules28_test.c
+sh tests/access28.sh
 sh tests/routes27_vpn.sh
 compile_and_run tests/system27_test.c
 compile_and_run tests/hardware27_test.c
@@ -36,26 +42,35 @@ compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs
 # The full profile round trip also exercises JSON parsing and serialization.
 # Point CJSON_DIR at the ESP-IDF cJSON sources to enable this optional test.
 if [ -n "${CJSON_DIR:-}" ]; then
+    wg=components/esp_wireguard/src
+    set -- "$wg/crypto.c" "$wg/crypto/refc/chacha20.c" "$wg/crypto/refc/chacha20poly1305.c" "$wg/crypto/refc/poly1305-donna.c"
     "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ETH_UPLINK=1 -DCONFIG_ROUTER_UNIVERSAL=1 \
         -Itests/profile_stubs -Itests/ota_stubs -Itests/stubs -Iinclude -Imain \
         -I"$CJSON_DIR" tests/profile_test.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
     "$bin"
     "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ROUTER_UNIVERSAL=1 \
         -Itests/recovery_stubs -Itests/ota_stubs -Itests/stubs -Iinclude \
-        -I"$CJSON_DIR" tests/recovery_test.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
+        -I"$CJSON_DIR" tests/recovery_test.c "$@" "$CJSON_DIR/cJSON.c" -lm -o "$bin"
     "$bin"
     compile_and_run -I"$CJSON_DIR" -Imain -Itests/telegram27_stubs -Itests/ota_stubs \
         -DCONFIG_ROUTER_UNIVERSAL=1 tests/telegram27_test.c "$CJSON_DIR/cJSON.c" -lm
     compile_and_run -I"$CJSON_DIR" tests/update27_test.c "$CJSON_DIR/cJSON.c" -lm
     "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ROUTER_UNIVERSAL=1 \
         -Itests/recovery_stubs -Itests/ota_stubs -Itests/stubs -Iinclude \
-        -I"$CJSON_DIR" tests/update27_backup.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
+        -I"$CJSON_DIR" tests/update27_backup.c "$@" "$CJSON_DIR/cJSON.c" -lm -o "$bin"
     "$bin"
     "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ROUTER_UNIVERSAL=1 -DCONFIG_ETH_UPLINK=1 \
         -Itests/routes27_stubs -Itests/ota_stubs -Itests/stubs -Iinclude -Imain \
         -Icomponents/esp_wireguard/include -I"$CJSON_DIR" tests/routes27_test.c \
         components/esp_wireguard/src/wireguard_awg.c "$CJSON_DIR/cJSON.c" -lm -o "$bin"
     "$bin"
+    compile_and_run -I"$CJSON_DIR" tests/hardware28_json.c "$CJSON_DIR/cJSON.c" -lm
+    compile_and_run -I"$CJSON_DIR" -Imain -Itests/telegram27_stubs -Itests/ota_stubs \
+        -Itests/modem28_stubs -Iusb_modem_components/usb_modem_uplink \
+        -DCONFIG_ROUTER_UNIVERSAL=1 tests/modem28_api.c "$CJSON_DIR/cJSON.c" -lm
     sh tests/network27_mock.sh "$CJSON_DIR"
+    sh tests/maintenance28_mock.sh "$CJSON_DIR"
+    sh tests/rules28_mock.sh "$CJSON_DIR"
+    sh tests/insight28_mock.sh "$CJSON_DIR"
     compile_and_run -I"$CJSON_DIR" tests/release_test.c "$CJSON_DIR/cJSON.c" -lm
 fi

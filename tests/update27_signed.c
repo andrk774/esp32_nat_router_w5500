@@ -8,6 +8,8 @@
 #include "ota_trial.h"
 #include "recovery.h"
 #include "../main/rb27_update.h"
+#include "../main/rb28_maintenance.h"
+bool rb28_image_allowed(const uint8_t *data,size_t n) { return rb28_layout_ok(data,n,0,1); }
 
 #define ESP_ERR_NO_MEM 4
 #define ESP_ERR_INVALID_STATE 5
@@ -84,6 +86,7 @@ esp_err_t recovery_backup_before_ota(void)
     return ESP_OK;
 }
 void rb27_request_reboot(void) { assert(false); }
+bool rb28_testing(void) { return false; }
 bool rb27_outbound_allowed(void) { return true; }
 void rb27_reboot_after_update(void) { reboots++; }
 static const esp_app_desc_t *esp_app_get_description(void) { return &local; }
@@ -115,7 +118,7 @@ static int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c)
 {
     received = 0;
     status = 200;
-    if (!strcmp(c->url, RB_API "/latest")) {
+    if (!strcmp(c->url, RB_API "/latest") || !strcmp(c->url,RB_API "/tags/v2.7.1")) {
         response = (const uint8_t *)metadata;
         response_len = strlen(metadata);
     } else if (!strcmp(c->url, RB_ASSETS "/v2.7.1/esp32-s3-router-2.7.1.signed.bin") ||
@@ -217,6 +220,12 @@ int main(int argc, char **argv)
         "\"browser_download_url\":\"" RB_ASSETS "/v2.7.1/esp32-s3-router-2.7.1.bin\","
         "\"digest\":\"sha256:%s\",\"size\":%zu}]}", sha,data_len);
     cJSON_AddBoolToObject(in,"allowUnsigned",true);
+    cJSON_ReplaceItemInObject(in,"tag",cJSON_CreateString("v2.7.1"));
+    cJSON_AddBoolToObject(in,"scheduled",true);
+    char *flag=strstr(metadata,"\"prerelease\":false")+strlen("\"prerelease\":");
+    memcpy(flag,"true ",5);
+    assert(rb27_update_action("install",in,NULL)==ESP_OK && stage==RELEASE_ERROR && selected==2);
+    memcpy(flag,"false",5);
     assert(rb27_update_action("install",in,NULL) == ESP_OK && selected == 3 && reboots == 3);
     cJSON_Delete(in);
     puts("Signed local and GitHub OTA integration tests passed");

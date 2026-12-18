@@ -37,7 +37,7 @@ enum stage {
 static _Atomic enum stage stage;
 static atomic_int progress;
 static atomic_bool busy;
-static enum trust policy;
+static _Atomic enum trust policy;
 static uint8_t public_key[RB_KEY_SIZE];
 
 bool rb27_update_busy(void)
@@ -128,6 +128,7 @@ static bool image_matches(const uint8_t *bytes, size_t length, const char *tag)
         app.magic_word != ESP_APP_DESC_MAGIC_WORD ||
         strncmp(app.project_name, local->project_name, sizeof(app.project_name)) ||
         !memchr(app.version, 0, sizeof(app.version))) return false;
+    if (!rb28_image_allowed(bytes,length)) return false;
     if (tag && strcmp(tag + 1, app.version)) return false;
     if (!tag && policy == UNSET) return true; // legacy, deliberate local recovery
     rb_version_t remote, current;
@@ -278,8 +279,10 @@ static size_t fetch(const char *url, uint8_t *bytes, size_t cap, bool asset)
     return ok ? used : 0;
 }
 
-static enum stage download(const char *tag)
+typedef struct { char tag[32]; bool stable; } request_t;
+static enum stage download(const request_t *request)
 {
+    const char *tag=request->tag;
     stage = METADATA;
     char url[160];
     if (*tag) snprintf(url, sizeof(url), RB_API "/tags/%s", tag);
@@ -291,7 +294,9 @@ static enum stage download(const char *tag)
     cJSON *meta = n && !memchr(json, 0, n) ? cJSON_ParseWithOpts(json, NULL, true) : NULL;
     free(json);
     rb_asset_t asset;
-    bool found = meta && rb_select_asset(meta, tag, esp_app_get_description()->version,
+    bool found = meta && (!request->stable ||
+        (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(meta,"prerelease")) && !strstr(tag,"-rc"))) &&
+        rb_select_asset(meta, tag, esp_app_get_description()->version,
                                          policy == PINNED, &asset);
     cJSON_Delete(meta);
     if (!found) return RELEASE_ERROR;
@@ -336,6 +341,13 @@ void rb27_update_status(cJSON *out)
     }
 }
 
+bool rb28_signed_only(void) { return policy!=UNSET; }
+
+bool rb28_update_permitted(bool plain)
+{
+    return ota_trial_update_allowed() && key_matches() && (policy==PINNED || (plain && policy==UNSET));
+}
+
 esp_err_t rb27_update_action(const char *op, const cJSON *in, cJSON *out)
 {
     if (busy || ota_trial_pending() || recovery_pending()) return ESP_ERR_INVALID_STATE;
@@ -366,7 +378,11 @@ esp_err_t rb27_update_action(const char *op, const cJSON *in, cJSON *out)
         return ESP_ERR_INVALID_STATE;
     }
     if (!rb27_outbound_allowed() || !start()) return ESP_ERR_INVALID_STATE;
-    char *copy = strdup(tag);
+    request_t *copy=malloc(sizeof(*copy));
+    if (copy) {
+        strcpy(copy->tag,tag); // rb_new_tag limits length to 29
+        copy->stable=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in,"scheduled")) && !rb28_testing();
+    }
     if (!copy || xTaskCreate(update_task, "rb_ota", 12288, copy, 3, NULL) != pdPASS) {
         free(copy);
         finish(MEMORY_ERROR);

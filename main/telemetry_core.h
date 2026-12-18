@@ -112,14 +112,49 @@ static inline traffic_totals_t traffic_totals(const traffic_book_t *book, teleme
     return totals;
 }
 
-// Keep an exhausted allowance exhausted across a reboot. Until the clock
-// syncs, attribute new bytes provisionally to the last known billing month.
-static inline uint64_t guarded_usage(const traffic_book_t *book, telemetry_clock_t now)
+typedef struct {
+    unsigned first, length, elapsed;
+    uint64_t mobile;
+} billing_t;
+
+static inline unsigned month_length(unsigned year, unsigned month)
 {
-    if (now.date) return traffic_totals(book,now).month.mobile;
-    const traffic_day_t *last=&book->live.today;
-    telemetry_clock_t saved={.date=last->date,.number=last->number};
-    return book->live.pending.mobile+(last->date ? traffic_totals(book,saved).month.mobile : 0);
+    static const unsigned char days[12]={31,28,31,30,31,30,31,31,30,31,30,31};
+    if (month==2 && !(year%4) && (year%100 || !(year%400))) return 29;
+    return days[month-1];
+}
+
+// 29–31 become the last calendar day in a shorter month. Use local day
+// numbers so clock changes never add or remove an hour of allowance.
+static inline billing_t billing_cycle(const traffic_book_t *book, telemetry_clock_t now, unsigned day)
+{
+    billing_t cycle={0};
+    if (!now.date) {
+        cycle.mobile=book->live.pending.mobile;
+        now.date=book->live.today.date;
+        now.number=book->live.today.number;
+    }
+    unsigned year=now.date/10000,month=now.date/100%100,d=now.date%100;
+    if (!year || !month || month>12 || !d || d>31 || !now.number) return cycle;
+    if (!day || day>31) day=1;
+    unsigned span=month_length(year,month);
+    unsigned start=day<span ? day : span;
+    if (d>=start) {
+        unsigned next=month_length(year+(month==12),month==12?1:month+1);
+        cycle.elapsed=d-start+1;
+        cycle.length=span-start+(day<next ? day : next);
+    } else {
+        unsigned prev=month_length(year-(month==1),month==1?12:month-1);
+        unsigned prior=day<prev ? day : prev;
+        cycle.elapsed=d+prev-prior+1;
+        cycle.length=prev-prior+start;
+    }
+    cycle.first=now.number+1-cycle.elapsed;
+    for (unsigned age=0;age<cycle.elapsed && age<TRAFFIC_DAYS;age++) {
+        const traffic_day_t *entry=traffic_day(book,now.number-age);
+        if (entry) cycle.mobile+=entry->usage.mobile;
+    }
+    return cycle;
 }
 
 static inline unsigned traffic_alert(traffic_live_t *live, uint32_t limit_mib, uint64_t used)

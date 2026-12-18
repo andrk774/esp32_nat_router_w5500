@@ -97,7 +97,12 @@ static int device_json(char *buf, size_t len)
     char config_link[48] = "";
     if (web_ui_port) {
         char url[32];
+#if CONFIG_ROUTER_UNIVERSAL
+        extern bool rb_access_tls(void);
+        format_web_endpoint(url, sizeof(url), my_ip ? my_ip : my_ap_ip, web_ui_port, rb_access_tls());
+#else
         format_web_url(url, sizeof(url), my_ip ? my_ip : my_ap_ip, web_ui_port);
+#endif
         snprintf(config_link, sizeof(config_link), ",\"cu\":\"%s\"", url);
     }
     return snprintf(buf, len,

@@ -6,6 +6,33 @@
 
 static usbh_cdc_port_handle_t s_at_port;
 static unsigned s_session;
+static atomic_uint s_home_tick;
+static bool s_home_only, s_auto_apn, s_dial_sent;
+static bool s_fallback, s_retried_apn;
+static TickType_t s_attach_tick, s_fallback_tick;
+static _Atomic(const char *) s_applied_apn;
+
+void usb_modem_policy(bool home_only, bool automatic_apn)
+{
+    s_home_only = home_only;
+    s_auto_apn = automatic_apn;
+}
+
+const char *usb_modem_auto_apn(void)
+{
+    return atomic_load(&s_applied_apn);
+}
+
+// Called from the IP output hook as well as the WAN monitor. A slow AT
+// command cannot hold a packet lock or renew a stale home registration.
+bool usb_modem_home(void)
+{
+    unsigned stamp = atomic_load(&s_home_tick);
+    if (!stamp) return false;
+    if ((unsigned)xTaskGetTickCount()-stamp < pdMS_TO_TICKS(15000)) return true;
+    atomic_compare_exchange_strong(&s_home_tick, &stamp, 0);
+    return false;
+}
 static uint8_t s_address;
 static bool s_quectel;
 static SemaphoreHandle_t s_serial;
@@ -53,17 +80,18 @@ static void modem27_attach(usbh_cdc_device_event_data_t *data, const usb_modem_i
         .dev_addr = data->new_dev.dev_addr,
         .itf_num = id->at_itf_num,
         .flags = USBH_CDC_FLAGS_DISABLE_NOTIFICATION,
-        .in_transfer_buffer_size = 256, .out_transfer_buffer_size = 128,
+        .in_transfer_buffer_size = 256, .out_transfer_buffer_size = 320,
         .cbs.recv_data = modem27_rx
     };
     usbh_cdc_port_handle_t handle;
     if (usbh_cdc_port_open(&cfg, &handle) != ESP_OK) return;
     xSemaphoreTake(s_serial, portMAX_DELAY);
     s_at_port = handle;
+    s_attach_tick = xTaskGetTickCount();
     s_address = cfg.dev_addr;
     s_quectel = data->new_dev.device_desc->idVendor == 0x2c7c &&
                 data->new_dev.device_desc->idProduct == 0x0125;
-    s_radio = (modem27_radio_t){.session = ++s_session, .rsrp=-999, .rsrq_x2=-999, .sinr_x5=-999};
+    s_radio = (modem27_radio_t){.session = ++s_session, .registration=-1, .rssi=-999, .rsrp=-999, .rsrq_x2=-999, .sinr_x5=-999};
     s_has_at_port = true;
     xSemaphoreGive(s_serial);
 }
@@ -72,7 +100,10 @@ static void modem27_detach(uint8_t address)
 {
     // CDC closes the underlying port after this callback returns.
     xSemaphoreTake(s_serial, portMAX_DELAY);
-    if (address == s_address) {
+    if (address == s_address || !s_at_port) {
+        s_fallback = s_dial_sent = false;
+        atomic_store(&s_applied_apn, NULL);
+        atomic_store(&s_home_tick, 0);
         s_has_at_port = false;
         s_at_port = NULL;
         s_collect = NULL;
@@ -109,7 +140,9 @@ static bool at_line(const char *r, const char *prefix)
 static esp_err_t modem27_query(unsigned session, const char *cmd, at_reply_t *r, bool ussd)
 {
     size_t len = strlen(cmd);
-    if (!len || len > 127) return ESP_ERR_INVALID_ARG;
+    bool prompt = !strncmp(cmd, "AT+CMGS=", 8);
+    bool submitting = len && cmd[len-1]==0x1a;
+    if (!len || len > (submitting ? MODEM28_PDU-1 : 127)) return ESP_ERR_INVALID_ARG;
     *r = (at_reply_t){0};
     xSemaphoreTake(s_serial, portMAX_DELAY);
     esp_err_t status = ESP_ERR_INVALID_STATE;
@@ -126,9 +159,10 @@ static esp_err_t modem27_query(unsigned session, const char *cmd, at_reply_t *r,
         else if (r->overflow) status = ESP_ERR_INVALID_SIZE;
         else if (at_line(r->data, "ERROR\r") || at_line(r->data, "+CME ERROR:") ||
                  at_line(r->data, "+CMS ERROR:")) status = ESP_ERR_NOT_SUPPORTED;
-        else if (at_line(r->data, "OK\r\n") && (!ussd ||
+        else if (prompt && (!strcmp(r->data, "> ") || strstr(r->data, "\r\n> "))) break;
+        else if (!prompt && at_line(r->data, "OK\r\n") && (!ussd ||
                  (at_line(r->data, "+CUSD:") && r->len >= 2 && !strcmp(r->data+r->len-2, "\r\n")))) break;
-        else if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(ussd ? 25000 : 1800)) status = ESP_ERR_TIMEOUT;
+        else if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(submitting ? 65000 : ussd ? 25000 : 1800)) status = ESP_ERR_TIMEOUT;
     }
     s_collect = NULL;
     xSemaphoreGive(s_serial);
@@ -151,18 +185,35 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
     unsigned session = info.session;
     at_reply_t r;
     int rssi;
-    info.rsrp = info.rsrq_x2 = info.sinr_x5 = -999;
-    info.bands = 0;
-    info.sms = info.ec25 = false;
+    info = (modem27_radio_t){.session=session, .registration=-1, .rssi=-999,
+        .rsrp=-999, .rsrq_x2=-999, .sinr_x5=-999, .sample=info.sample+1};
+    if (modem27_query(session, "AT+CEREG?\r", &r, false)==ESP_OK)
+        info.registration = modem28_registration(r.data, &info);
+    xSemaphoreTake(s_serial, portMAX_DELAY);
+    if (session == s_session)
+        atomic_store(&s_home_tick,info.registration==1 ? (unsigned)xTaskGetTickCount() : 0);
+    xSemaphoreGive(s_serial);
+    esp_err_t pin = modem27_query(session, "AT+CPIN?\r", &r, false);
+    if (pin==ESP_OK) {
+        if (at_line(r.data, "+CPIN: READY\r")) info.sim = SIM_READY;
+        else if (at_line(r.data, "+CPIN: SIM PIN\r")) info.sim = SIM_PIN_NEEDED;
+        else if (at_line(r.data, "+CPIN: SIM PUK\r")) info.sim = SIM_PUK_NEEDED;
+    } else if (pin==ESP_ERR_NOT_SUPPORTED && (at_line(r.data, "+CME ERROR: 10\r") ||
+               at_line(r.data, "+CME ERROR: SIM not inserted\r"))) info.sim = SIM_MISSING;
     if (modem27_query(session, "AT+CSQ\r", &r, false) == ESP_OK) {
         const char *p = strstr(r.data, "+CSQ:");
-        if (p && rssi_dbm && sscanf(p, "+CSQ: %3d", &rssi) == 1)
-            *rssi_dbm = modem_csq_dbm(rssi);
+        if (p && sscanf(p, "+CSQ: %3d", &rssi) == 1) {
+            info.rssi = modem_csq_dbm(rssi);
+            if (rssi_dbm) *rssi_dbm = info.rssi;
+        }
         if (modem27_query(session, "AT+COPS?\r", &r, false) == ESP_OK)
-            modem_parse_cops(r.data, operator_name, op_len, network, net_len);
+            modem_parse_cops(r.data, info.carrier, sizeof(info.carrier), network, net_len);
+        if (operator_name && op_len) snprintf(operator_name, op_len, "%s", info.carrier);
         info.ec25 = modem27_ec25(session, &r);
         if (info.ec25) {
             if (modem27_query(session, "AT+QCSQ\r", &r, false) == ESP_OK) modem27_qcsq(r.data, &info);
+            if (modem27_query(session, "AT+QENG=\"servingcell\"\r", &r, false) == ESP_OK)
+                modem28_qeng(r.data, &info);
             if (modem27_query(session, "AT+QCFG=\"band\"\r", &r, false) == ESP_OK)
                 info.bands = modem27_band_mask(r.data);
         }
@@ -179,19 +230,113 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
     xSemaphoreGive(s_serial);
 }
 
+// Policy-enabled PPP uses the driver's nonblocking manual start, after
+// the first radio read. A new USB session always redetects the network.
+static void modem28_dial(void)
+{
+    if (!s_home_only && !s_auto_apn) return;
+    xSemaphoreTake(s_serial, portMAX_DELAY);
+    modem27_radio_t info = s_radio;
+    unsigned session = s_session;
+    bool attached = s_at_port != NULL, started = s_dial_sent;
+    TickType_t age = xTaskGetTickCount() - s_attach_tick;
+    xSemaphoreGive(s_serial);
+    if (started || (s_home_only && (!attached || !usb_modem_home()))) return;
+    // Let an idle modem finish registration first. If a modem lacks
+    // extended AT reporting, APN auto alone retains the modem default.
+    if (attached && info.registration>=0 && info.registration!=1 && info.registration!=5) return;
+    const char *apn = attached && s_auto_apn && usb_modem_home() ? modem28_detect(&info) : NULL;
+    // CEREG and COPS can lag the first AT response by several seconds.
+    if (attached && s_auto_apn && !apn && age<pdMS_TO_TICKS(30000)) return;
+    if (apn && !usb_modem_auto_apn()) {
+        char cmd[80];
+        at_reply_t r;
+        snprintf(cmd, sizeof(cmd), "AT+CGDCONT=1,\"IP\",\"%s\"\r", apn);
+        if (modem27_query(session, cmd, &r, false)==ESP_OK) {
+            xSemaphoreTake(s_serial, portMAX_DELAY);
+            if (session==s_session) atomic_store(&s_applied_apn, apn);
+            xSemaphoreGive(s_serial);
+        }
+    }
+    xSemaphoreTake(s_serial, portMAX_DELAY);
+    if (session==s_session && (!s_home_only || usb_modem_home()) &&
+        usbh_modem_ppp_start(0)==ESP_OK) {
+        s_dial_sent = true;
+        s_fallback = attached && s_auto_apn && !usb_modem_auto_apn();
+        s_fallback_tick = xTaskGetTickCount();
+    }
+    xSemaphoreGive(s_serial);
+}
+
+// Once per boot, recover a default-profile dial that never obtained an
+// address and whose home APN subsequently became known. Never interrupt
+// a working session. The WAN monitor owns the actual USB restart.
+bool usb_modem_retry_apn(bool connected)
+{
+    if (!s_auto_apn || !s_serial || xSemaphoreTake(s_serial,0)!=pdTRUE) return false;
+    if (connected) s_fallback=false;
+    bool retry = s_fallback && !s_retried_apn && usb_modem_home() &&
+        xTaskGetTickCount()-s_fallback_tick>=pdMS_TO_TICKS(45000) && modem28_detect(&s_radio);
+    if (retry) s_retried_apn=true;
+    xSemaphoreGive(s_serial);
+    return retry;
+}
+
+static esp_err_t modem28_pdu_mode(unsigned session, at_reply_t *r, bool *restore)
+{
+    *restore = false;
+    esp_err_t err = modem27_query(session, "AT+CMGF?\r", r, false);
+    if (err != ESP_OK || at_line(r->data, "+CMGF: 0\r")) return err;
+    if (!at_line(r->data, "+CMGF: 1\r")) return ESP_ERR_NOT_SUPPORTED;
+    err = modem27_query(session, "AT+CMGF=0\r", r, false);
+    *restore = err==ESP_OK;
+    return err;
+}
+
+esp_err_t usb_modem_send(unsigned session, const char *phone, const char *text)
+{
+    char pdu[MODEM28_PDU];
+    int len = modem28_submit(phone, text, pdu);
+    if (!len) return ESP_ERR_INVALID_ARG;
+    if (!s_control || !s_serial) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_control, pdMS_TO_TICKS(3000)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    at_reply_t r;
+    bool restore;
+    esp_err_t err = modem28_pdu_mode(session, &r, &restore);
+    if (err == ESP_OK) {
+        char cmd[24];
+        snprintf(cmd, sizeof(cmd), "AT+CMGS=%d\r", len);
+        err = modem27_query(session, cmd, &r, false);
+        if (err==ESP_OK) {
+            // One transfer and no retries. A missing reply after Ctrl-Z
+            // is ambiguous and retransmission could charge twice.
+            err = modem27_query(session, pdu, &r, false);
+            if (err==ESP_OK) {
+                const char *ack = strstr(r.data, "+CMGS:");
+                unsigned reference;
+                char end;
+                if (!ack || (ack!=r.data && ack[-1]!='\n') ||
+                    sscanf(ack, "+CMGS: %3u%c", &reference, &end)!=2 || reference>255 ||
+                    (end!='\r' && end!=',')) err = ESP_ERR_INVALID_RESPONSE;
+            }
+        }
+        if (err!=ESP_OK && err!=ESP_ERR_NOT_SUPPORTED && err!=ESP_ERR_INVALID_RESPONSE)
+            modem27_query(session, "\033", &r, false); // cancel an unfinished prompt
+    }
+    if (restore) modem27_query(session, "AT+CMGF=1\r", &r, false);
+    memset(pdu, 0, sizeof(pdu));
+    memset(&r, 0, sizeof(r));
+    xSemaphoreGive(s_control);
+    return err;
+}
+
 esp_err_t usb_modem_sms(unsigned session, unsigned index, unsigned last, modem27_message_t *message)
 {
     if (!s_control || !s_serial || !index || index > last || last > 9999 || last-index >= 8 || !message) return ESP_ERR_INVALID_ARG;
     if (xSemaphoreTake(s_control, pdMS_TO_TICKS(3000)) != pdTRUE) return ESP_ERR_TIMEOUT;
     at_reply_t r;
-    esp_err_t err = modem27_query(session, "AT+CMGF?\r", &r, false);
-    bool restore = false;
-    if (err == ESP_OK) {
-        if (at_line(r.data, "+CMGF: 1\r")) {
-            err = modem27_query(session, "AT+CMGF=0\r", &r, false);
-            restore = err == ESP_OK;
-        } else if (!at_line(r.data, "+CMGF: 0\r")) err = ESP_ERR_NOT_SUPPORTED;
-    }
+    bool restore;
+    esp_err_t err = modem28_pdu_mode(session, &r, &restore);
     if (err == ESP_OK) {
         TickType_t start = xTaskGetTickCount();
         // CPMS reports counts, not slot numbers. Limit each search to

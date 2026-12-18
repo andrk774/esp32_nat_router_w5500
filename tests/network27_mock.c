@@ -62,6 +62,7 @@ static int mock_option(int fd, int level, int opt, const void *ptr, size_t n)
 static uint8_t incoming[128];
 static size_t incoming_len;
 static int client_rcode;
+static bool local_answer;
 static ssize_t mock_recv(int fd, void *data, size_t n, int flags,
                          struct sockaddr *src, socklen_t *len)
 {
@@ -78,7 +79,12 @@ static ssize_t mock_send(int fd, const void *data, size_t n, int flags,
     const struct sockaddr_in *a=(const struct sockaddr_in *)dest;
     if(fd==30) {
         assert(a->sin_addr.s_addr==inet_addr("192.168.9.2") && a->sin_port==htons(5000));
-        assert(n==incoming_len && !memcmp(data,incoming,2));
+        if (local_answer) {
+            const uint8_t *answer=data;
+            assert(n==incoming_len+16 && answer[7]==1);
+            assert(!memcmp(answer+n-4,(uint8_t[]){192,168,9,42},4));
+        } else assert(n==incoming_len);
+        assert(!memcmp(data,incoming,2));
         client_rcode=((const uint8_t *)data)[3]&15;
         return n;
     }
@@ -149,6 +155,9 @@ static void esp_http_client_cleanup(esp_http_client_handle_t c) {}
 #include "rb27_network.c"
 #include "dns_filter.c"
 
+atomic_bool rb28_paused;
+int32_t vpn_enabled;
+rb28_settings_t rb28_settings;
 static network_settings_t stored;
 bool rb27_load_record(const char *k,void *p,size_t n)
 { assert(n==sizeof(stored)); memcpy(p,&stored,n); return true; }
@@ -269,6 +278,10 @@ int main(void)
     assert(!action("save","{\"provider\":1,\"categories\":3,\"duckdns\":true,\"label\":\"home\",\"token\":\"\"}"));
     assert(stored.token[0]);
     assert(action("save","{\"provider\":1,\"categories\":3,\"duckdns\":true,\"label\":\"other\",\"token\":\"\"}"));
+    rb28_settings.fallback=2;
+    dns_filter_upstream(1234);
+    assert(!rb28_dns_candidate(1234,0));
+    assert(!*rb28_dns_fallback() && relay_upstream()==1234); // DoH remains mandatory
     check_doh();
     check_queue();
     mini=false;
@@ -281,5 +294,46 @@ int main(void)
     assert(!action("wake","{\"mac\":\"02:11:22:33:44:55\"}"));
     assert(action("wake","{\"mac\":\"02:11:22:33:44:55\"}")==ESP_ERR_INVALID_STATE);
     assert(sent==1);
-    puts("Network 2.7 mock transport tests passed");
+    rb27_network_init();
+    dns_filter_upstream(1234);
+    uint32_t candidate=inet_addr("9.9.9.9");
+    vpn_enabled=1;
+    assert(!rb28_dns_candidate(1234,0));
+    vpn_enabled=0;
+    assert(rb28_dns_candidate(1234,0)==candidate);
+    assert(rb28_dns_candidate(1234,1)==inet_addr("8.8.8.8"));
+    assert(rb28_dns_candidate(1234,2)==inet_addr("1.1.1.1"));
+    assert(!rb28_dns_candidate(1234,3));
+    rb28_rules_dns(1234,inet_addr("192.168.9.9"));
+    assert(!*rb28_dns_fallback());
+    assert(!rb28_rules_dns(4321,candidate));
+    assert(!*rb28_dns_fallback());
+    assert(rb28_rules_dns(1234,candidate));
+    assert(rb28_dns_effective(1234)==candidate && rb28_dns_effective(4321)==4321);
+    assert(!strcmp(rb28_dns_fallback(),"9.9.9.9") && relay_upstream()==candidate);
+    vpn_enabled=1;
+    assert(!*rb28_dns_fallback() && relay_upstream()==1234);
+    vpn_enabled=0;
+    rb28_rules_dns(1234,0);
+    assert(!*rb28_dns_fallback() && relay_upstream()==1234);
+    assert(rb28_rules_dns(1234,candidate));
+    assert(rb28_dns_effective(1234)==candidate && rb28_dns_effective(4321)==4321);
+    dns_filter_upstream(2345);
+    assert(!*rb28_dns_fallback() && relay_upstream()==2345);
+    atomic_store(&rb28_paused,true);
+    dns_relay_t local={.listener=30,.resolver=-1,.ap_ip=inet_addr("192.168.9.1")};
+    handle_query(&local);
+    assert(client_rcode==DNS_SERVFAIL);
+    const uint8_t question[]={0,1,1,0,0,1,0,0,0,0,0,0,
+        3,'n','a','s',4,'h','o','m','e',4,'a','r','p','a',0,0,1,0,1};
+    incoming_len=sizeof(question);
+    memcpy(incoming,question,incoming_len);
+    handle_query(&local);
+    assert(client_rcode==DNS_NXDOMAIN);
+    rb28_settings.host_count=1;
+    rb28_settings.hosts[0]=(rb28_host_t){"nas",42};
+    local_answer=true;
+    handle_query(&local);
+    assert(client_rcode==0); // LAN resolution also works while WAN traffic is paused
+    puts("Network 2.7/2.8 mock transport tests passed");
 }

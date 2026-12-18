@@ -1,0 +1,51 @@
+#pragma once
+#include "rb27_hardware_core.h"
+#include "cJSON.h"
+
+static inline bool hw_parse_settings(const cJSON *in, hw_config_t *next)
+{
+    *next = hw_defaults();
+    const struct { const char *name; uint8_t *dest; } fields[] = {
+        {"rtc", &next->rtc}, {"ina", &next->ina}, {"ups", &next->ups}, {"tf", &next->tf},
+        {"tft", &next->tft}, {"buttons", &next->buttons}, {"power", &next->power},
+        {"bme", &next->bme}, {"gauge", &next->gauge}, {"fan", &next->fan},
+        {"relays", &next->relays}, {"saver", &next->saver}, {"rgb", &next->rgb}
+    };
+    for (unsigned i = 0; i < sizeof(fields)/sizeof(*fields); ++i) {
+        const cJSON *j = cJSON_GetObjectItemCaseSensitive(in, fields[i].name);
+        if (!cJSON_IsBool(j)) return false;
+        *fields[i].dest = cJSON_IsTrue(j);
+    }
+    const struct { const char *name; uint8_t *dest; } numbers[] = {
+        {"shunt", &next->shunt_mohm}, {"fanC", &next->fan_c},
+        {"lowPct", &next->low_pct}, {"retention", &next->retention}
+    };
+    for (unsigned i = 0; i < sizeof(numbers)/sizeof(*numbers); ++i) {
+        const cJSON *j = cJSON_GetObjectItemCaseSensitive(in, numbers[i].name);
+        if (!cJSON_IsNumber(j) || j->valuedouble != j->valueint ||
+            j->valueint < 0 || j->valueint > 255) return false;
+        *numbers[i].dest = j->valueint;
+    }
+    const cJSON *colors = cJSON_GetObjectItemCaseSensitive(in, "colors");
+    if (!cJSON_IsArray(colors) || cJSON_GetArraySize(colors) != RGB_COUNT) return false;
+    for (int i = 0; i < RGB_COUNT; i++) {
+        const cJSON *j = cJSON_GetArrayItem(colors, i);
+        if (!cJSON_IsNumber(j) || j->valuedouble != j->valueint ||
+            j->valueint < 0 || j->valueint > 0xffffff) return false;
+        for (int b = 0; b < 3; b++) next->colors[i][b] = j->valueint >> (16 - 8*b);
+    }
+    return hw_valid(next);
+}
+
+static inline bool hw_parse_relay(const cJSON *in, int *i, int *seconds)
+{
+    const cJSON *index = cJSON_GetObjectItemCaseSensitive(in, "relay");
+    const cJSON *sec = cJSON_GetObjectItemCaseSensitive(in, "seconds");
+    if (!cJSON_IsNumber(index) || index->valuedouble != index->valueint ||
+        index->valueint < 1 || index->valueint > 2 ||
+        !cJSON_IsNumber(sec) || sec->valuedouble != sec->valueint ||
+        sec->valueint < 0 || sec->valueint > HW_MAX_RELAY_SECONDS) return false;
+    *i = index->valueint - 1;
+    *seconds = sec->valueint;
+    return true;
+}

@@ -54,6 +54,7 @@ static void load_blob(nvs_handle_t h, const char *key, void *dest, size_t size)
 static bool checkpoint(void)
 {
     if (resetting || storage_error) return false;
+    rb27_history_checkpoint();
     nvs_handle_t h;
     traffic_book_t *book = &monitor.traffic;
     esp_err_t err = nvs_open(STATS_NAMESPACE, NVS_READWRITE, &h);
@@ -83,6 +84,7 @@ static void save_on_restart(void)
 void rb_monitor_reset(void)
 {
     if (lock) xSemaphoreTake(lock, portMAX_DELAY);
+    rb27_history_reset();
     resetting = true; // block any subsequent tick or shutdown checkpoint
     nvs_handle_t h;
     esp_err_t err = nvs_open(STATS_NAMESPACE, NVS_READWRITE, &h);
@@ -112,7 +114,8 @@ void rb_monitor_init(void)
         storage_error = true;
         ESP_LOGW(TAG, "Could not read statistics (%s)", esp_err_to_name(err));
     }
-    rb27_traffic(monitor.traffic.live.today.date/100,guarded_usage(&monitor.traffic,(telemetry_clock_t){0}));
+    billing_t cycle=billing_cycle(&monitor.traffic,(telemetry_clock_t){0},rb28_billing_day());
+    rb27_traffic(cycle.first,cycle.mobile);
     const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
     err = temperature_sensor_install(&config, &sensor);
     if (err == ESP_OK && temperature_sensor_enable(sensor) != ESP_OK) {
@@ -164,12 +167,17 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     monitor.clock = now;
     monitor.temperature = celsius;
     monitor.temperature_valid = valid;
+    rb27_temperature(celsius,valid);
     traffic_book_t *book = &monitor.traffic;
+    const unsigned previous=book->live.warning;
+    unsigned day=rb28_billing_day();
+    unsigned old_first=billing_cycle(book,(telemetry_clock_t){0},day).first;
     bool rollover = traffic_record(book, now, traffic_sample(&meter, mode, rx, tx));
     archive_dirty |= rollover;
-    uint64_t mobile=guarded_usage(book,now);
-    rb27_traffic((now.date ? now.date : book->live.today.date)/100,mobile);
-    unsigned warning = now.date ? traffic_alert(&book->live, limit, mobile) : 0;
+    billing_t cycle=billing_cycle(book,now,day);
+    if (rollover) book->live.warning=cycle.first==old_first ? previous : 0;
+    rb27_traffic(cycle.first,cycle.mobile);
+    unsigned warning = now.date ? traffic_alert(&book->live,limit,cycle.mobile) : 0;
     outage_change_t change = outages_update(&monitor.outages, mode, reason, now.epoch, uptime);
     bool restart = !rb27_safe_mode() && restart_due(now, minute, trial, book->live.last_restart);
     if (restart) book->live.last_restart = now.date;
@@ -184,6 +192,7 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     xSemaphoreGive(lock);
 
     report_changes(change, mode, reason, warning);
+    if (!restart) rb28_maintenance_tick();
     if (restart && !rb_trial_pending()) {
         ESP_LOGI(TAG, "Scheduled restart");
         esp_restart();
@@ -241,7 +250,13 @@ void rb_monitor_status(cJSON *root)
     add_usage(cJSON_AddObjectToObject(traffic, "day"), totals.day);
     add_usage(cJSON_AddObjectToObject(traffic, "week"), totals.week);
     add_usage(cJSON_AddObjectToObject(traffic, "month"), totals.month);
-    cJSON_AddNumberToObject(traffic, "mobileBytes", totals.month.mobile);
+    unsigned day=rb28_billing_day();
+    billing_t cycle=billing_cycle(&snapshot.traffic,snapshot.clock,day);
+    cJSON_AddNumberToObject(traffic,"billingDay",day);
+    cJSON_AddNumberToObject(traffic,"cycleDays",cycle.length);
+    cJSON_AddNumberToObject(traffic,"cycleElapsed",cycle.elapsed);
+    cJSON_AddNumberToObject(traffic,"cycleMobile",cycle.mobile);
+    cJSON_AddNumberToObject(traffic,"mobileBytes",cycle.mobile);
     cJSON_AddBoolToObject(traffic, "mobileWarning", snapshot.clock.date && snapshot.traffic.live.warning);
     cJSON *daily = cJSON_AddArrayToObject(traffic, "daily");
     if (!snapshot.clock.date) return;

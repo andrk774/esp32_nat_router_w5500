@@ -6,12 +6,17 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 
-static inline void format_web_url(char *out, size_t size, uint32_t ip, uint16_t port)
+static inline void format_web_endpoint(char *out, size_t size, uint32_t ip, uint16_t port, bool tls)
 {
     const uint8_t *addr = (const uint8_t *)&ip;
     char suffix[7] = "";
-    if (port != 80) snprintf(suffix, sizeof(suffix), ":%u", port);
-    snprintf(out, size, "http://%u.%u.%u.%u%s/", addr[0], addr[1], addr[2], addr[3], suffix);
+    if (port != (tls ? 443 : 80)) snprintf(suffix, sizeof(suffix), ":%u", port);
+    snprintf(out, size, "%s://%u.%u.%u.%u%s/", tls ? "https" : "http", addr[0], addr[1], addr[2], addr[3], suffix);
+}
+
+static inline void format_web_url(char *out, size_t size, uint32_t ip, uint16_t port)
+{
+    format_web_endpoint(out, size, ip, port, false);
 }
 
 // lwIP accepts abbreviated addresses such as "10.1". Require a complete

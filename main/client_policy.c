@@ -12,6 +12,8 @@
 #include "client_policy.h"
 #include "rb27.h"
 #include "policy_core.h"
+#include "router_runtime.h"
+#include "rb28_rules.h"
 #include "router_config.h"
 #include "wifi_config.h"
 
@@ -51,23 +53,60 @@ static int find_slot(const uint8_t mac[6], int count)
 bool client_policy_allow(const struct pbuf *p, bool download)
 {
     int count = atomic_load(&slot_limit);
-    bool cutoff=rb27_mobile_blocked() && (rb27_mobile_only() || !ap_connect);
-    if ((!count && !cutoff && !rb27_priority_enabled()) || !p || p->tot_len < POLICY_HEADER_LEN) return true;
-    uint8_t hdr[POLICY_HEADER_LEN];
-    const uint8_t *frame = pbuf_get_contiguous(p, hdr, sizeof(hdr), sizeof(hdr), 0);
-    if (!frame) return true;
+    bool cutoff=atomic_load(&rb28_paused) ||
+        (rb27_mobile_blocked() && (rb27_mobile_only() || !ap_connect));
+    const rb28_settings_t *rules=&rb28_settings;
+    bool restricted=rules->backup_only && router_profile.backup;
+    bool mobile_backup=restricted && rb27_mobile_only();
+    bool backup=mobile_backup || (restricted && !ap_connect);
+    uint32_t guest=router_guest_active() ? (download ? rules->guest_down : rules->guest_up) : 0;
+    if ((!count && !cutoff && !rb27_priority_enabled() &&
+         !rules->background && !backup && !guest) || !p || p->tot_len < POLICY_HEADER_LEN) return true;
+    // Maximum IPv4 header plus Ethernet and the two port numbers. lwIP
+    // may put even the fixed header in more than one buffer.
+    uint8_t hdr[14+60+4];
+    uint16_t len=POLICY_HEADER_LEN;
+    const uint8_t *frame = pbuf_get_contiguous(p, hdr, sizeof(hdr), len, 0);
+    if (!frame) return false;
+    if ((rules->background || backup) && frame[12]==8 && !frame[13] && frame[14]>>4==4 &&
+        (frame[23]==6 || frame[23]==17) && !(frame[20]&0x1f) && !frame[21]) {
+        unsigned ihl=4*(frame[14]&15);
+        if (ihl>=20 && p->tot_len>=14+ihl+4) {
+            len=14+ihl+4;
+            frame=pbuf_get_contiguous(p,hdr,sizeof(hdr),len,0);
+            if (!frame) return false;
+        }
+    }
     const uint8_t *mac = policy_frame_mac(frame, download, my_ap_ip);
-    if (!mac || !policy_valid_mac(mac)) return true;
-
-    if (cutoff) return false;
+    if (!mac) {
+        // Keep the panel and DHCP available. A client outside the backup
+        // list also cannot use the AP as an upstream DNS proxy over 4G.
+        if (mobile_backup && !download && frame[12]==8 && !frame[13] && frame[23]==17 &&
+            !memcmp(frame+30,&my_ap_ip,4) && !rb28_permitted(rules,frame+6,true)) {
+            unsigned ihl=4*(frame[14]&15);
+            if (ihl<20 || len<14+ihl+4 || (frame[20]&0x3f) || frame[21] ||
+                dns_read16(frame+14+ihl+2)==53) return false;
+        }
+        return true;
+    }
+    if (cutoff || !rb28_permitted(rules,mac,backup)) return false;
+    if (!policy_valid_mac(mac)) return !guest;
     static policy_priority_t traffic;
+    static policy_bucket_t guests[2];
     bool priority;
     uint32_t rate = rb27_background_rate(mac,&priority);
+    if (rules->background) {
+        priority=priority || rb28_priority(rules,frame,len,download);
+        if (!rate || rules->background<rate) rate=rules->background;
+    }
     uint64_t now_us = esp_timer_get_time();
     portENTER_CRITICAL(&packet_lock);
     int i = find_slot(mac, count);
-    bool allowed = policy_admit(i < 0 ? NULL : &slots[i],wall_clock,download,
-                                p->tot_len,now_us,&traffic,rate,priority);
+    policy_bucket_t next=guests[download];
+    bool allowed = policy_take(&next,guest,p->tot_len,now_us) &&
+        policy_admit(i < 0 ? NULL : &slots[i],wall_clock,download,
+                     p->tot_len,now_us,&traffic,rate,priority);
+    if (allowed && guest) guests[download]=next;
     portEXIT_CRITICAL(&packet_lock);
     return allowed;
 }
@@ -159,6 +198,7 @@ void client_policy_tick(void)
     if (due) last_checkpoint = us;
     save_dirty(due);
     xSemaphoreGive(mutex);
+    rb28_rules_tick(now);
 }
 
 static bool valid_record(const policy_record_t *p)

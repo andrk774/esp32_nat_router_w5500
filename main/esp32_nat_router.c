@@ -44,6 +44,7 @@
 #include "rb27.h"
 #include "rb27_routes.h"
 #include "rb27_hardware_pins.h"
+#include "rb27_access.h"
 #include "recovery.h"
 #endif
 
@@ -418,6 +419,8 @@ void * led_status_thread(void * p)
                         nvs_close(nvs);
                     }
 #if CONFIG_ROUTER_UNIVERSAL
+                    rb28_reset_plan();
+                    rb27_access_reset();
                     rb27_update_forget_key();
                     recovery_reset();
                     rb_monitor_reset();
@@ -455,6 +458,22 @@ void * led_status_thread(void * p)
 
 /* Event handlers */
 
+#if CONFIG_ROUTER_UNIVERSAL
+/* Link, startup and AP-restart events can run on different cores. NAPT
+ * allocation and the port mapping table belong to the lwIP thread. */
+static esp_err_t clear_maps(void *ctx)
+{
+    return delete_portmap_tab();
+}
+static esp_err_t restore_ap_napt(void *ctx)
+{
+    if (!ap_nat_enabled || ap_disabled || !my_ap_ip) return ESP_OK;
+    ip_napt_enable(my_ap_ip, 1);
+    delete_portmap_tab();  // avoid duplicates if WAN acquired its IP first
+    return apply_portmap_tab();
+}
+#endif
+
 static void uplink_lost(const char *why)
 {
     ESP_LOGI(TAG, "Uplink down (%s)", why);
@@ -470,7 +489,11 @@ static void uplink_lost(const char *why)
         vpn_disconnect();
     }
     if (had_ip) {
+#if CONFIG_ROUTER_UNIVERSAL
+        esp_netif_tcpip_exec(clear_maps,NULL);
+#else
         delete_portmap_tab(); // GOT_IP restores mappings with the new address.
+#endif
     }
 }
 
@@ -486,10 +509,8 @@ void router_link_change(esp_netif_t *next, uint32_t ip, uint32_t dns)
             ap_connect = true;
             // A STA channel change can recreate the AP netif. Restore NAT
             // before re-applying port mappings, just as in the Wi-Fi build.
-            if (ap_nat_enabled && !ap_disabled) ip_napt_enable(my_ap_ip, 1);
+            esp_netif_tcpip_exec(restore_ap_napt,NULL);
             init_byte_counter();
-            delete_portmap_tab();
-            apply_portmap_tab();
             init_sntp_if_needed();
             syslog_notify_connected();
             if (vpn_enabled) vpn_connect_task_start();
@@ -587,6 +608,9 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
     if (event_id == WIFI_EVENT_AP_START) {
         ESP_LOGI(TAG, "AP started");
         init_ap_netif_hooks();
+#if CONFIG_ROUTER_UNIVERSAL
+        esp_netif_tcpip_exec(restore_ap_napt,NULL);
+#endif
     } else if (event_id == WIFI_EVENT_AP_STACONNECTED) {
         wifi_event_ap_staconnected_t* event = (wifi_event_ap_staconnected_t*) event_data;
 
@@ -1595,6 +1619,8 @@ void app_main(void)
                     bool erased = nvs_erase_all(h) == ESP_OK && nvs_commit(h) == ESP_OK;
                     nvs_close(h);
                     if (erased) {
+                        rb28_reset_plan();
+                        rb27_access_reset();
                         rb27_update_forget_key();
                         recovery_reset();
                         rb_monitor_reset();
@@ -1980,6 +2006,7 @@ void app_main(void)
 
 #if CONFIG_ROUTER_UNIVERSAL
     router_load();
+    if (!rb27_safe_mode() && !rb27_mini()) rb27_rules_init();
 #endif
 #if CONFIG_ETH_UPLINK
     eth_init(static_ip, subnet_mask, gateway_addr, ap_mac, ap_ssid, ap_passwd, ap_ip);
@@ -2019,12 +2046,16 @@ void app_main(void)
 
     if (!ap_disabled) {
         if (ap_nat_enabled) {
+#if CONFIG_ROUTER_UNIVERSAL
+            esp_netif_tcpip_exec(restore_ap_napt,NULL);
+#else
             ip_napt_enable(my_ap_ip, 1);
             /* The uplink may have got its IP before NAPT allocated its
              * tables, in which case the GOT_IP portmap restore was a no-op.
              * Delete first: ip_portmap_add() would duplicate existing entries. */
             delete_portmap_tab();
             apply_portmap_tab();
+#endif
             ESP_LOGI(TAG, "NAT is enabled");
         } else {
             ESP_LOGI(TAG, "NAT is disabled (routed mode)");
@@ -2053,7 +2084,11 @@ void app_main(void)
             web_port_setting = 80;
         }
         ESP_LOGI(TAG,"Starting web server on port %d", web_port_setting);
+#if CONFIG_ROUTER_UNIVERSAL
+        rb28_set_server(start_webserver((uint16_t)web_port_setting));
+#else
         start_webserver((uint16_t)web_port_setting);
+#endif
     }
 
     // mDNS is disabled on ESP32-C5 to keep the image inside the app partition.
@@ -2070,7 +2105,11 @@ void app_main(void)
             mdns_hostname_set(hostname);
             mdns_instance_name_set(hostname);
             if (web_ui_port) {
-                mdns_service_add(NULL, "_http", "_tcp",
+                const char *service = "_http";
+#if CONFIG_ROUTER_UNIVERSAL
+                if (rb_access_tls()) service = "_https";
+#endif
+                mdns_service_add(NULL, service, "_tcp",
                                  web_ui_port, NULL, 0);
             }
             ESP_LOGI(TAG, "mDNS responder up: %s.local", hostname);

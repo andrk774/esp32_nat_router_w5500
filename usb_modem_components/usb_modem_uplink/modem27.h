@@ -3,6 +3,8 @@
 #include <stdint.h>
 
 #define MODEM27_TEXT 512
+#define MODEM28_PDU 314 // (1 SMSC length + 15 header + 140 payload) * 2 + Ctrl-Z + NUL
+enum { SIM_UNKNOWN, SIM_READY, SIM_PIN_NEEDED, SIM_PUK_NEEDED, SIM_MISSING };
 typedef struct {
     int rsrp, rsrq_x2, sinr_x5; // -999 for missing values
     bool ec25;
@@ -10,6 +12,11 @@ typedef struct {
     unsigned used, total;
     bool sms;
     unsigned session;
+    int registration, sim, rssi;
+    bool cell, sector;
+    unsigned cell_id, pci, earfcn;
+    char plmn[7], carrier[64];
+    unsigned sample;
 } modem27_radio_t;
 
 typedef struct {

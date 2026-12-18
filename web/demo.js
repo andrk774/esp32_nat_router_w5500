@@ -30,6 +30,8 @@ window.ROUTERBOX_DEMO = true;
     const total = n => daily.slice(-n).reduce((v,x)=>({rx:v.rx+x.rx,tx:v.tx+x.tx}),{rx:0,tx:0});
     const d = new Date();
     return {day:total(1),week:total(d.getDay()||7),month:total(d.getDate()),daily,
+      billingDay:1,cycleDays:new Date(d.getFullYear(),d.getMonth()+1,0).getDate(),cycleElapsed:d.getDate(),
+      cycleMobile:Math.min(3160000000,Math.round(total(d.getDate()).rx*.65)),
       mobileBytes:Math.min(3160000000,Math.round(total(d.getDate()).rx*.65)),mobileWarning:false};
   }
   const state = {
@@ -37,6 +39,9 @@ window.ROUTERBOX_DEMO = true;
     ssid:'RouterBox Home',apIp:'192.168.4.1',ip:'192.168.1.42',gateway:'192.168.1.1',dns:'1.1.1.1',
     connected:true, gatewayOk:true, dnsOk:true, internet:true, clock:true,
     operator:'Demo Mobile',rssi:-67,network:'LTE',ota:'confirmed',blockedDns:874,
+    temperatures:Array.from({length:60},(_,i)=>Math.round((44+i/14+Math.cos(i/3))*10)/10),
+    devices:[{mac:clients[3].mac,name:'ESP32',icon:8}],noticeBoot:23,
+    notices:[{id:1,text:'Связь восстановлена',age:180}],
     temperature:47.6,telegramState:'disabled',
     policies:[{mac:clients[1].mac,down:12000,up:2000,daily:2400,monthly:0,
       days:127,start:420,end:1380,blocked:false,dayBytes:435291357,monthBytes:1221975636}],
@@ -50,6 +55,10 @@ window.ROUTERBOX_DEMO = true;
   function status() {
     state.ssid = settings.guest ? settings.guestSsid : homeSsid;
     const elapsed = Math.floor(Date.now()/1000)-now;
+    clients.forEach((c,i)=>{
+      c.rx=Math.round((953427564+elapsed*170000)/(1+i));
+      c.tx=Math.round((72851206+elapsed*30000)/(1+i));
+    });
     state.history = Array.from({length:60},(_,i)=>point(i+Math.floor(elapsed/5)));
     const last = state.history.at(-1);
     Object.assign(state,{uptime:194213+elapsed,rx:3267548433+elapsed*382555,tx:375467345+elapsed*73992,

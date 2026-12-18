@@ -75,10 +75,10 @@ const server = http.createServer((req, res) => {
     assert.ok(await page.locator('.resources').isVisible());
     await tab('tools');
     await page.waitForSelector('[data-module="system"]');
-    assert.equal(await page.locator('.tool').count(),7);
+    assert.equal(await page.locator('.tool').count(),10);
     await page.reload();
     await page.waitForSelector('[data-module="system"]');
-    assert.equal(await page.locator('.tool').count(),7);
+    assert.equal(await page.locator('.tool').count(),10);
     assert.equal(await page.locator('[data-module="update"] fieldset:disabled').count(),1);
     await tab('clients');
     await page.locator('#connected .entry:nth-child(2)').click();

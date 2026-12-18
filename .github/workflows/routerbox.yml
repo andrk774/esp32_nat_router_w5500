@@ -38,12 +38,20 @@ jobs:
         run: |
           CJSON_DIR="$HOME/.platformio/packages/framework-espidf/components/json/cJSON" sh tests/run.sh
           python tests/qr_test.py
+          python -B -m unittest discover -s companion
+      - name: Build and verify the Android test APK
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" || ! -e "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          sh android/build.sh
       - name: Exercise signed local and GitHub OTA with upstream test fixtures
         run: |
           components="$HOME/.platformio/packages/framework-espidf/components"
           build="$RUNNER_TEMP/mbed-host"
           cmake -S "$components/mbedtls/mbedtls" -B "$build" -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF
-          cmake --build "$build" --target mbedcrypto --parallel 4
+          cmake --build "$build" --target mbedx509 --parallel 4
+          sh tests/access28.sh "$components" "$build/library"
           sh tests/update27_signed.sh "$components" "$build/library/libmbedcrypto.a"
       - name: Verify images and package the firmware, demo and USB installer
         run: |
@@ -52,7 +60,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             args+=(--tag "$GITHUB_REF_NAME")
           fi
-          python tools/distribution/package.py --output release --site site "${args[@]}"
+          python tools/distribution/package.py --android --output release --site site "${args[@]}"
           (cd release && sha256sum --check SHA256SUMS)
       - name: Exercise dashboard, demo and installer in Chromium
         env:
@@ -61,6 +69,10 @@ jobs:
         run: |
           node tests/dashboard.cjs
           node tests/tools27.cjs
+          for name in access hardware insight maintenance modem rules; do
+            node "tests/${name}28.cjs"
+          done
+          node companion/panel_test.cjs
           node tests/demo.cjs site
           node tools/distribution/test-installer.cjs site
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -102,11 +114,15 @@ jobs:
             --title "RouterBox S3 $GITHUB_REF_NAME" "${args[@]}" \
             --notes "Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M) · W5500 · 16 MB flash · 8 MB octal PSRAM
 
+          Версия 2.8 добавляет профили доступа, отчёты, диагностику и сетевые правила. Для локального сервера с Telegram и ВКонтакте скачайте routerbox-companion. Тестовый APK подписан одноразовым ключом. Перед сменой сборки может потребоваться удаление приложения.
+
           Проверка на физической плате и модемах ещё предстоит. В архиве есть инструкции на двух языках. Перед настройкой обязательной подписи OTA убедитесь, что издатель выпускает совместимые .signed.bin.
 
           Сохраните настройки и рабочую прошивку. Для первой установки используйте комплект esp32-s3-router-*.zip. Файл .bin предназначен для совместимого OTA. Демо и установщик находятся в routerbox-site-*.zip.
 
+          The optional Companion archive contains the self-hosted management service. The Android test APK uses a temporary build certificate. Uninstall older builds before switching certificates.
+
           Physical board and modem tests are pending. The archive includes English and Russian setup guides. Check for compatible .signed.bin files before enabling mandatory OTA signatures.
 
           Back up your settings and working firmware. Use esp32-s3-router-*.zip for a first install or the .bin file for compatible OTA. The demo and USB installer are in routerbox-site-*.zip." \
-            esp32-s3-router-*.zip esp32-s3-router-*.bin routerbox-site-*.zip SHA256SUMS
+            esp32-s3-router-*.zip esp32-s3-router-*.bin routerbox-site-*.zip routerbox-companion-*.zip routerbox-*-test.apk SHA256SUMS

@@ -10,6 +10,7 @@
 #include "ota_trial.h"
 #include "rb27.h"
 #include "rb27_rules.h"
+#include "rb27_modem.h"
 
 static RTC_NOINIT_ATTR struct {uint32_t marker, failures;} crashes;
 static bool safe, restart_after_write;
@@ -43,6 +44,20 @@ void rb27_boot(void)
     if (esp_timer_create(&clean,&healthy_timer)==ESP_OK)
         esp_timer_start_once(healthy_timer,90000000);
     rb27_system_init();
+    rb27_modem_policy_init();
+    rb27_maintenance_init();
+}
+
+bool rb28_record_absent(const char *key)
+{
+    nvs_handle_t h;
+    if (!key || strncmp(key,"x27_",4)) return false;
+    esp_err_t err=nvs_open(PARAM_NAMESPACE,NVS_READONLY,&h);
+    if (err!=ESP_OK) return err==ESP_ERR_NVS_NOT_FOUND;
+    size_t n=0;
+    err=nvs_get_blob(h,key,NULL,&n);
+    nvs_close(h);
+    return err==ESP_ERR_NVS_NOT_FOUND;
 }
 
 bool rb27_load_record(const char *key, void *data, size_t size)
@@ -96,6 +111,7 @@ static const module_t modules[]={ RB27_MODULES(ENTRY) };
 void rb27_init(void)
 {
     rb27_update_init();
+    rb27_access_init();
     if (!safe && !rb27_mini()) {
         rb27_hardware_init();
         rb27_modem_init();
@@ -105,7 +121,7 @@ void rb27_init(void)
 
 static bool available(const char *name)
 {
-    return !strcmp(name,"system") || !strcmp(name,"update") || (!safe && !rb27_mini());
+    return !strcmp(name,"access") || !strcmp(name,"maintenance") || !strcmp(name,"system") || !strcmp(name,"update") || (!safe && !rb27_mini());
 }
 
 cJSON *rb27_status(void)

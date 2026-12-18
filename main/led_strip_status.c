@@ -129,6 +129,9 @@ void led_strip_status_update(void)
 #else
 
 #include "led_strip.h"
+#if CONFIG_ROUTER_UNIVERSAL
+#include "rb27_hardware.h"
+#endif
 
 static led_strip_handle_t strip_handle = NULL;
 
@@ -202,6 +205,15 @@ void led_strip_status_update(void)
             strip_set_rgb(0, 0, 60);
         return;
     }
+
+#if CONFIG_ROUTER_UNIVERSAL
+    uint8_t color[3];
+    if (rb27_event_rgb(traffic_flag, color)) {
+        traffic_flag = false;
+        strip_set_rgb(color[0], color[1], color[2]);
+        return;
+    }
+#endif
 
     if (traffic_flag) {
         traffic_flag = false;

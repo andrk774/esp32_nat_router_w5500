@@ -4,6 +4,11 @@
 #include <stdint.h>
 #include "esp_err.h"
 
+// Load before USB begins, including in Mini mode. Safe for packet hooks.
+void rb27_modem_policy_init(void);
+bool rb27_roaming_blocked(void);
+bool rb27_modem_poll_due(int64_t sec);
+void rb27_modem_link(bool up, int internet, int dns);
 bool rb27_modem_busy(void);
 
 // WAN monitor, once per tick. Manual requests still observe safety interlocks.

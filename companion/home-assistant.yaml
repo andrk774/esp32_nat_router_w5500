@@ -1,0 +1,40 @@
+# configuration.yaml · Home Assistant RESTful integration
+# In secrets.yaml set routerbox_read to the string "Bearer " followed by RB_HA.
+rest:
+  - resource: http://127.0.0.1:8787/sensors/home
+    scan_interval: 60
+    headers:
+      Authorization: !secret routerbox_read
+    binary_sensor:
+      - name: RouterBox home
+        unique_id: routerbox_home_reachable
+        device_class: connectivity
+        value_template: "{{ value_json.online }}"
+      - name: RouterBox home internet
+        unique_id: routerbox_home_internet
+        device_class: connectivity
+        availability: "{{ value_json.internet is defined and value_json.internet is not none }}"
+        value_template: "{{ value_json.internet | default(false) }}"
+      - name: RouterBox home mains
+        unique_id: routerbox_home_mains
+        device_class: power
+        availability: "{{ value_json.mains is defined and value_json.mains is not none }}"
+        value_template: "{{ value_json.mains | default(false) }}"
+    sensor:
+      - name: RouterBox home clients
+        unique_id: routerbox_home_clients
+        availability: "{{ value_json.online }}"
+        value_template: "{{ value_json['count'] | default(0) }}"
+      - name: RouterBox home download today
+        unique_id: routerbox_home_rx
+        device_class: data_size
+        unit_of_measurement: B
+        state_class: total_increasing
+        availability: "{{ value_json.rx_today is number }}"
+        value_template: "{{ value_json.rx_today | default(0) }}"
+      - name: RouterBox home RSSI
+        unique_id: routerbox_home_rssi
+        device_class: signal_strength
+        unit_of_measurement: dBm
+        availability: "{{ value_json.rssi is number }}"
+        value_template: "{{ value_json.rssi | default(0) }}"

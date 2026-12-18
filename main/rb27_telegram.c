@@ -131,6 +131,13 @@ static bool add_buttons(cJSON *rows, const char *first, const char *second)
     return false;
 }
 
+static const char *quota_unavailable(void)
+{
+    if (rb27_roaming_blocked()) return "Мобильная связь заблокирована настройками роуминга.";
+    if (!rb27_mobile_blocked()) return "Лимит сейчас не блокирует мобильную связь.";
+    return NULL;
+}
+
 static bool keyboard(cJSON *root, const char *confirm)
 {
     cJSON *markup = cJSON_AddObjectToObject(root,"reply_markup");
@@ -140,7 +147,7 @@ static bool keyboard(cJSON *root, const char *confirm)
     if (confirm) return add_buttons(rows,confirm,NULL) && add_buttons(rows,"Отмена",NULL);
     for (int i=0; i<QUOTA; i+=2)
         if (!add_buttons(rows,buttons[i],buttons[i+1])) return false;
-    return !rb27_mobile_blocked() || add_buttons(rows,buttons[QUOTA],NULL);
+    return quota_unavailable() || add_buttons(rows,buttons[QUOTA],NULL);
 }
 
 static bool reply(unsigned admin, const char *text, const char *confirm)
@@ -195,7 +202,7 @@ static void telemetry(char *out, bool journal)
     if (!journal && traffic) {
         const cJSON *day = item(traffic,"day"), *month = item(traffic,"month");
         snprintf(out,REPLY_SIZE,"В работе %" PRId64 " мин\nСегодня ↓%.1f ↑%.1f МиБ\n"
-                 "Месяц ↓%.1f ↑%.1f МиБ\nИз них мобильных %.1f МиБ",
+                 "Месяц ↓%.1f ↑%.1f МиБ\nМобильный трафик за расчётный период %.1f МиБ",
                  esp_timer_get_time()/60000000,mib(day,"rx"),mib(day,"tx"),
                  mib(month,"rx"),mib(month,"tx"),mib(traffic,"mobileBytes"));
     } else if (journal) {
@@ -268,7 +275,9 @@ static const char *describe(enum command cmd, char *out)
     }
     case WAN:
         snprintf(out,REPLY_SIZE,"Активный канал %s\nОсновной %s · резерв %s\nМобильная связь %s",
-                 router_active_label(),primary,backup,rb27_mobile_blocked() ? "заблокирована" : "разрешена");
+                 router_active_label(),primary,backup,
+                 rb27_roaming_blocked() ? "заблокирована настройками роуминга" :
+                 rb27_mobile_blocked() ? "заблокирована по лимиту" : "разрешена");
         break;
     case CHECK:
         return router_request(false)==ESP_OK ? "Проверка связи запущена." : "Проверка недоступна.";
@@ -300,9 +309,12 @@ static bool handle(unsigned admin, const char *text)
             bool ok = !rb27_mobile_blocked() && router_request(true)==ESP_OK;
             return reply(admin,ok ? "Запрошен перезапуск модема." : "Перезапуск модема недоступен.",NULL);
         }
-        if (p->command==QUOTA && rb27_mobile_blocked()) {
+        if (p->command==QUOTA) {
+            const char *reason=quota_unavailable();
+            if (reason) return reply(admin,reason,NULL);
             rb27_mobile_override(true);
-            return reply(admin,"Мобильная связь разрешена до перезагрузки.",NULL);
+            return reply(admin,rb27_mobile_blocked() ? "Мобильная связь остаётся заблокированной." :
+                         "Лимит снят до перезагрузки или начала нового расчётного периода.",NULL);
         }
     }
     if (!strcmp(text,"/start") || !strcmp(text,"/menu"))
@@ -313,12 +325,15 @@ static bool handle(unsigned admin, const char *text)
     enum command cmd = 0;
     while (cmd<COMMAND_COUNT && strcmp(text,buttons[cmd])) ++cmd;
     if (cmd>=RESTART_MODEM && cmd<COMMAND_COUNT) {
-        if (cmd==QUOTA && !rb27_mobile_blocked()) return reply(admin,"Блокировка не активна.",NULL);
+        if (cmd==QUOTA) {
+            const char *reason=quota_unavailable();
+            if (reason) return reply(admin,reason,NULL);
+        }
         if (cmd==RESTART_MODEM && rb27_mobile_blocked())
             return reply(admin,"Перезапуск недоступен при блокировке мобильной связи.",NULL);
         const char *warning = cmd==REBOOT ? "Перезагрузить роутер? Связь прервётся." :
             cmd==RESTART_MODEM ? "Перезапустить модем? Связь может прерваться." :
-            "Разрешить мобильную связь до перезагрузки? Возможны расходы сверх лимита.";
+            "Снять лимит до перезагрузки или нового расчётного периода? Возможны расходы.";
         char question[240];
         snprintf(question,sizeof(question),"%s\nПодтвердите в течение 45 с.",warning);
         p->command = cmd;

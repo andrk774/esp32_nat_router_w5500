@@ -17,6 +17,9 @@ from pathlib import Path
 import sys
 app = bytearray(8192)
 app[0], app[12] = 0xe9, 9
+app[3] = 0x40
+marker = b'RB-W5500:1:S3:16M:8M:SPI2:12,11,13,14,10,9:ETH\x00'
+app[300:300+len(marker)] = marker
 app[32:36] = bytes.fromhex('3254cdab')
 app[48:53] = b'2.7.1'
 app[80:96] = b'esp32_nat_router'

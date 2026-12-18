@@ -17,14 +17,30 @@ static telemetry_clock_t local_date(int year, int month, int day, int hour, int 
 
 static void traffic_samples(void)
 {
+    traffic_book_t sampleBook={0};
+    telemetry_clock_t feb=local_date(2024,2,29,12,0);
+    traffic_record(&sampleBook,feb,(usage_t){.mobile=45});
+    telemetry_clock_t march=local_date(2024,3,30,12,0);
+    traffic_record(&sampleBook,march,(usage_t){.mobile=4});
+    billing_t cycle=billing_cycle(&sampleBook,march,31);
+    assert(cycle.length==31 && cycle.elapsed==31 && cycle.mobile==49);
+    assert(billing_cycle(&sampleBook,(telemetry_clock_t){0},31).mobile==49);
+    assert(!billing_cycle(&sampleBook,local_date(2024,3,31,0,0),31).mobile);
+    assert(billing_cycle(&sampleBook,local_date(2025,1,1,0,0),31).elapsed==2);
+    for (unsigned i=1;i<=31;i++) {
+        for (unsigned n=1;n<=12;n++) {
+            cycle=billing_cycle(&sampleBook,local_date(2024,n,1,0,0),i);
+            assert(cycle.elapsed>=1 && cycle.elapsed<=cycle.length && cycle.length<=31 && cycle.length>=28);
+        }
+    }
     traffic_book_t book={0};
     const telemetry_clock_t before=local_date(2025,10,31,23,50), unsynced={0};
     traffic_record(&book,before,(usage_t){.mobile=123});
     traffic_record(&book,unsynced,(usage_t){.mobile=20});
-    assert(guarded_usage(&book,unsynced)==143);
+    assert(billing_cycle(&book,unsynced,1).mobile==143);
     const telemetry_clock_t after=local_date(2025,11,1,0,5);
     traffic_record(&book,after,(usage_t){.mobile=10});
-    assert(guarded_usage(&book,after)==30);
+    assert(billing_cycle(&book,after,1).mobile==30);
     traffic_meter_t meter = {0};
     usage_t sample = traffic_sample(&meter, WAN_PPP, 125, 150);
     assert(sample.rx == 125 && sample.tx == 150 && sample.mobile == 275);

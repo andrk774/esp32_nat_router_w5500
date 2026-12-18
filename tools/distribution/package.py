@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = "esp32-s3-router"
 BUILD = ROOT / ".pio/build" / PROFILE
 INSTALLER = ROOT / "web/installer"
-FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update")
+FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update", "access", "rules", "maintenance")
 SCRIPTS = [ROOT / "web/features" / f"{name}.js" for name in FEATURES]
 PARTS = {
     "bootloader.bin": ("bootloader", 0),
@@ -84,6 +84,9 @@ def checked_images(version):
         for key in ("Checksum", "Validation hash"):
             require(any(s.startswith(key + ": ") and s.endswith(" (valid)") for s in info),
                     f"Invalid {key} in {name}")
+    for model in ("ETH", "POE", "POE-M"):
+        layout = "RB-W5500:1:S3:16M:8M:SPI2:12,11,13,14,10,9:" + model
+        require(layout.encode() + b"\0" in images["firmware.bin"], "Board layout mismatch")
     web = ROOT / "components/http_server"
     assets = [web / "pages/router.html", *SCRIPTS]
     assets.extend(web / "pwa" / name for name in ("router.webmanifest", "router-sw.js", "icon-192.png", "icon-512.png"))
@@ -162,7 +165,7 @@ def install_site(site, images, version, qr_license):
     (site / ".nojekyll").touch()
 
 
-def package(output, site, tag):
+def package(output, site, tag, android=False):
     cmake = (ROOT / "CMakeLists.txt").read_text()
     match = re.search(r'^set\(PROJECT_VER "(\d+\.\d+\.\d+(?:-rc\d+)?)"\)$', cmake, re.M)
     require(match, "Expected PROJECT_VER X.Y.Z or X.Y.Z-rcN")
@@ -177,14 +180,20 @@ def package(output, site, tag):
     qr = (ROOT / "components/http_server/qr/qrcodegen.c").read_bytes()
     files = {**images, "QR-LICENSE.txt": qr.split(b"*/", 1)[0] + b"*/\n"}
     major, minor, _ = version.split(".")
-    for name in FEATURES:
-        if name == "system":  # System settings live in the main guide.
-            continue
-        path = f"docs/{major}{minor}/{name}.md"
-        files[path] = (ROOT / path).read_bytes()
+    source = f"https://github.com/andrk774/esp32_nat_router_w5500/blob/v{version}/"
+    def guide_file(rel):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        # The firmware archive doesn't include a working tree.
+        return text.replace("](../../", f"]({source}").encode()
+    for folder, names in (("27",("network","routes","telegram","update","hardware")),
+                          ("28",("maintenance","hardware","access","insight","rules","modem","android","companion"))):
+        for name in names:
+            rel = f"docs/{folder}/{name}.md"
+            files[rel] = guide_file(rel)
+    screenshot = "docs/screenshots/desktop-tools-28.png"
+    files[screenshot] = (ROOT / screenshot).read_bytes()
     for language in ("RU", "EN"):
         guide = ROOT / f"ROUTER_{major}_{minor}_{language}.md"
-        source = f"https://github.com/andrk774/esp32_nat_router_w5500/blob/v{version}/"
         def guide_link(match):
             dest = match.group(1)
             if dest in files or dest == "docs/wiring.svg" or dest.startswith(f"ROUTER_{major}_{minor}_"):
@@ -196,6 +205,27 @@ def package(output, site, tag):
     files["SHA256SUMS"] = checksums(files)
     archive(bundle, files)
     assets = [ota, bundle]
+    # Package only the example settings. Never ship a local configuration,
+    # database, certificate, debug keystore or files from a running instance.
+    companion = output / f"routerbox-companion-{version}.zip"
+    runtime = ("service.py", "router.py", "chats.py", "index.html", "panel.js", "panel.css",
+               "requirements.txt", "config.example.toml", "home-assistant.yaml", "routerbox.service")
+    service = {f"companion/{p}": (ROOT / "companion" / p).read_bytes() for p in runtime}
+    service["docs/28/companion.md"] = (ROOT / "docs/28/companion.md").read_bytes()
+    for path in ("docs/28/access.md", "docs/28/hardware.md", "docs/27/hardware.md",
+                 "docs/27/telegram.md", "docs/wiring.svg"):
+        service[path] = files[path]
+    service["SHA256SUMS"] = checksums(service)
+    archive(companion, service)
+    assets.append(companion)
+    if android:
+        apk = output / f"routerbox-{version}-test.apk"
+        binary = ROOT / "android/out" / apk.name
+        with ZipFile(binary) as package_file:
+            require("classes.dex" in package_file.namelist() and not package_file.testzip(),
+                    "Invalid Android app")
+        apk.write_bytes(binary.read_bytes())
+        assets.append(apk)
     if site:
         install_site(site, images, version, files["QR-LICENSE.txt"])
         site_zip = output / f"routerbox-site-{version}.zip"
@@ -212,8 +242,9 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path, help="Release assets directory")
     parser.add_argument("--site", type=Path, help="Freshly generated static demo directory")
     parser.add_argument("--tag", help="Check that the release tag matches PROJECT_VER")
+    parser.add_argument("--android", action="store_true", help="Include the verified test APK from android/build.sh")
     args = parser.parse_args()
     try:
-        package(args.output, args.site, args.tag)
+        package(args.output, args.site, args.tag, args.android)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

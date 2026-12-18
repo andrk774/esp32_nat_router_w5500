@@ -317,6 +317,45 @@ footer .link{font-size:13px}
 @media(max-width:380px){nav a{font-size:11px}nav{padding-inline:2px}}
 @media(min-width:880px) and (max-width:1050px){header .brand{font-size:17px}nav{gap:10px}nav a{font-size:13px;gap:4px}nav a .i{display:none}}
 @media(min-width:880px){#toolsList{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#toolsList>.stack{min-width:0}}
+/* The two chart colors stay distinct in every palette and in dark mode. */
+:root[data-palette=ocean]{--accent:#165cc2;--bright:#89c1ff;--secondary:#ae3f71;--pale:#ffafda}
+:root[data-palette=berry]{--accent:#922d75;--bright:#ffaddc;--secondary:#136d7c;--pale:#78dcf2}
+:root[data-palette=amber]{--accent:#9d4919;--bright:#ffb684;--secondary:#384cbe;--pale:#adbcff}
+:root[data-palette]{--green:var(--accent);--purple:var(--secondary);--mint:color-mix(in srgb,var(--accent) 10%,white)}
+:root.dark[data-palette]{--green:var(--bright);--purple:var(--pale);--mint:color-mix(in srgb,var(--bright) 15%,var(--paper))}
+[data-palette] :is(.primary,.brand .i,.days :checked+span,input[type=checkbox]:checked){background:var(--accent);border-color:var(--accent)}
+[data-palette] .primary:hover{background:color-mix(in srgb,var(--accent) 85%,black)}
+[data-palette] .hero{background:radial-gradient(ellipse at 90% 45%,var(--accent),transparent 54%),linear-gradient(115deg,#102433,color-mix(in srgb,var(--accent) 73%,black))}
+[data-palette] .hero dt{color:#e9f2fa}
+.simple :is(nav a[href="#network"],nav a[href="#tools"],nav a[href="#system"],.resources,#quality,#usage,#widgets,#newPolicy,#offlineCard,[data-page=clients]>.small,footer .link,#share,.entry .i:last-child){display:none!important}
+.simple .entry:disabled{opacity:1}
+.simple .widgetOff:is(#mobile,.card:has(#sample)){display:block!important}
+#palette{width:auto;max-width:100%}
+#accentColor{width:68px;padding:4px}
+:root[data-palette=custom]{--accent:var(--picked-dark);--bright:var(--picked-light);--secondary:#6554da;--pale:#b2a4ff}
+#simpleBar{margin-bottom:var(--gap)}
+#bell{position:relative}
+#unread{background:var(--red);color:var(--paper);font-size:11px;font-weight:650;line-height:16px;min-width:16px;border-radius:9px;position:absolute;top:0;right:0;padding-inline:3px}
+#thermal{border-top:1px solid var(--line);padding-top:9px}
+#temperaturePlot{width:55%;height:43px}
+#temperaturePlot svg{width:100%;height:100%;display:block}
+#thermal small{display:block;font-size:11px}
+#temperature{color:var(--ink);font-size:18px}
+#csv{min-height:32px;padding:5px 10px;font-size:13px}
+.tool .mapNode{position:relative;flex-wrap:wrap;gap:6px 12px}
+.tool .mapNode:before{content:"";position:absolute;width:16px;border-top:2px solid var(--line);right:100%;top:50%}
+.tool .mapNode[aria-pressed=true]{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+.mapNode .address{flex:1 1 110px}
+.mapNode .speeds{font-weight:600;font-size:13px}
+.mapNode .speeds span{display:block}
+.mapNode .glyph,.entry .iconbox{font-size:20px}
+.tool [data-history]>summary{cursor:pointer;font-weight:600}
+.tool [data-history]>.stack{margin-top:14px}
+@media(max-width:480px){
+ .tool .mapNode .speeds{display:flex;gap:3px 10px;flex-wrap:wrap;font-size:12px}
+ .tool .mapNode .address{flex:1 1 calc(100% - 45px)}
+ #widgets label:has(#palette){width:100%}
+ #updatedLabel{display:none}#title{font-size:21px}.heading{flex-wrap:wrap;gap:4px}}
 </style>
 </head>
 <body>
@@ -350,8 +389,13 @@ footer .link{font-size:13px}
     <div class="flex small" id="last">
       <span id="updatedLabel" data-en="Updated">Обновлено</span>
       <time id="updated">—</time>
+      <button id="bell" class="plain" data-title="Центр уведомлений|Notification center" aria-haspopup="dialog" hidden><i data-icon="bell"></i><span id="unread" aria-live="polite" hidden></span></button>
       <button id="refresh" class="plain" data-title="Обновить|Refresh"><i data-icon="refresh"></i></button>
     </div>
+  </div>
+  <div id="simpleBar" class="row wrapline notice ok" hidden>
+    <strong data-en="Simple mode">Простой режим</strong>
+    <button id="advanced" class="link" data-en="Full dashboard">Все функции</button>
   </div>
   <div id="connection" class="notice row wrapline" role="alert" hidden>
     <span></span><a class="link" href="/" data-en="Open admin page">Открыть панель управления</a>
@@ -476,7 +520,10 @@ footer .link{font-size:13px}
         <div class="spark" id="ramPlot"></div>
       </div>
       <div class="row small wide"><span data-en="Free memory">Свободно памяти</span><b id="free">—</b></div>
-      <div class="row small wide" id="thermal" hidden><span data-en="Chip temperature">Температура чипа</span><b id="temperature">—</b></div>
+      <div class="row small wide" id="thermal" hidden>
+        <div><span data-en="Chip temperature">Температура чипа</span><br><b id="temperature">—</b><small id="tempRange"></small></div>
+        <div id="temperaturePlot" role="img"></div>
+      </div>
     </div>
     <div class="card stack" id="quality" hidden>
       <div class="row wrapline">
@@ -494,14 +541,17 @@ footer .link{font-size:13px}
     </div>
     <div class="card" id="mobile" hidden>
       <h2 class="flex"><i data-icon="signal"></i><span data-en="Mobile data">Мобильный трафик</span></h2>
-      <div class="small" data-en="This month, in both directions">За месяц в обе стороны</div>
+      <div class="small" id="billingLabel" data-en="This month, in both directions">За месяц в обе стороны</div>
       <div class="row"><b class="metric" id="mobileUsed"></b><b id="mobilePercent" class="small"></b></div>
       <div class="meter" hidden><span></span></div>
       <div id="mobilePlan" class="small"></div>
+      <div id="forecast" class="small"></div>
     </div>
     <div id="usage" class="card stack wide" hidden>
       <div class="stack">
-        <h2 data-en="Data usage">Расход трафика</h2>
+        <div class="row wrapline"><h2 data-en="Data usage">Расход трафика</h2>
+          <button id="csv" class="btn soft" data-title="Выгрузить трафик по дням|Download daily traffic"><i data-icon="down"></i>CSV</button>
+        </div>
         <table class="table">
           <thead><tr>
             <th data-en="Period">Период</th>
@@ -538,6 +588,21 @@ footer .link{font-size:13px}
     <details id="widgets" class="card wide">
       <summary data-en="Customize overview">Настроить обзор</summary>
       <div class="stack">
+        <div class="row wrapline">
+          <label class="row"><span data-en="Color theme">Цветовая тема</span>
+            <select id="palette">
+              <option value="mint" data-en="Mint">Мята</option>
+              <option value="ocean" data-en="Ocean">Океан</option>
+              <option value="berry" data-en="Berry">Ягода</option>
+              <option value="amber" data-en="Amber">Янтарь</option>
+              <option value="custom" data-en="Custom">Свой цвет</option>
+            </select>
+          </label>
+          <label class="row" id="accentBox" hidden><span data-en="Accent color">Акцент</span>
+            <input type="color" id="accentColor" value="#007960">
+          </label>
+          <label class="row"><span data-en="Simple mode">Простой режим</span><input id="simple" type="checkbox"></label>
+        </div>
         <small data-en="Saved in this browser. Some widgets appear only when data is available.">Выбор сохранится в этом браузере. Некоторые виджеты появятся только при наличии данных.</small>
         <div class="pair">
           <label class="row"><span data-en="Traffic speed">Скорость трафика</span><input type="checkbox" data-widget="ratePlot" checked></label>
@@ -736,6 +801,7 @@ footer .link{font-size:13px}
       <h2 class="flex"><i data-icon="sliders"></i><span data-en="Advanced settings">Расширенные настройки</span></h2>
       <button class="btn soft" id="setup" hidden disabled data-en="Setup wizard">Мастер настройки</button>
       <p class="small" id="demoSettings" hidden data-en="The simulator includes the main dashboard. Firmware tools and advanced settings require a real router.">В симуляторе доступна основная панель. Для работы с прошивкой и расширенными настройками нужен роутер.</p>
+      <a class="row quick" href="/status"><span data-en="Local connection status">Состояние сети для гостей</span><i data-icon="right"></i></a>
       <a class="row quick" href="/"><span data-en="Admin panel and password">Панель управления и пароль</span><i data-icon="right"></i></a>
       <a class="row quick" href="/config"><span data-en="Access point and IP settings">Точка доступа и IP-адреса</span><i data-icon="right"></i></a>
       <a class="row quick" href="/mappings"><span data-en="DHCP and port mappings">DHCP и проброс портов</span><i data-icon="right"></i></a>
@@ -752,6 +818,18 @@ footer .link{font-size:13px}
   <footer class="row small"><span>RouterBox S3 <span id="build"></span></span><a href="/" class="link" data-en="Admin panel">Панель управления</a></footer>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="notifications" aria-labelledby="noticeHeading">
+  <div class="stack">
+    <div class="row">
+      <h2 id="noticeHeading" data-en="Notification center">Центр уведомлений</h2>
+      <button class="plain close" data-title="Закрыть|Close"><i data-icon="close"></i></button>
+    </div>
+    <small data-en="Latest 12 alerts since startup">Последние 12 уведомлений с момента запуска</small>
+    <div id="notices" class="timeline"></div>
+    <h3 data-en="Outages and link changes">Сбои и переключения</h3>
+    <div id="noticeOutages" class="timeline"></div>
+  </div>
+</dialog>
 <dialog id="wizard" aria-labelledby="wizardTitle">
   <form id="wizardForm" class="stack" autocomplete="off">
     <div class="row">
@@ -1043,8 +1121,39 @@ $('#theme').onclick = () => {
   theme(dark);
   try { localStorage.setItem('router-theme',dark ? 'dark' : 'light'); } catch {}
 };
+function appearance() {
+  const root=document.documentElement;
+  const palette=$('#palette').value;
+  if(palette==='mint') delete root.dataset.palette;
+  else root.dataset.palette=palette;
+  $('#accentBox').hidden=palette!=='custom';
+  if(palette==='custom') {
+    // Limit brightness against the light canvas, lift it against the dark one.
+    const channels=$('#accentColor').value.slice(1).match(/../g).map(c=>parseInt(c,16));
+    const scale=Math.min(1,110/Math.max(1,...channels));
+    root.style.setProperty('--picked-dark','rgb('+channels.map(c=>Math.round(c*scale))+')');
+    root.style.setProperty('--picked-light','rgb('+channels.map(c=>Math.round(158+c*.38))+')');
+  }
+  const simple=$('#simple').checked;
+  root.classList.toggle('simple',simple);
+  $('#simpleBar').hidden=!simple;
+}
+function changeAppearance() {
+  appearance();
+  try {
+    localStorage.setItem('router-palette',$('#palette').value);
+    localStorage.setItem('router-accent',$('#accentColor').value);
+    localStorage.setItem('router-simple',$('#simple').checked?'1':'0');
+  } catch {}
+  navigate();
+  if($('#simple').checked) window.scrollTo(0,0);
+}
+$('#accentColor').oninput=appearance;
+$('#accentColor').onchange=$('#palette').onchange=$('#simple').onchange=changeAppearance;
+$('#advanced').onclick=()=>{$('#simple').checked=false;changeAppearance();};
 function navigate() {
-  const hash = location.hash.slice(1);
+  let hash = location.hash.slice(1);
+  if($('#simple').checked && hash!=='clients') hash='overview';
   if(page==='tools' && hash!=='tools') clearTools();
   page = Object.keys(pages).includes(hash) ? hash : 'overview';
   all('[data-page]').forEach(el => el.hidden = el.dataset.page !== page);
@@ -1155,19 +1264,184 @@ function showDay(day) {
   for(const button of $('#daily').children)
     button.setAttribute('aria-pressed',Number(button.dataset.date) === selectedDay);
 }
+// Use successive samples from this router. A new station, counter reset,
+// prolonged absence or a reboot invalidates the previous speed estimate.
+const deviceGlyphs=['','📱','📺','💻','🖥️','🖨️','🎮','📷','💡'];
+function deviceLabel(mac) {
+  return state.devices?.find(d=>d.mac.toUpperCase()===mac.toUpperCase());
+}
+function deviceGlyph(item) {
+  const label=deviceLabel(item.mac), name=label?.name||item.name||'';
+  return deviceGlyphs[label?.icon] ||
+    (/android tv|television|tv|roku/i.test(name)?'📺':/phone|pixel|galaxy|android/i.test(name)?'📱':
+    /macbook|computer|desktop|laptop|pc/i.test(name)?'💻':'📡');
+}
+function measureClients(s) {
+  const dt=s.uptime-state?.uptime;
+  if(!(dt>0 && dt<=20)) return;
+  for(const c of s.clients) {
+    const prev=state.clients.find(p=>p.mac===c.mac);
+    if(prev && prev.rx<=c.rx && prev.tx<=c.tx) {
+      c.downBps=(c.rx-prev.rx)*8/dt;
+      c.upBps=(c.tx-prev.tx)*8/dt;
+    }
+  }
+}
+function displayRate(bps) {
+  if(!Number.isFinite(bps)) return '—';
+  return bps>=1000000 ? num(bps/1000000,2)+tr(' Мбит/с',' Mbit/s') :
+         num(bps/1000,1)+tr(' кбит/с',' kbit/s');
+}
+
+// Combine calendar fields supplied by the router in UTC, independent of
+// browser locale, DST offsets and the browser's own wall clock.
+function forecast(s) {
+  const t=s.traffic, cap=s.settings.mobileLimit*1048576, used=t?.cycleMobile??t?.mobileBytes;
+  if(!cap) return tr('Задайте лимит 4G для прогноза.','Set a mobile allowance to see a forecast.');
+  const stamp=t?.daily?.at(-1)?.date;
+  if(!s.clock || !stamp) return tr('Ожидаем синхронизацию времени.','Waiting for clock sync.');
+  if(used>=cap) return tr('Лимит исчерпан.','Allowance exhausted.');
+  if(!(used>0)) return tr('Для прогноза нужен расход мобильного трафика.','Waiting for mobile data usage.');
+  const year=Math.floor(stamp/10000),month=Math.floor(stamp/100)%100,day=stamp%100;
+  const elapsed=t.cycleElapsed||day;
+  const length=t.cycleDays||new Date(Date.UTC(year,month,0)).getUTCDate();
+  const days=Math.ceil(elapsed*(cap-used)/used);
+  const average=tr('Средний расход ','Average ')+bytes(used/elapsed)+tr('/день. ','/day. ');
+  if(days>length-elapsed) return average+tr('Трафика хватит до обновления пакета.','Enough data until renewal.');
+  const date=new Date(Date.UTC(year,month-1,day+days));
+  const label=date.toLocaleDateString(tr('ru-RU','en-GB'),{day:'numeric',month:'long',timeZone:'UTC'});
+  return average+tr('Лимит закончится примерно ','Estimated depletion on ')+label+'.';
+}
+function downloadCSV(name,rows) {
+  // Only explicit statistics columns. Never export arbitrary status fields.
+  const cell=v=>{
+    const raw=String(v??'');
+    const safe=typeof v==='string' && /^\s*[=+@-]/.test(raw)?"'"+raw:raw;
+    return /[",\r\n]/.test(safe)?'"'+safe.replaceAll('"','""')+'"':safe;
+  };
+  const csv=rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
+  const a=document.createElement('a');
+  a.download='RouterBox-'+name+'.csv';
+  a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+$('#csv').onclick=()=>{
+  const rows=[['date','download_bytes','upload_bytes']];
+  for(const d of state.traffic.daily) {
+    const date=String(d.date);
+    rows.push([date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6),d.rx,d.tx]);
+  }
+  downloadCSV('traffic',rows);
+};
+
+function renderTemperature() {
+  const plot=$('#temperaturePlot'), data=state.temperatures||[];
+  const samples=data.filter(Number.isFinite);
+  plot.replaceChildren();
+  plot.hidden=$('#tempRange').hidden=!samples.length;
+  if(!samples.length) return;
+  const min=Math.min(...samples), max=Math.max(...samples);
+  const range=num(min,1)+'–'+num(max,1)+' °C · '+period(data.length*5);
+  plot.setAttribute('aria-label',range);
+  text('tempRange',range);
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 180 50');
+  svg.setAttribute('preserveAspectRatio','none');
+  let run;
+  for(let i=0;i<data.length;i++) {
+    const sample=data[i];
+    if(!Number.isFinite(sample)) {run=null;continue;}
+    const x=2+176*i/Math.max(1,data.length-1), y=25-(sample-(max+min)/2)*40/Math.max(max-min,5);
+    if(!run) {
+      run=document.createElementNS(svg.namespaceURI,'path');
+      run.setAttribute('d','M'+x+','+y+'h0.1');
+      run.setAttribute('fill','none');
+      run.setAttribute('stroke','var(--green)');
+      run.setAttribute('stroke-width','2.5');
+      run.setAttribute('stroke-linecap','round');
+      run.setAttribute('stroke-linejoin','round');
+      svg.append(run);
+    } else run.setAttribute('d',run.getAttribute('d')+'L'+x.toFixed(2)+','+y.toFixed(2));
+  }
+  plot.append(svg);
+}
+
+let readBoot,readID;
+try { [readBoot,readID]=JSON.parse(localStorage.getItem('router-notice-read')); } catch {}
+function noticeText(value) {
+  if(!english || typeof value!=='string') return value;
+  const translations={
+    'Нет подключения к внешней сети':'Uplink disconnected',
+    'DNS не отвечает':'DNS unavailable',
+    'Интернет недоступен':'Internet unavailable',
+    'Месячный лимит мобильного трафика исчерпан':'Mobile data allowance exhausted',
+    'Израсходовано 80% месячного лимита мобильного трафика':'80% of mobile data allowance used',
+    'Низкий заряд аккумулятора':'Low battery',
+    'Заряд аккумулятора восстановлен':'Battery charge restored',
+    'Основное питание отключено. ИБП работает от батареи':'Power outage. UPS running on battery',
+    'Сетевое питание ИБП восстановлено':'UPS mains power restored',
+    'Низкий заряд батареи ИБП':'Low UPS battery',
+    'Дача · Основное питание всё ещё отключено':'Dacha · Mains power is still off'
+  };
+  if(Object.hasOwn(translations,value)) return translations[value];
+  return value.replace(/^RouterBox · Неизвестное устройство Wi-Fi /,'Unknown Wi-Fi device ')
+    .replace(/^Смена подключения на /,'Link changed to ')
+    .replace(/^Связь восстановлена через (\d+) с$/,'Connection restored after $1 s')
+    .replace(/^Связь восстановлена$/,'Connection restored');
+}
+function renderNotices() {
+  const {notices,noticeBoot}=state, panel=$('#notifications');
+  $('#bell').hidden=!Array.isArray(notices);
+  if($('#bell').hidden) {
+    panel.close();
+    $('#notices').replaceChildren();
+    return;
+  }
+  if(panel.open) {
+    const list=$('#notices');
+    list.replaceChildren();
+    for(const n of notices) {
+      const row=document.createElement('div');
+      row.className='row wrapline';
+      const text=document.createElement('span');
+      text.textContent=noticeText(n.text);
+      const age=document.createElement('small');
+      age.textContent=duration(n.age)+tr(' назад',' ago');
+      row.append(text,age);
+      list.append(row);
+    }
+    if(!notices.length) list.textContent=tr('Уведомлений пока нет.','No alerts yet.');
+    renderOutages('noticeOutages');
+    readBoot=noticeBoot;
+    readID=notices[0]?.id||0;
+    try {localStorage.setItem('router-notice-read',JSON.stringify([readBoot,readID]));} catch {}
+  }
+  const unread=notices.filter(n=>noticeBoot!==readBoot || n.id>readID).length;
+  if(unread && $('#unread').dataset.last && $('#unread').dataset.last!==String(notices[0].id))
+    message(noticeText(notices[0].text));
+  $('#unread').dataset.last=String(notices[0]?.id||0);
+  $('#unread').hidden=!unread;
+  text('unread',unread);
+}
+$('#bell').onclick=()=>{$('#notifications').showModal();renderNotices();};
 function renderUsage() {
   const t = state.traffic;
   $('#usage').hidden = !t;
-  $('#mobile').hidden = t?.mobileBytes == null;
+  $('#mobile').hidden = t?.mobileBytes == null && t?.cycleMobile == null;
   if(!t) return;
-  text('mobileUsed',bytes(t.mobileBytes));
+  const used=t.cycleMobile??t.mobileBytes;
+  text('billingLabel',tr('За расчётный период с ','Billing period from day ')+(t.billingDay||1)+tr('-го числа',' of the month'));
+  text('forecast',forecast(state));
+  $('#csv').disabled=!t.daily?.length;
+  text('mobileUsed',bytes(used));
   const cap = state.settings.mobileLimit * 1048576;
-  const percent = cap ? Math.floor(100*t.mobileBytes/cap) : 0;
+  const percent = cap ? Math.floor(100*used/cap) : 0;
   $('.meter').hidden = $('#mobilePercent').hidden = !cap;
   text('mobilePercent',num(percent)+'%');
   $('.meter span').style.width = Math.min(100,percent)+'%';
   $('.meter').classList.toggle('warn',t.mobileWarning);
-  text('mobilePlan',cap ? tr('Лимит ','Limit ')+bytes(cap)+' · '+tr('Осталось ','Remaining ')+bytes(Math.max(0,cap-t.mobileBytes))
+  text('mobilePlan',cap ? tr('Лимит ','Limit ')+bytes(cap)+' · '+tr('Осталось ','Remaining ')+bytes(Math.max(0,cap-used))
     : tr('Лимит не задан','No limit configured'));
   for(const name of ['day','week','month']) {
     text(name+'Rx',bytes(t[name]?.rx));
@@ -1210,13 +1484,12 @@ function renderUsage() {
     $('#dailyRange').append(label);
   }
 }
-function renderOutages() {
-  const events = state.outages;
-  $('#log').hidden = !events;
-  if(!events) return;
-  const log = $('#outages');
+function renderOutages(id='outages') {
+  const events = state.outages||[];
+  $('#log').hidden = !state.outages;
+  const log = $('#'+id);
   log.replaceChildren();
-  if(!events.length) text('outages',tr('Событий пока нет.','No events yet.'));
+  if(!events.length) text(id,tr('Событий пока нет.','No events yet.'));
   const reasons = {
     link:tr('Нет связи с каналом','Link down'), internet:tr('Нет интернета','Internet outage'),
     dns:tr('Нет ответа DNS','DNS unavailable'), switch:tr('Смена канала','Link changed')
@@ -1247,6 +1520,7 @@ function renderUpdate() {
   if(!state.clock) status = tr('Дождитесь синхронизации времени.','Wait for clock synchronization.');
   else if(update.busy) status = tr('Проверяем релизы на GitHub…','Checking releases on GitHub…');
   else if(update.error) status = tr('Не удалось проверить обновления. Проверьте подключение.','Update check failed. Check the connection.');
+  else if(update.empty) status = tr('В выбранном канале нет подходящего выпуска.','No matching release in this channel.');
   else if(update.available) {
     status = tr('Доступна версия ','New version available ')+update.version;
     if(/^https:\/\/github\.com\/andrk774\/esp32_nat_router_w5500\/releases(?:\/|$)/.test(update.url)) {
@@ -1317,15 +1591,20 @@ function render() {
   text('updated',lastUpdate.toTimeString().slice(0,8));
   $('#updated').dateTime = lastUpdate.toISOString();
   text('build',s.version);
+  renderNotices();
   $('#safeMode').hidden=!s.safeMode;
   $('#quotaStop').hidden=!s.mobileBlocked;
+  if(s.mobileBlocked) text('quotaStop',s.roamingBlocked ?
+    tr('Мобильный канал приостановлен из-за настроек роуминга.','Mobile data paused by roaming settings.') :
+    tr('Мобильный канал приостановлен по лимиту. В разделе «Ещё» можно разрешить его временно.',
+       'Mobile data paused at the plan limit. Open Tools to allow it temporarily.'));
   if(page==='tools') renderTools();
   $('#trial').hidden = !['pending','rolled back','rolling back'].includes(s.ota);
   text('trial',otaState(s.ota));
   renderTrial();
   $('#mobileWarning').hidden = !s.traffic?.mobileWarning || !cfg.mobileLimit;
   if(!$('#mobileWarning').hidden) {
-    const used = Math.floor(s.traffic.mobileBytes*100/(cfg.mobileLimit*1048576));
+    const used = Math.floor((s.traffic.cycleMobile??s.traffic.mobileBytes)*100/(cfg.mobileLimit*1048576));
     text('mobileWarning',tr('Израсходовано '+num(used)+'% месячного лимита мобильного трафика.',
       num(used)+'% of the monthly mobile data allowance used.'));
   }
@@ -1342,6 +1621,7 @@ function render() {
     text('free',s.history.length ? bytes(s.free) : '—');
     $('#thermal').hidden = !('temperature' in s);
     text('temperature',s.temperature == null ? '—' : num(s.temperature,1)+' °C');
+    renderTemperature();
     renderQuality();
     renderUsage();
     $('#ssid').title = s.ssid;
@@ -1382,8 +1662,7 @@ function plot(id,series,max) {
   const height = document.getElementById(id).clientHeight;
   const svg = series.map(([key,values]) => {
     if(!width || values.length < 2 || !values.every(Number.isFinite)) return '';
-    const dark = document.documentElement.classList.contains('dark');
-    const color = ['rx','cpu'].includes(key) ? dark ? '#54debd' : '#009e7b' : dark ? '#b2a4ff' : '#7964ed';
+    const color = ['rx','cpu'].includes(key) ? 'var(--green)' : 'var(--purple)';
     const points = values.map((n,i) => (width*i/(values.length-1)).toFixed(1)+','+((1-n/max)*height).toFixed(1)).join(' ');
     return '<defs><linearGradient id="'+key+'Fill" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".22"/><stop offset="1" stop-color="'+color+'" stop-opacity=".01"/></linearGradient></defs>'+
       '<polygon points="0,'+height+' '+points+' '+width+','+height+'" fill="url(#'+key+'Fill)"/>'+
@@ -1482,7 +1761,8 @@ function clientList(id,items,online) {
   if(!items.length) box.firstElementChild.textContent = tr('Нет подключённых устройств','No devices connected');
   items.forEach((item,i) => {
     const el = box.children[i], p = clientRule(item.mac);
-    el.querySelector('b').textContent = online ? item.name || tr('Устройство','Device') : tr('Не в сети','Offline');
+    el.querySelector('b').textContent = deviceLabel(item.mac)?.name || (online ? item.name || tr('Устройство','Device') : tr('Не в сети','Offline'));
+    el.querySelector('.iconbox').textContent = deviceGlyph(item);
     el.querySelector('.address span').textContent = online ? item.ip || tr('Ожидание IP','Waiting for IP') : '';
     el.querySelector('small').textContent = item.mac;
     el.querySelector('.usage').hidden = !online;
@@ -1491,7 +1771,7 @@ function clientList(id,items,online) {
     label.textContent = policyLabel(p);
     label.className = 'policy small '+(p ? p.blocked ? 'danger' : 'rx' : '');
     el.title = tr('Настроить доступ','Edit access');
-    el.disabled = authRequired || rebooting || state.trial?.pending || state.ota === 'pending';
+    el.disabled = $('#simple').checked || authRequired || rebooting || state.trial?.pending || state.ota === 'pending';
   });
 }
 function clients() {
@@ -1799,7 +2079,9 @@ function controls() {
   $('#newPolicy').disabled = changesLocked || state.policies.length >= 16;
   $('#restartModem').disabled = changesLocked ||
     (state.settings.backup === 'off' && ['eth','wifi'].includes(state.settings.mode));
-  $('#share').disabled = $('#guestQR').disabled = locked || demo;
+  $('#guestQR').disabled = locked || demo;
+  $('#share').disabled = locked || demo || !!state?.temporaryWifi;
+  $('#share').title = state?.temporaryWifi ? tr('Действует временный пароль Wi-Fi','Temporary Wi-Fi password active') : '';
   $('#diagnose').disabled = locked;
   $('#refresh').disabled = busy || fetching;
   all('#editor button').forEach(button => button.disabled = busy);
@@ -1820,12 +2102,21 @@ function rebootNotice() {
       'Restarting. Wait for Wi-Fi to reconnect.');
     return;
   }
+  if(['tls','tlsOff'].includes(toolRestart?.op)) {
+    const dest=new URL('/',location.href);
+    dest.protocol=toolRestart.op==='tls'?'https:':'http:';
+    dest.port=toolRestart.result.port;
+    $('#connection a').href=dest.href;
+    $('#connection span').textContent=tr('После перезагрузки откройте панель по новой ссылке.',
+      'After restart, use this link to reopen the panel.');
+    return;
+  }
   if(toolRestart?.op==='restore') {
     const {apIp,port}=toolRestart.result;
     const dest=new URL('/router',location.href);
-    if(location.hostname===state.apIp && location.protocol==='http:' && apIp) {
+    if(location.hostname===state.apIp && apIp) {
       dest.hostname=apIp;
-      dest.port=port;
+      dest.port=port || (location.protocol==='https:'?'443':'80');
     }
     $('#connection a').href=dest.href;
     $('#connection span').textContent=tr(
@@ -1854,8 +2145,15 @@ async function api(path,body) {
     const response = await fetch('/router/'+path,request);
     if(response.status === 401 || response.status === 403 || response.redirected) {
       authRequired = true;
+      $('#notifications').close();
+      $('#bell').hidden=true;
       connectionError();
       throw Error();
+    }
+    if(response.status===429) {
+      const error=Error();
+      error.detail=tr('Слишком много попыток. Подождите и повторите вход.','Too many attempts. Wait and sign in again.');
+      throw error;
     }
     const result = await response.json();
     if(!response.ok || result.error) {
@@ -1881,6 +2179,10 @@ async function refresh() {
     if(!data.settings || !Array.isArray(data.history) || !Array.isArray(data.policies) || !Array.isArray(data.clients)) throw Error();
     if(rebooting) { rebooting = false; dirty = false; toolRestart=null; $('#connection a').href='/'; }
     lastUpdate = new Date();
+    if(data.noticeBoot!=null && state?.noticeBoot!=null && data.noticeBoot!==state.noticeBoot) {
+      clearTools();
+      dirty=false;
+    } else measureClients(data);
     state = data;
     if(data.demo && !demo) { demo = true; showDemo(); }
     authRequired = false;
@@ -1891,7 +2193,7 @@ async function refresh() {
     if($('#wizard').open && (state.adminSet || state.trial?.pending)) $('#wizard').close();
     if(state.wizard && !wizardShown && !demo && !$('dialog[open]')) openWizard();
   } catch {
-    if(rebooting && toolRestart?.op==='restore') rebootNotice();
+    if(rebooting && ['restore','tls','tlsOff'].includes(toolRestart?.op)) rebootNotice();
     else if(!rebooting || authRequired) connectionError();
   } finally {
     fetching = false;
@@ -1999,7 +2301,13 @@ let dark = false;
 try {
   lang = localStorage.getItem('router-language') || lang;
   dark = localStorage.getItem('router-theme') === 'dark';
+  const palette=localStorage.getItem('router-palette');
+  if(['mint','ocean','berry','amber','custom'].includes(palette)) $('#palette').value=palette;
+  const accent=localStorage.getItem('router-accent');
+  if(/^#[a-f0-9]{6}$/i.test(accent)) $('#accentColor').value=accent;
+  $('#simple').checked=localStorage.getItem('router-simple')==='1';
 } catch {}
+appearance();
 theme(dark);
 language(lang);
 refresh();

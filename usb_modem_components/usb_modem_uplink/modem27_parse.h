@@ -246,3 +246,143 @@ static inline uint64_t modem27_band_mask(const char *reply)
     }
     return *h == ',' ? val : 0;
 }
+
+// A read response has both <n> and <stat>. A URC with just <stat> must
+// never be interpreted as a home-network indication.
+static inline int modem28_registration(const char *reply, modem27_radio_t *r)
+{
+    r->cell = false;
+    const char *p = strstr(reply, "+CEREG:");
+    if (!p || (p != reply && p[-1] != '\n') || strstr(p+1, "+CEREG:")) return -1;
+    p += 7;
+    p += strspn(p, " \t");
+    if (*p < '0' || *p > '5') return -1;
+    ++p;
+    p += strspn(p, " \t");
+    if (*p++ != ',') return -1;
+    p += strspn(p, " \t");
+    if (*p < '0' || *p > '9') return -1;
+    int status = *p++ - '0';
+    p += strspn(p, " \t");
+    const char *end = strstr(p, "\r\n");
+    if (!end || (*p != ',' && p != end)) return -1;
+    if (*p == ',' && (status == 1 || status == 5)) {
+        char id[9];
+        int n = 0;
+        if (sscanf(p, ", \"%*4[0-9a-fA-F]\" , \"%8[0-9a-fA-F]\"%n", id, &n) != 1 ||
+            !n || p+n > end || (p+n != end && p[n] != ',')) return -1;
+        unsigned value = 0;
+        for (int i=0; id[i]; ++i) value = value * 16 + modem27_hex(id[i]);
+        if (value <= 0x0fffffff) {
+            r->cell = true;
+            r->cell_id = value;
+        }
+    }
+    return status;
+}
+
+// Quectel EC25 LTE serving cell. The E-UTRAN cell identity is hex,
+// physical cell ID and downlink EARFCN are decimal (zero is valid).
+static inline bool modem28_qeng(const char *reply, modem27_radio_t *r)
+{
+    const char *p = strstr(reply, "+QENG:");
+    char state[9], duplex[4], mcc[4], mnc[4], id[9];
+    unsigned pci, channel;
+    int n = 0;
+    if (!p || sscanf(p, "+QENG: \"servingcell\" , \"%8[A-Z]\" , \"LTE\" , \"%3[A-Z]\" , "
+                       "%3[0-9] , %3[0-9] , %8[0-9a-fA-F] , %3u , %6u ,%n",
+                     state, duplex, mcc, mnc, id, &pci, &channel, &n) != 7 ||
+        !n || (strcmp(state,"NOCONN") && strcmp(state,"CONNECT")) ||
+        (strcmp(duplex,"FDD") && strcmp(duplex,"TDD")) || strlen(mcc)!=3 || strlen(mnc)<2 ||
+        pci>503 || channel>262143) return false;
+    unsigned cell = 0;
+    for (int i=0; id[i]; ++i) cell = cell * 16 + modem27_hex(id[i]);
+    if (cell>0x0fffffff) return false;
+    snprintf(r->plmn, sizeof(r->plmn), "%s%s", mcc, mnc);
+    r->cell = r->sector = true;
+    r->cell_id = cell;
+    r->pci = pci;
+    r->earfcn = channel;
+    return true;
+}
+
+// Only literal APNs may enter an automatic PDP command. Match complete
+// PLMNs or known labels. Do not infer an MVNO from its host's name.
+static inline const char *modem28_apn(const char *carrier)
+{
+    static const struct { const char *name, *apn; } table[] = {
+        {"25001","internet.mts.ru"}, {"mts","internet.mts.ru"}, {"mts rus","internet.mts.ru"},
+        {"МТС","internet.mts.ru"}, {"25002","internet"}, {"megafon","internet"},
+        {"megafon rus","internet"}, {"МегаФон","internet"}, {"25099","internet.beeline.ru"},
+        {"beeline","internet.beeline.ru"}, {"beeline rus","internet.beeline.ru"},
+        {"25020","internet.tele2.ru"}, {"tele2","internet.tele2.ru"}, {"t2","internet.tele2.ru"},
+        {"25011","internet.yota"}, {"yota","internet.yota"}, {"rostelecom","internet.rtk.ru"},
+        {"tinkoff","m.tinkoff"}
+    };
+    if (!carrier) return NULL;
+    for (size_t i=0; i<sizeof(table)/sizeof(*table); ++i) {
+        const char *s = carrier, *name = table[i].name;
+        while (*s && *name) {
+            char c = *s;
+            if (c >= 'A' && c <= 'Z') c += 'a'-'A';
+            if (c != *name) break;
+            ++s; ++name;
+        }
+        if (!*s && !*name) return table[i].apn;
+    }
+    return NULL;
+}
+
+static inline const char *modem28_detect(const modem27_radio_t *r)
+{
+    if (r->registration != 1) return NULL;
+    const char *apn = modem28_apn(r->carrier);
+    return apn ? apn : modem28_apn(r->plmn);
+}
+
+// Encode a single SMS-SUBMIT, TS 23.040, UCS-2. Return AT+CMGS byte
+// count. Reject malformed UTF-8 and surrogates instead of truncating.
+static inline int modem28_submit(const char *phone, const char *text, char out[MODEM28_PDU])
+{
+    if (!phone || !text || phone[0]!='+' || phone[1]=='0') return 0;
+    ++phone;
+    size_t digits = strspn(phone,"0123456789");
+    if (digits < 8 || digits > 15 || phone[digits]) return 0;
+    uint8_t b[156] = {0,1,0,(uint8_t)digits,0x91};
+    size_t pos = 5;
+    for (size_t i=0; i<digits; i+=2)
+        b[pos++] = (phone[i]-'0') | ((i+1<digits ? phone[i+1]-'0' : 15)<<4);
+    b[pos++] = 0;
+    b[pos++] = 8;
+    size_t udl = pos++;
+    const uint8_t *p = (const uint8_t *)text;
+    bool visible = false;
+    while (*p) {
+        if (pos-udl-1 >= 140) return 0;
+        unsigned c = *p++;
+        if (c>=128) {
+            if (c<0xc2 || c>=0xf0) return 0;
+            unsigned extra = c<0xe0 ? 1 : 2;
+            if ((c==0xe0 && *p<0xa0) || (c==0xed && *p>=0xa0)) return 0;
+            c &= extra==1 ? 31 : 15;
+            while (extra--) {
+                if ((*p & 0xc0) != 0x80) return 0;
+                c = (c<<6) | (*p++ & 63);
+            }
+        }
+        if ((c<32 && c!='\n' && c!='\r') || (c>=0x7f && c<0xa0) || c>=0xfffe) return 0;
+        if (c>32) visible = true;
+        b[pos++] = c>>8;
+        b[pos++] = c;
+    }
+    if (!visible) return 0;
+    b[udl] = pos-udl-1;
+    const char *hex = "0123456789ABCDEF";
+    for (size_t i=0; i<pos; ++i) {
+        out[i*2]=hex[b[i]>>4];
+        out[i*2+1]=hex[b[i]&15];
+    }
+    out[pos*2]=0x1a;
+    out[pos*2+1]=0;
+    return (int)pos-1;
+}

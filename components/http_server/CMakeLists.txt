@@ -15,7 +15,7 @@ if(CONFIG_ROUTER_UNIVERSAL)
     set(tool_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../web/features")
     set(tool_file "${CMAKE_CURRENT_BINARY_DIR}/router-tools.js")
     file(WRITE "${tool_file}" "")
-    foreach(module system modem network routes telegram hardware update)
+    foreach(module system modem network routes telegram hardware update access rules maintenance)
         set(asset "${tool_dir}/${module}.js")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${asset}")
         file(READ "${asset}" script)
@@ -34,7 +34,7 @@ idf_component_register(
     SRCS ${web_sources}
     PRIV_INCLUDE_DIRS "${CMAKE_CURRENT_BINARY_DIR}"
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES esp_http_server esp_wifi esp_netif esp_event nvs_flash driver
+    PRIV_REQUIRES esp_https_server esp_http_server esp_wifi esp_netif esp_event nvs_flash driver
                   esp_timer json cmd_router acl pcap_capture
                   remote_console dhcpserver wpa_supplicant
                   app_update esp_app_format mbedtls

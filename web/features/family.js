@@ -10,6 +10,14 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
     tr('Игры','Games'),tr('Видео','Video')];
   box.innerHTML=`
     <small role="alert" name="warning"></small>
+    <div name="requests" class="stack"></div>
+    <details><summary>${tr('Почему ограничен интернет','Why internet access is limited')}</summary>
+      <div class="stack">
+        <small>${tr('Первая действующая причина по правилам роутера. Доступность сайтов, VPN и состояние линии проверяйте отдельно.',
+          'Shows the first active router rule. Check websites, VPN and uplink connectivity separately.')}</small>
+        <div class="stack" name="restrictions"></div>
+      </div>
+    </details>
     <label>${tr('Профиль или группа','Profile or group')}<select name="slot"></select></label>
     <div class="stack tile" name="summary">
       <strong name="today"></strong><div class="meter"><span name="bar"></span></div>
@@ -20,6 +28,12 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
     <div class="stack">
       <label>${tr('Название · до 32 байт','Name · up to 32 bytes')}<input name="label" maxlength="32" required></label>
       ${check('child',tr('Детский профиль','Child profile'))}
+      ${check('ask',tr('Разрешить ребёнку просить ещё 30 минут','Let this child ask for 30 more minutes'))}
+      <small>${tr('При лимите 1–1410 минут откройте на детском устройстве через защищённый домашний Wi-Fi',
+        'With a 1–1410 minute limit, open this address on the child’s device over secured home Wi-Fi')}
+        <strong name="childUrl" style="overflow-wrap:anywhere"></strong>.
+        ${tr('Один запрос на профиль за 10 минут. Ответьте в этом разделе или дайте локальному серверу разрешение в разделе доступа.',
+          'One request per profile every 10 minutes. Reply here or grant the local server permission in Access.')}</small>
       ${btn('preset',tr('Детский шаблон · час в день с 8 до 20','Child preset · one hour daily from 8 am to 8 pm'))}
       <label>${tr('Добавить подключённое устройство','Add a connected device')}<select name="clients"></select></label>
       <label>${tr('От 1 до 8 MAC-адресов, каждый с новой строки','1 to 8 MAC addresses, one per line')}
@@ -34,6 +48,14 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
       ${times('start','end')}
       <small>${tr('Пустой выбор дней разрешает доступ в любое время. Интервал через полночь относится ко дню начала.',
         'Clear all days for unrestricted hours. Overnight intervals count towards the start day.')}</small>
+      ${check('holiday',tr('Особые часы в праздники или каникулы','Use holiday or vacation hours'))}
+      <div class="stack" name="range" hidden>
+        <label>${tr('Первый день','First day')}<input required type="date" min="2024-01-01" max="2099-12-31" name="first"></label>
+        <label>${tr('Последний день включительно','Last day, inclusive')}<input required type="date" min="2024-01-01" max="2099-12-31" name="last"></label>
+        ${times('open','close')}
+        <small>${tr('В выбранные даты эти часы заменяют недельное расписание группы. 22–07 означает 00–07 и 22–24 каждого дня. Совпадающие часы открывают весь день. Квоты сохраняются.',
+          'These hours replace the group schedule on each selected date. 22–07 means 00–07 and 22–24 each day. Equal hours allow the entire day. Quotas still apply.')}</small>
+      </div>
       <strong>${tr('Что блокировать в DNS роутера','Block in router DNS')}</strong>
       ${categories.map((title,i)=>check('category'+i,title)).join('')}
       <small>${tr('Фильтр охватывает часть доменов. Другой DNS и VPN могут его обойти.','The lists cover selected domains. Other DNS services and VPNs can bypass filtering.')}</small>
@@ -71,9 +93,16 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
         <small>${tr('Одновременно подключается одно устройство. Введите код на странице роутера в гостевой сети. Доступ ограничен сроком ваучера и таймером сети. Перезапуск завершает сеанс.',
           'One connected device at a time. Enter the code on the router page over guest Wi-Fi. Access ends at voucher expiry, guest timeout or reboot.')}</small>
         ${num('duration',tr('Срок с первого входа, мин','Minutes from first use'),1440,1)}
-        ${btn('issue',tr('Создать одноразовый код','Issue a one-use code'),'primary')}
+        ${num('count',tr('Сколько ваучеров напечатать','Number of vouchers to print'),8,1)}
+        <small name="slots"></small>
+        ${btn('issue',tr('Создать ваучеры','Issue vouchers'),'primary')}
         <div name="secret" class="stack" hidden><strong>${tr('Запишите код. Он появится один раз.','Save the code now. It is shown only once.')}</strong>
-          <code name="code" aria-live="polite"></code>${btn('hide',tr('Скрыть','Hide'))}</div>
+          <code name="code" aria-live="polite"></code>
+          <small>${tr('QR содержит только одноразовый код. Скопируйте его сканером и вставьте на гостевой странице. Коды исчезнут через 5 минут.',
+            'Each QR contains only a one-use code. Copy it with a scanner and paste it on the guest page. Codes disappear in 5 minutes.')}</small>
+          <div name="cards" class="stack"></div>
+          ${btn('print',tr('Напечатать только ваучеры','Print vouchers only'))}
+          ${btn('hide',tr('Скрыть','Hide'))}</div>
         <div class="stack" name="vouchers"></div>
       </div>
     </div></details>`;
@@ -106,6 +135,15 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
     el('bonus').hidden=!p.minutes||total>1410;
     el('bonus').disabled=!state().clock;
   }
+  const dateValue=n=>n?String(n).replace(/(....)(..)(..)/,'$1-$2-$3'):'';
+  const dateNumber=k=>+el(k).value.replaceAll('-','');
+  function options(){
+    const child=el('child').checked;
+    el('ask').disabled=!child;
+    if(!child)el('ask').checked=false;
+    el('range').hidden=!el('holiday').checked;
+  }
+  el('child').onchange=el('holiday').onchange=options;
   function arrival(){
     if(!el('arrivals').checked)el('notify').checked=false;
     el('notify').disabled=!el('arrivals').checked;
@@ -116,6 +154,12 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
     el('macs').value=(p.macs||[]).join('\n');
     for(const k of numbers)el(k).value=p[k]||0;
     for(const k of ['child','arrivals','notify'])el(k).checked=!!p[k];
+    el('ask').checked=!!p.ask;
+    el('holiday').checked=!!p.vacation;
+    el('first').value=dateValue(p.vacation?.first);
+    el('last').value=dateValue(p.vacation?.last);
+    setTime('open',p.vacation?.start??480);setTime('close',p.vacation?.end??1260);
+    options();
     filter(p.categories||0);
     schedule(p.days||0,p.start||0,p.end||0);
     setTime('from',p.from||0);setTime('until',p.until||0);
@@ -125,7 +169,7 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
   el('slot').onchange=load;
   el('preset').onclick=()=>{
     el('child').checked=true;el('minutes').value=60;
-    filter(3);schedule(127,480,1200);
+    filter(3);schedule(127,480,1200);options();
   };
   const addresses=()=>el('macs').value.split(/\r?\n/).map(x=>x.trim().toUpperCase()).filter(Boolean);
   el('clients').onchange=()=>{
@@ -147,7 +191,19 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
         macs.some(m=>!/^([A-F0-9][02468ACE])(:[A-F0-9]{2}){5}$/.test(m)||m==='00:00:00:00:00:00'||
         data.profiles?.some(p=>p.id!==id&&p.macs.includes(m))))
       return problem(tr('Проверьте MAC-адреса и уберите повторы во всех группах.','Check MAC addresses and remove duplicates across all groups.'));
-    send('save',{id,name,macs,child:el('child').checked,arrivals:el('arrivals').checked,notify:el('notify').checked,
+    const extra={};
+    if(el('ask').checked){
+      if(+el('minutes').value<1||+el('minutes').value>1410)
+        return problem(tr('Для запросов задайте от 1 до 1410 минут в день.','Set 1 to 1410 minutes per day for requests.'));
+      extra.ask=true;
+    }
+    if(el('holiday').checked){
+      for(const key of ['first','last','open','close'])if(!el(key).reportValidity())return;
+      const first=dateNumber('first'),last=dateNumber('last');
+      if(first>last)return problem(tr('Последний день раньше первого.','The end date is before the start.'));
+      extra.vacation={first,last,start:minute('open'),end:minute('close')};
+    }
+    send('save',{id,name,macs,...extra,child:el('child').checked,arrivals:el('arrivals').checked,notify:el('notify').checked,
       days:days.reduce((n,b)=>b.classList.contains('primary')?n|+b.dataset.day:n,0),
       categories:categories.reduce((n,_,i)=>el('category'+i).checked?n|(1<<i):n,0),
       start:minute('start'),end:minute('end'),from:minute('from'),until:minute('until'),
@@ -184,14 +240,118 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
   };
   el('portal').onclick=()=>send('portal',{enabled:el('enabled').checked,logo});
   el('duration').value=60;
-  const hide=()=>{el('code').textContent='';el('secret').hidden=true;};
-  el('hide').onclick=hide;
-  el('issue').onclick=async()=>{
-    if(!el('duration').reportValidity())return;
-    hide();
-    const result=await send('issue',{minutes:+el('duration').value});
-    if(result?.code){el('code').textContent='#'+result.id+' · '+result.code;el('secret').hidden=false;}
+  el('count').value=1;
+  let hideTimer,frame;
+  const hide=()=>{
+    clearTimeout(hideTimer);frame?.remove();frame=null;
+    el('code').textContent='';el('cards').replaceChildren();el('secret').hidden=true;
   };
+  el('hide').onclick=hide;
+  function card(id,code,qr,minutes){
+    if(!/^[1-8]$/.test(id)||!/^[2-9A-HJ-NP-Z]{16}$/.test(code)||!/^[a-f0-9]{111}$/.test(qr))return;
+    const tile=document.createElement('div');
+    tile.style.cssText='display:grid;justify-items:center;text-align:center;break-inside:avoid;padding:8px;color:#111;background:white;border:1px dashed #777;overflow-wrap:anywhere';
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','-4 -4 29 29');svg.setAttribute('width','145');svg.setAttribute('height','145');
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    let d='';
+    for(let i=0;i<441;i++)if(parseInt(qr[i>>2],16)&(8>>(i%4)))d+='M'+i%21+' '+Math.floor(i/21)+'h1v1h-1z';
+    path.setAttribute('d',d);path.setAttribute('fill','black');svg.append(path);
+    const title=document.createElement('strong'),label=document.createElement('code'),url=document.createElement('span');
+    title.textContent=tr('Гостевой Wi-Fi','Guest Wi-Fi')+' #'+id+' · '+minutes+' '+tr('мин','min');
+    label.textContent=code;url.textContent=el('address').textContent;
+    tile.append(title,svg,label,url);
+    el('cards').append(tile);
+  }
+  el('issue').onclick=async()=>{
+    if(!el('duration').reportValidity()||!el('count').reportValidity())return;
+    const minutes=+el('duration').value,count=+el('count').value;
+    hide();
+    const result=await send('issue',{minutes,...(count>1?{count}:{})});
+    if(!result?.code&&!result?.batch)return;
+    if(result.code){
+      el('code').textContent='#'+result.id+' · '+result.code;
+      card(result.id,result.code,result.qr,minutes);
+    }else{
+      for(const line of result.batch.split('\n')){
+        const [id,code,qr]=line.split(':');card(id,code,qr,minutes);
+      }
+    }
+    el('print').hidden=!el('cards').childElementCount;
+    el('secret').hidden=false;
+    hideTimer=setTimeout(hide,300000);
+  };
+  el('print').onclick=()=>{
+    // A dedicated same-origin document contains only the cards. Never print
+    // the dashboard or send voucher codes to a remote QR service.
+    frame?.remove();frame=document.createElement('iframe');
+    frame.title=tr('Ваучеры для печати','Printable vouchers');
+    frame.style.cssText='position:fixed;left:-10000px;width:1px;height:1px;border:0';
+    frame.setAttribute('sandbox','allow-same-origin allow-modals');
+    box.append(frame);
+    const paper=frame.contentDocument;
+    paper.title=frame.title;
+    paper.body.style.cssText='font:14px system-ui;display:grid;grid-template-columns:1fr 1fr;gap:6mm;margin:0';
+    for(const tile of el('cards').children)paper.body.append(tile.cloneNode(true));
+    frame.contentWindow.print();
+  };
+  const reasons={
+    paused:tr('Интернет приостановлен для всех','Internet paused for everyone'),
+    mobile:tr('Отключена передача данных по мобильной сети','Mobile data blocked'),
+    backup:tr('Нет в списке доступа к резервному каналу','Outside the backup uplink allowlist'),
+    reserve:tr('Резерв пакета SIM для важных устройств','SIM data reserved for priority devices'),
+    block:tr('Устройство заблокировано','Device blocked'),
+    hours:tr('Вне индивидуального расписания','Outside device access hours'),
+    daily:tr('Исчерпан дневной трафик устройства','Device daily quota reached'),
+    monthly:tr('Исчерпан месячный трафик устройства','Device monthly quota reached'),
+    speed:tr('Ограничена скорость устройства','Device speed limit'),
+    clock:tr('Роутер ждёт синхронизации часов','Waiting for router clock sync'),
+    storage:tr('Ошибка чтения правил или квот','Rule or quota storage error'),
+    minutes:tr('Закончились минуты группы','Group minutes used up'),
+    data:tr('Исчерпан дневной трафик группы','Group daily quota reached'),
+    dataLow:tr('Остаток трафика меньше 1536 байт','Fewer than 1536 data bytes remain'),
+    holiday:tr('Сейчас закрыто по расписанию каникул','Outside holiday access hours'),
+    groupHours:tr('Вне расписания группы','Outside group access hours'),
+    groupSpeed:tr('Действует ограничение скорости группы','Group speed limit active'),
+    dns:tr('Действует фильтр сайтов группы','Group website filter active'),
+    none:tr('Правила разрешают доступ','Allowed by router rules')
+  };
+  function restrictions(router,profiles){
+    const devices=new Map();
+    const add=(mac,reason,label='')=>devices.set(mac,{reason:reason||devices.get(mac)?.reason,label:label||devices.get(mac)?.label});
+    for(const c of router.clients||[])add(c.mac,null,c.name);
+    for(const s of data.signals||[])add(s.mac,s.reason);
+    for(const p of router.policies||[])add(p.mac,p.reason||(p.blocked?'block':null));
+    for(const p of profiles)p.macs?.forEach((mac,i)=>add(mac,p.reasons?.[i],
+      p.name+(p.vacation?.active?tr(' · каникулы',' · holiday'):'')));
+    const rows=[];
+    for(const [mac,{label,reason}] of devices){
+      const line=document.createElement('small');
+      line.textContent=[label,mac,reasons[reason]||tr('Нет данных','No reading yet')].filter(Boolean).join(' · ');
+      rows.push(line);
+    }
+    el('restrictions').replaceChildren(...rows);
+    if(!rows.length)el('restrictions').textContent=tr('Нет устройств','No devices');
+  }
+  function requests(rows,profiles){
+    el('requests').hidden=!rows.length;
+    el('requests').replaceChildren(...rows.map(r=>{
+      const tile=document.createElement('div'),title=document.createElement('strong');
+      tile.className='tile stack';
+      title.textContent=(profiles.find(p=>p.id===r.profile)?.name||'#'+r.profile)+
+        tr(' просит +30 минут. Осталось ',' asks for 30 more minutes. Reply within ')+r.left+tr(' с',' s');
+      tile.append(title);
+      for(const approve of [true,false]){
+        const button=document.createElement('button');
+        button.type='button';button.className='btn '+(approve?'primary':'soft');
+        button.name=(approve?'approve':'decline')+r.profile;
+        button.textContent=approve?tr('Дать 30 минут','Grant 30 minutes'):tr('Отклонить','Decline');
+        button.onclick=async()=>{if(await send('answer',{id:r.id,approve}))tile.remove();};
+        tile.append(button);
+      }
+      return tile;
+    }));
+  }
   function signals(rows){
     el('signals').replaceChildren();
     if(!rows.length)el('signals').textContent=tr('Ожидание первого замера','Waiting for a reading');
@@ -229,9 +389,14 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
       el('clients').replaceChildren(new Option(tr('Выберите устройство','Choose a device'),''),...clients.map(c=>new Option([c.name,c.mac].filter(Boolean).join(' · '),c.mac)));
     }
     signals(data.signals||[]);
+    requests(data.requests||[],profiles);restrictions(router,profiles);
+    const port=location.port?':'+location.port:'';
+    el('childUrl').textContent=location.protocol+'//'+(router.apIp||'192.168.4.1')+port+'/child';
     if(first){first=false;el('enabled').checked=!!data.enabled;drawLogo(data.logo||'');}
     el('passes').hidden=!data.enabled;
     el('issue').disabled=passes.length>=8;
+    el('count').max=Math.max(1,8-passes.length);
+    el('slots').textContent=tr('Свободно мест — ','Free slots — ')+(8-passes.length);
     el('address').textContent='http://'+(router.apIp||'192.168.4.1')+'/';
     if(vouchers!==JSON.stringify(passes)){
       vouchers=JSON.stringify(passes);
@@ -244,6 +409,6 @@ RB.add('family','Семья и гости','Family and guests',(box,{tr,send,sta
       }));
     }
   };
-},{enabled:true,profiles:[{id:1,name:'Alex',child:true,minutes:60,used:23,bonus:0,daily:1024,bytes:226492416,
+},{enabled:true,profiles:[{id:1,name:'Alex',child:true,ask:true,vacation:{first:20270101,last:20270108,start:540,end:1260},reasons:['dns'],minutes:60,used:23,bonus:0,daily:1024,bytes:226492416,
   days:127,start:480,end:1200,from:1080,until:1200,down:4096,up:1024,categories:3,arrivals:true,macs:['02:12:34:56:78:90']}],
-  signals:[{mac:'02:12:34:56:78:90',vendor:'local',history:'-64,-62,-58,-59,-57,-51,-55,-54',age:7}],vouchers:[{id:1,minutes:30}]});
+  requests:[{profile:1,id:'0000000000000001',minutes:30,left:315}],signals:[{mac:'02:12:34:56:78:90',vendor:'local',history:'-64,-62,-58,-59,-57,-51,-55,-54',age:7}],vouchers:[{id:1,minutes:30}]});

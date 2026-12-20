@@ -16,13 +16,22 @@ static void escape_field(char *dst, const char *src)
     *dst = '\0';
 }
 
+static esp_err_t send_svg(httpd_req_t *req, char *buf, size_t capacity, int len);
+
+esp_err_t router_qr_send(httpd_req_t *req, const char *endpoint)
+{
+    char buf[qrcodegen_BUFFER_LEN_FOR_VERSION(MAX_VERSION)];
+    if (!req || !endpoint || !*endpoint || strlen(endpoint) >= sizeof(buf))
+        return ESP_ERR_INVALID_ARG;
+    return send_svg(req,buf,sizeof(buf),snprintf(buf,sizeof(buf),"%s",endpoint));
+}
+
 esp_err_t wifi_qr_send(httpd_req_t *req, const char *ssid, const char *password, bool hidden)
 {
     if (!req || !ssid || !ssid[0] || strlen(ssid) > SSID_MAX ||
         !password || strlen(password) > PASSWORD_MAX) return ESP_ERR_INVALID_ARG;
 
-    uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(MAX_VERSION)];
-    char buf[sizeof(qr)], name[2 * SSID_MAX + 1], key[2 * PASSWORD_MAX + 1];
+    char buf[qrcodegen_BUFFER_LEN_FOR_VERSION(MAX_VERSION)], name[2 * SSID_MAX + 1], key[2 * PASSWORD_MAX + 1];
     const char *visibility = hidden ? "H:true;" : "";
     escape_field(name, ssid);
     int len;
@@ -33,19 +42,25 @@ esp_err_t wifi_qr_send(httpd_req_t *req, const char *ssid, const char *password,
         escape_field(key, password);
         len = snprintf(buf, sizeof(buf), "WIFI:T:WPA;S:%s;P:%s;%s;", name, key, visibility);
     }
-    if (len < 0 || (size_t)len >= sizeof(buf) ||
+    return send_svg(req,buf,sizeof(buf),len);
+}
+
+static esp_err_t send_svg(httpd_req_t *req, char *buf, size_t capacity, int len)
+{
+    uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(MAX_VERSION)];
+    if (len < 0 || (size_t)len >= capacity ||
         !qrcodegen_encodeBinary((uint8_t *)buf, len, qr, qrcodegen_Ecc_MEDIUM,
                                 1, MAX_VERSION, qrcodegen_Mask_AUTO, true)) return ESP_FAIL;
 
     // Reuse the encoder's scratch buffer. Only numeric coordinates enter the SVG.
     const int size = qrcodegen_getSize(qr);
     const int side = size + 2 * QUIET_ZONE;
-    len = snprintf(buf, sizeof(buf),
+    len = snprintf(buf, capacity,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" "
         "viewBox=\"0 0 %d %d\" shape-rendering=\"crispEdges\">"
         "<rect width=\"100%%\" height=\"100%%\" fill=\"white\"/><path d=\"",
         6 * side, 6 * side, side, side);
-    if (len < 0 || (size_t)len >= sizeof(buf)) return ESP_FAIL;
+    if (len < 0 || (size_t)len >= capacity) return ESP_FAIL;
     esp_err_t err = httpd_resp_set_type(req, "image/svg+xml");
     if (err != ESP_OK) return err;
     err = httpd_resp_send_chunk(req, buf, len);
@@ -59,9 +74,9 @@ esp_err_t wifi_qr_send(httpd_req_t *req, const char *ssid, const char *password,
             if (!qrcodegen_getModule(qr, x++, y)) continue;
             int start = x - 1;
             while (x < size && qrcodegen_getModule(qr, x, y)) ++x;
-            len = snprintf(buf + used, sizeof(buf) - used, "M%d %dh%dv1H%dz",
+            len = snprintf(buf + used, capacity - used, "M%d %dh%dv1H%dz",
                            start + QUIET_ZONE, y + QUIET_ZONE, x - start, start + QUIET_ZONE);
-            if (len < 0 || (size_t)len >= sizeof(buf) - used) return ESP_FAIL;
+            if (len < 0 || (size_t)len >= capacity - used) return ESP_FAIL;
             used += len;
         }
         if (used) {

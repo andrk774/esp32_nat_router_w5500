@@ -13,6 +13,12 @@ RB27_MODULES(RB27_DECLARE)
 #undef RB27_DECLARE
 
 void rb_access_flush_notice(void);
+void rb30_resources_tick(void);
+void rb30_resources_status(cJSON *root);
+bool rb30_light(void);
+void rb30_power_init(void);
+bool rb30_ota_power_ok(void);
+bool rb30_spend_blocked(void);
 void rb27_boot(void);
 void rb27_init(void);
 void rb27_request_reboot(void);

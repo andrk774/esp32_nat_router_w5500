@@ -34,6 +34,24 @@ static void registration(void)
     assert(!modem28_apn("250011") && !modem28_apn("") && !modem28_apn("MTS foreign"));
 }
 
+static void mvno(void)
+{
+    modem27_radio_t r={.registration=1,.carrier="25020",.plmn="25020"};
+    assert(!modem30_mvno(&r));
+    strcpy(r.carrier,"Tinkoff Mobile Plus");
+    assert(!modem30_mvno(&r));
+    strcpy(r.carrier,"tinkoff mobile");
+    assert(modem30_mvno(&r) && !strcmp(modem28_detect(&r),"m.tinkoff"));
+    strcpy(r.carrier,"t2");
+    r.spn=modem30_spn("+CRSM: 144,0,\"0054696E6B6F6666204D6F62696C65FFFF\"\r\nOK\r\n");
+    assert(r.spn && modem30_mvno(&r) && !strcmp(modem28_detect(&r),"m.tinkoff"));
+    r.registration=5;
+    assert(!modem28_detect(&r));
+    assert(!modem30_spn("+CRSM: 144,0,\"0054696E6B6F6666204D6F62696C65\"\r\n"));
+    assert(!modem30_spn("+CRSM: 144,0,\"0054696E6B6F6666204D6F62696C65FF11\"\r\n"));
+    assert(!modem30_spn("+CRSM: 144,0,\"0054696E6B6F6666204D6F62696C65FFFF\"\r\n+CRSM: 0\r\n"));
+    assert(!modem30_spn("+CRSM: 145,0,\"0054696E6B6F6666204D6F62696C65FFFF\"\r\n"));
+}
 static void sms(void)
 {
     char pdu[MODEM28_PDU];
@@ -59,6 +77,7 @@ static void sms(void)
 int main(void)
 {
     registration();
+    mvno();
     sms();
     puts("Modem 2.8 LTE registration, APN and UCS2 SMS tests passed");
 }

@@ -15,7 +15,8 @@ async function test(browser,width){
   page.on('pageerror',e=>errors.push(e.message));
   const profile={id:1,name:'<img src=external>',child:true,minutes:30,daily:1024,days:1,start:1320,end:120,
     from:1380,until:420,up:128,down:1024,categories:3,macs:['02:01:02:03:04:05'],arrivals:true,notify:false};
-  const data={family:{enabled:true,profiles:[{...profile,used:29,bonus:0,bytes:2048}],
+  const data={family:{enabled:true,profiles:[{...profile,used:29,bonus:0,bytes:2048,reasons:['minutes']}],
+    requests:[{id:'0123456789abcdef',minutes:30,left:500,profile:1}],
     vouchers:[{id:4,minutes:15}],signals:[{mac:profile.macs[0],vendor:'local',history:'-60,-64,-61',age:5}]}};
   router.clients[0].name='<a>unsafe</a>';router.clients[0].mac='B8:27:EB:02:03:04';
   await page.route('**/*',route=>{
@@ -29,6 +30,9 @@ async function test(browser,width){
       case '/router/extra':
         if(req.method()==='GET')return route.fulfill({json:data});
         posts.push(req.postDataJSON());
+        if(posts.at(-1).count===2)return route.fulfill({json:{ok:true,batch:
+          '2:23456789ABCDEFGH:fe3bfc16d06ea8bb75a5dba3aec11507faafe0130082ee71c575eaf51e3b42e8b240804513f82a10457dba6dadd2632e84cf041bdfeafa0\n'+
+          '3:23456789ABCDEFGJ:feb3fc13d06e96bb7535dbafaec15507faafe01c008befc9ce51599b27e8f12b755c80761ffb49904e10bacab5d353ee8f4104c81fea8b8'}});
         return route.fulfill({json:{ok:true,code:'23456789ABCDEFGH',id:3}});
       default:errors.push(req.url());return route.abort();
     }
@@ -51,11 +55,23 @@ async function test(browser,width){
   assert.equal(await family.locator('img,a').count(),0);
   assert.match(await el('signals').textContent(),/-61/);
   assert.deepEqual(await overflow(),[]);
+  assert.match(await el('restrictions').textContent(),/минут/);
+  await send('approve1',{op:'answer',id:'0123456789abcdef',approve:true});
   await send('bonus',{op:'bonus',id:1});
   await send('save',{op:'save',...profile});
   await el('clients').selectOption(router.clients[0].mac);
   await family.locator('[data-day="2"]').click();
   await send('save',{op:'save',...profile,days:3,macs:[...profile.macs,router.clients[0].mac]});
+  await el('ask').check();
+  await el('holiday').check();
+  await el('first').fill('2028-02-29');
+  await el('last').fill('2028-02-28');
+  await el('save').click();assert.equal(posts.length,0);
+  await el('last').fill('2028-03-03');
+  await el('open').fill('08:15');
+  await el('close').fill('21:00');
+  await send('save',{op:'save',...profile,days:3,macs:[...profile.macs,router.clients[0].mac],
+    ask:true,vacation:{first:20280229,last:20280303,start:495,end:1260}});
   await el('macs').fill(profile.macs[0]+'\n'+profile.macs[0]);
   await el('save').click();assert.equal(posts.length,0);
   assert.match(await el('problem').textContent(),/MAC/);
@@ -67,6 +83,32 @@ async function test(browser,width){
   await send('issue',{op:'issue',minutes:30});
   assert.match(await el('code').textContent(),/23456789ABCDEFGH/);
   await el('hide').click();assert.equal(await el('code').textContent(),'');
+  await el('count').fill('2');
+  await send('issue',{op:'issue',minutes:30,count:2});
+  assert.equal(await family.locator('[name=cards] svg').count(),2);
+  assert(!await page.evaluate(()=>JSON.stringify(localStorage).includes('23456789ABCDEFGH')));
+  if(process.env.QR_PYTHON){
+    // Decode the actual SVG rendered on both mobile and desktop. QR vectors
+    // originate from the firmware's fixed version 1-M host test.
+    for(let i=0;i<2;i++){
+      const svg=family.locator('[name=cards] svg').nth(i);
+      await svg.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
+      const png=await svg.screenshot();
+      const value=require('node:child_process').execFileSync(process.env.QR_PYTHON,
+        ['-c','import sys,io,zxingcpp; from PIL import Image; print(zxingcpp.read_barcode(Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("L")).text)'],
+        {input:png,encoding:'utf8'});
+      assert.equal(value.trim(),['23456789ABCDEFGH','23456789ABCDEFGJ'][i]);
+    }
+  }
+  await el('print').click();
+  const paper=family.frameLocator('iframe');
+  assert.equal(await paper.locator('svg').count(),2);
+  assert.match(await paper.locator('body').textContent(),/23456789ABCDEFGJ/);
+  assert(!/external|unsafe/.test(await paper.locator('body').textContent()));
+  assert.deepEqual(await overflow(),[]);
+  await el('hide').click();
+  assert.equal(await el('cards').textContent(),'');
+  assert.equal(await family.locator('iframe').count(),0);
   await send('revoke4',{op:'revoke',id:4});
   const png=await page.evaluate(()=>{
     const c=document.createElement('canvas');c.width=c.height=4;c.getContext('2d').fillRect(0,0,4,4);

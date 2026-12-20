@@ -26,3 +26,7 @@ void rb29_commit(const rb29_ticket_t *ticket);
 
 enum { RB29_NO_DNS=-1, RB29_CAPTIVE=-2 };
 int rb29_family_dns(uint32_t peer);
+
+// Read-only diagnostics. The family lookup runs under the packet spinlock.
+const char *rb30_family_reason(const uint8_t mac[6], uint64_t now_us);
+const char *rb30_restriction(const uint8_t mac[6]);

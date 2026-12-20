@@ -4,18 +4,23 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from urllib.parse import urlencode
 
-from router import chart, endpoint, flag, mac, report, request, require, secret, totals
+from router import chart, diagnosis, endpoint, flag, mac, report, request, require, secret, totals, weekly_report
 
 
 MENU = {
     "Статистика": "status", "График": "chart", "Клиенты": "clients", "WAN": "wan",
     "Модем": "modem", "Баланс": "balance", "Настройки": "settings", "Журнал": "log",
     "Проверить связь": "check", "Перезапуск модема": "reset", "Перезагрузка": "reboot",
-    "Снять лимит": "allow", "Копия": "backup", "Роутеры": "routers"
+    "Снять лимит": "allow", "Копия": "backup", "Роутеры": "routers",
+    "Почему нет интернета?": "why", "За неделю": "weekly"
 }
+FOLLOWUP = {"Только у меня": "mine", "На всех устройствах": "all"}
+FAMILY = "Запросы детей"
+DECISIONS = {"Разрешить": True, "Отклонить": False}
 WARN = {
     "reboot": "Перезагрузить роутер? Связь прервётся.",
     "reset": "Перезапустить модем? Связь может прерваться.",
@@ -143,6 +148,9 @@ class Telegram:
 
 def describe(command, router):
     s = router.state
+    if command == "weekly":
+        day = dt.datetime.fromtimestamp(time.time(), router.zone).date()
+        return weekly_report(s, day, router.zone)
     if not s["online"]:
         return "Роутер недоступен."
     if command == "status":
@@ -173,27 +181,97 @@ def describe(command, router):
 
 
 class Bot:
-    """One private administrator context per service and numeric user ID."""
+    """Private administrator contexts and independent parent grants per router."""
 
     def __init__(self, transport, config, routers):
         self.transport, self.routers = transport, routers
-        def allowlist(key):
-            ids = config.get(key, [])
+        def allowlist(ids):
             require(isinstance(ids, list) and all(type(u) is int and 0 < u < 2**52 for u in ids),
                     "Invalid private chat allowlist")
             return set(ids)
 
-        self.users = allowlist("users")
-        self.notify = allowlist("notify")
-        self.backups = allowlist("backups")
-        require(self.users and self.backups <= self.users and self.notify <= self.users,
+        self.users = allowlist(config.get("users", []))
+        self.notify = allowlist(config.get("notify", []))
+        self.backups = allowlist(config.get("backups", []))
+        parents = config.get("parents", {})
+        require(isinstance(parents, dict) and parents.keys() <= routers.keys(), "Invalid parents mapping")
+        self.parents = {name: allowlist(ids) for name, ids in parents.items()}
+        self.guardians = set().union(*self.parents.values())
+        require((self.users or self.guardians) and self.backups <= self.users and self.notify <= self.users,
                 "Invalid notification or backup recipients")
         self.since = int(time.time())
         self.selected, self.pending, self.last = {}, {}, {}
+        self.prompts = {}
+        self.prompt_lock = threading.Lock()
+
+    def announce(self, recipient=None):
+        """Push once per parent, or redisplay their own active requests on /family."""
+        found = False
+        unavailable = []
+        with self.prompt_lock:
+            now = time.monotonic()
+            self.prompts = {k: p for k, p in self.prompts.items() if p[2] > now}
+        for name, parents in self.parents.items():
+            if recipient is not None and recipient not in parents:
+                continue
+            requests = self.routers[name].family
+            if requests is None:
+                unavailable.append(name)
+                continue
+            for key, (profile, expires) in requests.items():
+                for user in (parents if recipient is None else [recipient]):
+                    ident = user, name, key
+                    with self.prompt_lock:
+                        prompt = self.prompts.get(ident)
+                        if prompt and (recipient is None or prompt[1] != profile):
+                            continue
+                        code, _, end = prompt or (secrets.token_hex(8), profile, expires)
+                        left = int(min(end, expires) - time.monotonic())
+                        if left < 1:
+                            continue
+                        self.prompts[ident] = (code, profile, end)
+                    # Bind each reply to a particular prompt. Raw request IDs
+                    # stay on the server, even with multiple pending requests.
+                    rows = [[decision + " " + code] for decision in DECISIONS] + [[FAMILY]]
+                    text = (f"{name} · профиль {profile} просит +30 минут. Осталось до {left} с.\n"
+                            f"Код кнопок · {code}. Проверьте профиль перед ответом.")
+                    try:
+                        self.transport.send(user, text, rows)
+                        found = True
+                    except Exception as error:
+                        logging.warning("Parent notification failed (%s)", type(error).__name__)
+                        with self.prompt_lock:
+                            self.prompts.pop(ident, None)
+        if recipient is not None and not found:
+            text = ("Проверьте связь и разрешение на запросы детей · " + ", ".join(unavailable)
+                    if unavailable else "Нет активных запросов детей.")
+            self.transport.send(recipient, text, [[FAMILY], ["Меню"]])
+
+    def answer(self, user, code, approve):
+        with self.prompt_lock:
+            ident = next((k for k, p in self.prompts.items() if k[0] == user and p[0] == code), None)
+            if ident:
+                _, profile, deadline = self.prompts.pop(ident)
+        if not ident:
+            return self.transport.send(user, "Кнопка недействительна. Обновите список запросов.", [[FAMILY]])
+        _, name, key = ident
+        try:
+            require(user in self.parents[name])
+            self.routers[name].answer(key, profile, deadline, approve)
+            result = "Разрешено +30 минут." if approve else "Запрос отклонён."
+        except Exception:
+            result = "Ответ не подтверждён. Проверьте запрос в панели роутера."
+        self.transport.send(user, f"{name} · профиль {profile} · {result}", [[FAMILY], ["Меню"]])
+
+    def watch_family(self):
+        while True:
+            self.announce()
+            time.sleep(15)
 
     def receive(self, user, message_id, msg):
         date, text = msg.get("date"), msg.get("text")
-        if (type(user) is not int or user not in self.users or type(date) is not int
+        if (type(user) is not int or (user not in self.users and user not in self.guardians)
+                or type(date) is not int
                 or type(message_id) is not int or message_id <= self.last.get(user, 0)
                 or date < self.since or not 0 <= time.time()-date <= 60
                 or not isinstance(text, str) or not 0 < len(text.strip()) <= 128):
@@ -202,7 +280,12 @@ class Bot:
         selection = self.selected.get(user, next(iter(self.routers)) if len(self.routers) == 1 else None)
         text = text.strip()
         pending = self.pending.pop(user, None)
-        cmd, _, arg = MENU.get(text, text.removeprefix("/")).partition(" ")
+        cmd, _, arg = MENU.get(text, FOLLOWUP.get(text, text.removeprefix("/"))).partition(" ")
+        if user in self.guardians:
+            if cmd in DECISIONS:
+                return self.answer(user, arg, DECISIONS[cmd])
+            if cmd == "family" or text == FAMILY or user not in self.users:
+                return self.announce(user)
         if cmd == "use":
             selection = self.selected[user] = arg if arg in self.routers else None
             cmd = "status"
@@ -212,6 +295,8 @@ class Bot:
         router = self.routers[selection]
         prefix = selection + " · "
         labels = [k for k, v in MENU.items() if v != "backup" or (router.password and user in self.backups)]
+        if user in self.guardians:
+            labels.append(FAMILY)
         rows = [labels[i:i+2] for i in range(0, len(labels), 2)]
         file = None
         try:
@@ -238,6 +323,9 @@ class Bot:
                 self.pending[user] = (time.monotonic()+45, selection, code, cmd, addr)
                 rows = [["/ok " + code], ["Отмена"]]
                 result = WARN[cmd] + (" " + addr if addr else "") + "\nПодтвердите в течение 45 с."
+            elif cmd in ("why", "mine", "all"):
+                result = diagnosis(router.state, cmd)
+                rows = [list(FOLLOWUP), ["Проверить связь", "WAN"], ["Почему нет интернета?", "Меню"]]
             elif cmd == "chart":
                 file = ("traffic.png", chart(router.state["daily"]), "image/png")
                 result = "Трафик за последние дни"
@@ -252,6 +340,8 @@ class Bot:
             self.transport.send(user, prefix + "Меню", rows)
 
     def run(self):
+        if self.guardians:
+            threading.Thread(target=self.watch_family, daemon=True).start()
         while True:
             try:
                 for update in self.transport.updates():

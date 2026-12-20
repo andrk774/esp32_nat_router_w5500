@@ -1,7 +1,9 @@
 package dev.routerbox.s3;
 
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.speech.RecognizerIntent;
 import android.net.*;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,7 +14,7 @@ import java.text.DateFormat;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONObject;
+import java.util.concurrent.Future;
 
 /** Only the public summary is polled. Admin sessions live in a separate activity. */
 public final class Dashboard extends Page {
@@ -23,10 +25,12 @@ public final class Dashboard extends Page {
     private ImageButton refresh;
     private String displayed;
     private int epoch;
+    private Future<?> task;
     private boolean visible;
     private Discovery discovery;
     private Button discard;
     private String origin;
+    private static final int SCAN = 131, MAP = 134, VOICE = 144;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -67,13 +71,7 @@ public final class Dashboard extends Page {
         dns = reading("DNS");
         internet = reading(tr("Интернет","Internet"));
         endPanel();
-        Button settings = button(tr("Настройки и перенос","Settings and transfer"),true,v -> {
-            if (!origin.startsWith("https://")) {
-                toast(tr("Добавьте адрес HTTPS для входа","Add an HTTPS address to sign in"));
-                return;
-            }
-            startActivity(new Intent(this,Admin.class));
-        });
+        Button settings = button(tr("Настройки и перенос","Settings and transfer"),true,v -> settings(false));
         settings.setCompoundDrawables(icon(R.drawable.sliders,22,WHITE),null,
             icon(R.drawable.forward,18,WHITE),null);
         settings.setCompoundDrawablePadding(dp(6));
@@ -81,8 +79,12 @@ public final class Dashboard extends Page {
         discard.setTextColor(RED);
         panel(14);
         layout.setPadding(dp(8),dp(6),dp(8),dp(6));
+        action(R.drawable.qr,tr("Добавить по QR-коду","Add by QR code"),v -> scan());
+        action(R.drawable.map,tr("Карта роутеров","Router map"),v -> map());
+        action(R.drawable.mic,tr("Голосовая команда","Voice command"),v -> listen());
+        action(R.drawable.tile_add,tr("Плитка быстрых настроек","Quick Settings tile"),v -> StatusTile.add(this));
         action(R.drawable.wifi,tr("Поиск в сети · mDNS","Discover on Wi-Fi · mDNS"),v->{
-            discovery=new Discovery(this,address->select(address,saved()));
+            discovery=new Discovery(this,this::select);
             discovery.start();
         });
         action(R.drawable.bell,tr("Уведомления · ntfy","Push notifications · ntfy"),v->Alerts.configure(this));
@@ -95,6 +97,18 @@ public final class Dashboard extends Page {
                 .setNegativeButton(android.R.string.cancel,null).show();
         });
         endPanel();
+        CheckBox offline = add(new CheckBox(this),12);
+        offline.setText(tr("Сохранять последнюю сводку для просмотра без связи",
+            "Save the last summary for offline viewing"));
+        offline.setTextSize(15);
+        offline.setTextColor(INK);
+        offline.setMinHeight(dp(48));
+        offline.setChecked(Net.offline(this));
+        offline.setOnCheckedChangeListener((box,enabled) -> {
+            Net.offline(this,enabled);
+            displayed = null;
+            load();
+        });
         add(label(tr("Подключитесь к Wi-Fi роутера. Обновление каждые 15 секунд. Вход администратора только по HTTPS.",
             "Join the router Wi-Fi. Updates every 15 seconds. Admin login requires HTTPS."),14,GRAY,false),16);
     }
@@ -139,28 +153,134 @@ public final class Dashboard extends Page {
             toast(tr("Нет браузера","Browser unavailable"));
         }
     }
-    private LinkedHashSet<String> saved() {
-        LinkedHashSet<String> hosts=new LinkedHashSet<>(); hosts.add(origin);
-        hosts.addAll(getPreferences(0).getStringSet("hosts",Collections.emptySet())); return hosts;
+    private void settings(boolean diagnose) {
+        if (!origin.startsWith("https://")) {
+            toast(tr("Добавьте адрес HTTPS для входа","Add an HTTPS address to sign in"));
+            return;
+        }
+        startActivity(new Intent(this,Admin.class).putExtra(Admin.DIAGNOSE,diagnose));
     }
-    private void select(String target,Set<String> hosts){
-        origin=target; hosts.add(target);
-        getPreferences(0).edit().putString("origin",origin).putStringSet("hosts",hosts).apply();
-        choose.setText(origin); load();
+
+    private void map() { startActivityForResult(new Intent(this,RouterMap.class),MAP); }
+
+    private void scan() {
+        new AlertDialog.Builder(this).setTitle(tr("Добавить по QR-коду","Add by QR code"))
+            .setMessage(tr("Откройте доверенный сканер с поддержкой ZXing. Код должен содержать только локальный адрес роутера.",
+                "Use a trusted ZXing-compatible scanner. The code must contain only the router’s local address."))
+            .setNegativeButton(android.R.string.cancel,null)
+            .setNeutralButton(tr("Ввести адрес","Enter address"),(d,i) -> editor())
+            .setPositiveButton(tr("Сканировать","Scan"),(d,i) -> {
+                try {
+                    startActivityForResult(new Intent("com.google.zxing.client.android.SCAN")
+                        .putExtra("SCAN_MODE","QR_CODE_MODE"),SCAN);
+                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    toast(tr("Нет сканера ZXing. Вставьте адрес из другого сканера.",
+                        "No ZXing scanner found. Paste the address from another scanner."));
+                    editor();
+                }
+            }).show();
     }
+
+    private void listen() {
+        StringBuilder message = new StringBuilder(tr(
+            "Системное распознавание может использовать интернет. Не произносите пароли. Скажите одну команду.",
+            "System recognition may use the internet. Never dictate passwords. Say one command."));
+        for (Voice command : Voice.values()) message.append("\n• ").append(command.title(russian));
+        new AlertDialog.Builder(this).setTitle(tr("Голосовая команда","Voice command"))
+            .setMessage(message).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(tr("Говорить","Speak"),(d,i) -> {
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE,russian ? "ru-RU" : "en-US")
+                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
+                try { startActivityForResult(intent,VOICE); }
+                catch (ActivityNotFoundException | SecurityException unavailable) {
+                    toast(tr("Распознавание речи недоступно","Speech recognition unavailable"));
+                }
+            }).show();
+    }
+
+    private void confirmCommand(Voice command) {
+        if (command == null) {
+            toast(tr("Команда не распознана","Command not recognized"));
+            return;
+        }
+        String target = origin;
+        if (command == Voice.NEXT) {
+            List<String> addresses = new ArrayList<>(Net.saved(this));
+            if (addresses.size() == 1) {
+                toast(tr("Добавьте второй роутер","Add another router first"));
+                return;
+            }
+            Collections.sort(addresses);
+            target = addresses.get((addresses.indexOf(origin) + 1) % addresses.size());
+        }
+        String address = target;
+        String message = command == Voice.MAP ? tr("Проверить адреса на плане?","Check routers on the map?") : address;
+        if (command == Voice.DIAGNOSE)
+            message += tr("\nВойдите и подтвердите запуск.","\nSign in and confirm the check.");
+        new AlertDialog.Builder(this).setTitle(command.title(russian)).setMessage(message)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(tr("Продолжить","Continue"),(d,i) -> {
+                switch (command) {
+                    case STATUS: load(); break;
+                    case NEXT: select(address); break;
+                    case MAP: map(); break;
+                    case SETTINGS: settings(false); break;
+                    case DIAGNOSE: settings(true); break;
+                }
+            }).show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request,result,data);
+        if (result != RESULT_OK || data == null) return;
+        try {
+            if (request == MAP) {
+                String address = data.getStringExtra("origin");
+                if (Net.saved(this).contains(address)) select(address);
+            } else if (request == SCAN) {
+                String format = data.getStringExtra("SCAN_RESULT_FORMAT");
+                if (format != null && !format.equals("QR_CODE")) throw new IllegalArgumentException();
+                String address = Address.qr(data.getStringExtra("SCAN_RESULT"));
+                String note = address.startsWith("https://") ? "" :
+                    tr("\nHTTP не защищён. Только сводка.","\nUnencrypted HTTP. Summary only.");
+                new AlertDialog.Builder(this).setTitle(tr("Добавить роутер?","Add router?"))
+                    .setMessage(address + note)
+                    .setNegativeButton(android.R.string.cancel,null)
+                    .setPositiveButton(tr("Добавить","Add"),(d,i) -> select(address)).show();
+            } else if (request == VOICE) {
+                List<String> words = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                confirmCommand(words == null || words.isEmpty() ? null : Voice.parse(words.get(0)));
+            }
+        } catch (IllegalArgumentException | ClassCastException | android.os.BadParcelableException invalid) {
+            toast(request == SCAN ? tr("Нужен QR с локальным адресом HTTP или HTTPS",
+                "Expected a local HTTP or HTTPS address QR") : tr("Не удалось прочесть ответ","Invalid response"));
+        }
+    }
+
+    private void select(String target) { select(target,null); }
+    private void select(String target, String forget) {
+        Net.select(this,target,forget);
+        origin = target;
+        choose.setText(target);
+        if (visible) load();
+    }
+
     private void profiles() {
-        LinkedHashSet<String> hosts=saved();
+        LinkedHashSet<String> hosts=Net.saved(this);
         String[] list=hosts.toArray(new String[0]);
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(tr("Мои роутеры","My routers"))
-            .setItems(list,(dialog,i)->select(list[i],hosts))
-            .setPositiveButton(tr("Добавить","Add"),(dialog,i)->editor(hosts));
+            .setItems(list,(dialog,i)->select(list[i]))
+            .setPositiveButton(tr("Добавить","Add"),(dialog,i)->editor());
         if (hosts.size()>1) b.setNeutralButton(tr("Забыть текущий","Forget current"),(dialog,i)->{
             Vault.forget(this,origin);
-            hosts.remove(origin); select(hosts.iterator().next(),hosts);
+            hosts.remove(origin); select(hosts.iterator().next(),origin);
         });
         b.show();
     }
-    private void editor(Set<String> hosts) {
+    private void editor() {
         LinearLayout form = new LinearLayout(this);
         form.setPadding(dp(20),dp(8),dp(20),0);
         EditText field = field(form,"https://192.168.4.1",false);
@@ -168,7 +288,7 @@ public final class Dashboard extends Page {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Локальный IPv4","Local IPv4"))
             .setView(form).setPositiveButton("OK",null).setNegativeButton(android.R.string.cancel,null).show();
         dialog.getButton(-1).setOnClickListener(v->{
-            try { select(Address.origin(field.getText().toString()),hosts); dialog.dismiss(); }
+            try { select(Address.origin(field.getText().toString())); dialog.dismiss(); }
             catch(IllegalArgumentException e) { field.setError(tr("Проверьте адрес и порт","Check address and port")); }
         });
     }
@@ -190,38 +310,52 @@ public final class Dashboard extends Page {
         String address = origin;
         refresh.setEnabled(false);
         refresh.setAlpha(0.5f);
-        stamp.setText(tr("Обновление…","Refreshing…"));
-        // Keep the last readings during automatic refreshes on the same router.
         if (!address.equals(displayed)) {
+            Snapshot saved = Net.cached(this,address);
             headline(Display.CHECKING);
-            readings(null);
+            readings(saved,true);
+            stamp.setText(saved == null ? tr("Обновление…","Refreshing…") : savedAt(saved));
             displayed = address;
         }
-        worker.execute(() -> {
-            try { JSONObject data = Net.summary(this,address); main.post(() -> show(request,data)); }
+        if (task != null) task.cancel(true);
+        task = worker.submit(() -> {
+            try { Snapshot data = Net.refresh(this,address); main.post(() -> show(request,data)); }
             catch(Exception e) { main.post(() -> show(request,null)); }
         });
     }
 
-    private void readings(JSONObject data) {
-        check(gateway,data == null ? null : data.opt("gatewayOk"));
-        check(dns,data == null ? null : data.opt("dnsOk"));
-        check(internet,data == null ? null : data.opt("internet"));
-        devices.setText(data == null ? "—" : String.valueOf(data.optInt("clients")));
-        uptime.setText(data == null ? "—" : Display.uptime(data.optLong("uptime"),russian));
-        channel.setText(data == null ? "—" : Display.mode(data.optString("mode"),russian));
+    private void readings(Snapshot data, boolean stale) {
+        check(gateway,data == null ? null : data.gateway);
+        check(dns,data == null ? null : data.dns);
+        check(internet,data == null ? null : data.internet);
+        if (stale) {
+            gateway.setTextColor(GRAY);
+            dns.setTextColor(GRAY);
+            internet.setTextColor(GRAY);
+        }
+        devices.setText(data == null ? "—" : String.valueOf(data.clients));
+        uptime.setText(data == null ? "—" : Display.uptime(data.uptime,russian));
+        channel.setText(data == null ? "—" : Display.mode(data.mode,russian));
     }
 
-    private void show(int request, JSONObject data) {
+    private String savedAt(Snapshot snapshot) {
+        return tr("Архив · ","Saved · ") + DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.MEDIUM)
+            .format(new Date(snapshot.at));
+    }
+
+    private void show(int request, Snapshot data) {
         if (!visible || epoch != request) return;
         refresh.setEnabled(true);
         refresh.setAlpha(1f);
         transferState();
         StatusWidget.display(this,origin,data);
-        headline(Display.state(data != null,data == null ? null : data.opt("internet")));
-        readings(data);
-        stamp.setText(data == null ? tr("Проверьте Wi-Fi, адрес и сертификат","Check Wi-Fi, address and certificate")
-            : tr("Обновлено в ","Updated at ") + DateFormat.getTimeInstance().format(new Date()));
+        headline(Display.state(data != null,data == null ? null : data.internet));
+        Snapshot last = data == null ? Net.cached(this,origin) : data;
+        readings(last,data == null);
+        if (data != null) stamp.setText(tr("Обновлено в ","Updated at ") +
+            DateFormat.getTimeInstance().format(new Date(data.at)));
+        else stamp.setText((last == null ? "" : savedAt(last) + "\n") +
+            tr("Проверьте Wi-Fi, адрес и сертификат","Check Wi-Fi, address and certificate"));
         main.postDelayed(this::load,15000);
     }
     private void transferState() {
@@ -236,8 +370,22 @@ public final class Dashboard extends Page {
             else toast(tr("Уведомления отключены","Notifications disabled"));
         }
     }
-    @Override protected void onResume(){ super.onResume(); visible=true; transferState(); load(); }
+    @Override protected void onResume(){
+        super.onResume();
+        visible = true;
+        origin = Net.selected(this);
+        choose.setText(origin);
+        displayed = null;
+        transferState();
+        load();
+    }
     @Override protected void onStop(){ if(discovery!=null) discovery.cancel(); super.onStop(); }
-    @Override protected void onPause(){ visible=false; epoch++; main.removeCallbacksAndMessages(null); super.onPause(); }
+    @Override protected void onPause(){
+        visible = false;
+        epoch++;
+        if (task != null) task.cancel(true);
+        main.removeCallbacksAndMessages(null);
+        super.onPause();
+    }
     @Override protected void onDestroy(){ worker.shutdownNow(); super.onDestroy(); }
 }

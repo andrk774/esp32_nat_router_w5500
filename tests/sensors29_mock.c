@@ -36,11 +36,12 @@ typedef struct { int mode, pull_up_en; uint64_t pin_bit_mask; } gpio_config_t;
 enum { GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1 };
 static int gpio_config(const gpio_config_t *g)
 {
-    assert(g->mode == GPIO_MODE_INPUT && g->pull_up_en && g->pin_bit_mask == SENSOR_CASE);
+    assert(g->mode == GPIO_MODE_INPUT && g->pull_up_en && (g->pin_bit_mask == SENSOR_CASE || g->pin_bit_mask == SENSOR_LEAK));
     drivers++;
     return ESP_OK;
 }
-#define gpio_get_level(pin) ((pin)==CASE_PIN)
+static bool wet = true;
+#define gpio_get_level(pin) ((pin)==CASE_PIN || ((pin)==LEAK_PIN && !wet))
 typedef int uart_port_t;
 typedef struct { int baud_rate, data_bits, parity, stop_bits, flow_ctrl, source_clk; } uart_config_t;
 enum { UART_NUM_1=1, UART_NUM_2=2, UART_PIN_NO_CHANGE=-1, UART_DATA_8_BITS=8,
@@ -147,19 +148,22 @@ int main(void)
     cJSON_Delete(in);
     cJSON_Delete(status);
 
+    assert(saved.version == 2 && !saved.leak);
+    saved.leak = 1;
     reserved = HW_BUTTONS;
     rb27_sensors_init();
-    assert(!drivers && !tasks && rb29_sensor_pins() == (SENSOR_CASE|SENSOR_GPS|SENSOR_RTU));
+    assert(!drivers && !tasks && rb29_sensor_pins() == (SENSOR_LEAK|SENSOR_CASE|SENSOR_GPS|SENSOR_RTU));
     reserved = 0;
     trial = true;
     rb27_sensors_init();
-    assert(drivers == 5 && tasks == 1 && !writes);
+    assert(drivers == 6 && tasks == 1 && !writes);
     ms = 1;
     sentence = "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A\r\n";
     if (!setjmp(stop)) worker(worker_arg);
-    assert(notifications == 1 && !writes);
+    assert(notifications == 2 && !writes);
     status = cJSON_CreateObject();
     rb27_sensors_status(status);
+    assert(cJSON_IsTrue(FIELD("wet")) && cJSON_IsTrue(FIELD("leakReady")));
     assert(!FIELD("lat") && !FIELD("rtuValue") && cJSON_IsTrue(FIELD("caseOpen")));
     cJSON_Delete(status);
     trial = false;
@@ -191,8 +195,24 @@ int main(void)
     ms += 180001;
     status = cJSON_CreateObject();
     rb27_sensors_status(status);
-    assert(!FIELD("espBatteryPct") && !FIELD("bleHumidityPct") && !FIELD("caseOpen") &&
+    assert(!FIELD("espBatteryPct") && !FIELD("bleHumidityPct") && !FIELD("caseOpen") && !FIELD("wet") &&
            !FIELD("lat") && !FIELD("lon") && !FIELD("speedKmh") && !FIELD("rtuValue"));
+    cJSON_Delete(status);
+    cfg = sensor_defaults();
+    cfg.version = 1;
+    assert(sensor_valid(&cfg));
+    cfg.leak = 1;
+    assert(!sensor_valid(&cfg));
+    in = cJSON_Parse("{\"gps\":false,\"shareGps\":false,\"contact\":false,\"rtu\":false,"
+        "\"slave\":1,\"reg\":0,\"function\":3,\"espMac\":\"\",\"bleMac\":\"\",\"leak\":true}");
+    status = cJSON_CreateObject();
+    reserved = HW_RELAYS;
+    assert(rb27_sensors_action("save",in,status) == ESP_ERR_INVALID_STATE);
+    reserved = 0;
+    assert(rb27_sensors_action("save",in,status) == ESP_OK && saved.leak);
+    cJSON_ReplaceItemInObject(in,"leak",cJSON_CreateString("1"));
+    assert(rb27_sensors_action("save",in,status) == ESP_ERR_INVALID_ARG);
+    cJSON_Delete(in);
     cJSON_Delete(status);
     puts("Sensor driver simulation passed");
 }

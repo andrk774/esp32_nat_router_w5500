@@ -2013,7 +2013,7 @@ void app_main(void)
 
 #if CONFIG_ROUTER_UNIVERSAL
     router_load();
-    if (!rb27_safe_mode() && !rb27_mini()) rb27_rules_init();
+    if (!rb27_safe_mode()) rb27_rules_init();
 #endif
 #if CONFIG_ETH_UPLINK
     eth_init(static_ip, subnet_mask, gateway_addr, ap_mac, ap_ssid, ap_passwd, ap_ip);

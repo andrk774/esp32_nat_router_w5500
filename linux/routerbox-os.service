@@ -1,10 +1,10 @@
 [Unit]
-Description=RouterBox OS isolated Ethernet router
+Description=RouterBox OS isolated router
 After=systemd-udev-trigger.service network.target
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/python3 -I -B /opt/routerbox-os/routerbox_os.py run /etc/routerbox-os/router.toml --credentials /etc/routerbox-os/ppp.toml --move-ports
+ExecStart=/usr/bin/python3 -I -B /opt/routerbox-os/routerbox_os.py run /etc/routerbox-os/router.toml --credentials /etc/routerbox-os/ppp.toml --wireless-credentials /etc/routerbox-os/wireless.toml --move-ports
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
 # The namespace lasts only while members of this service hold a reference.
 KillMode=control-group

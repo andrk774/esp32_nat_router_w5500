@@ -11,10 +11,10 @@ async function test(){
     const html=fs.readFileSync('components/http_server/pages/router.html');
     const js=['modem','radio'].map(name=>fs.readFileSync('web/features/'+name+'.js','utf8')).join('\n');
     const state={radio:{session:3,dual:true,slot:1,temperature:47,band:7,ca:[7,3],pick:3},
-      modem:{at:true,preset:1,session:3,slots:2,busy:false}};
+      modem:{at:true,preset:1,session:3,slots:2,busy:false,mvno:'Tinkoff Mobile',mvnoSource:'sim',apnState:2}};
     const plan={day:1024,night:1024,rate:6000,dayUsed:1024,nightUsed:0,dayCarry:0,nightCarry:0,
       total:1024,credit:0,cost:12345};
-    const report={slot:1,start:23,end:7,plans:[plan,plan],synced:true,
+    const report={budget:12345,important:2,slot:1,start:23,end:7,plans:[plan,plan],synced:true,
       carriers:[{name:'<svg onload=alert(9)>',samples:4,good:3,rsrp:-85,spread:3}],bands:[],
       cells:[{plmn:'25001',id:123456,band:7,hour:15,at:1742724503}],losses:[],credits:[]};
     let accept=false,privateOp;
@@ -68,6 +68,11 @@ async function test(){
     await field('select').click();
     await page.waitForSelector('#refresh:enabled');
     assert.deepEqual(posts.at(-1),{op:'select',module:'radio',slot:2,session:3,confirm:true});
+    assert.equal(await field('budget').inputValue(),'123.45');
+    await field('apnMode1').selectOption('1');
+    await field('apn1').fill('custom.apn');
+    await field('apnMode2').selectOption('2');
+    await field('reserve2').fill('17');
     await field('alerts').check();
     await field('phone').fill('+1000');
     await field('save').click();
@@ -79,9 +84,15 @@ async function test(){
     assert.equal(posts.at(-1).phone,'+12345678901');
     assert.equal(posts.at(-1).autoSim,true);
     assert.equal(posts.at(-1).plans[1].rate,6000);
+    assert.equal(posts.at(-1).budget,12345);
+    assert.equal(posts.at(-1).plans[0].apn,'custom.apn');
+    assert.equal(posts.at(-1).plans[1].apnMode,2);
+    assert.equal(posts.at(-1).plans[1].reserve,17);
     assert.equal(posts.at(-1).confirm,true);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.click('[data-module=modem] > summary');
+    assert.match(await page.locator('[data-id=mvno]').textContent(),/Tinkoff Mobile.*SIM/);
+    assert.match(await page.locator('[data-id=validation]').textContent(),/DNS/);
     await page.click('[data-id=balance]');
     await page.waitForFunction(()=>document.querySelector('[data-id=reply]').textContent.includes('1024'));
     await page.selectOption('[name=dataCode]','13');

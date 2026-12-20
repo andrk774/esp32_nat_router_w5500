@@ -21,6 +21,8 @@ for mode in wifi eth usb; do
 done
 compile_and_run tests/wan_test.c
 compile_and_run tests/maintenance28_test.c
+compile_and_run tests/resources30.c
+compile_and_run -Wno-unused-parameter tests/local30.c
 compile_and_run tests/health29.c
 compile_and_run tests/modem28_test.c
 compile_and_run tests/insight28_test.c
@@ -43,6 +45,8 @@ compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs
 # The full profile round trip also exercises JSON parsing and serialization.
 # Point CJSON_DIR at the ESP-IDF cJSON sources to enable this optional test.
 if [ -n "${CJSON_DIR:-}" ]; then
+    compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs -DCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=1 -DCONFIG_ROUTER_UNIVERSAL=1 -I"$CJSON_DIR"
+    compile_and_run -I"$CJSON_DIR" tests/integrity30.c "$CJSON_DIR/cJSON.c" -lm
     wg=components/esp_wireguard/src
     set -- "$wg/crypto.c" "$wg/crypto/refc/chacha20.c" "$wg/crypto/refc/chacha20poly1305.c" "$wg/crypto/refc/poly1305-donna.c"
     "$CC" -std=gnu11 -Wall -Werror -DCONFIG_ETH_UPLINK=1 -DCONFIG_ROUTER_UNIVERSAL=1 \
@@ -75,6 +79,7 @@ if [ -n "${CJSON_DIR:-}" ]; then
     sh tests/radio29.sh "$CJSON_DIR"
     compile_and_run -I"$CJSON_DIR" -Imain tests/sensors29.c "$CJSON_DIR/cJSON.c" -lm
     sh tests/sensors29_mock.sh "$CJSON_DIR"
+    sh tests/hardware30.sh "$CJSON_DIR"
     sh tests/network27_mock.sh "$CJSON_DIR"
     sh tests/maintenance28_mock.sh "$CJSON_DIR"
     sh tests/rules28_mock.sh "$CJSON_DIR"

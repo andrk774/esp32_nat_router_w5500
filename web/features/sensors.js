@@ -3,7 +3,7 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
   const check=(name,title)=>`<label class="row">${title}<input type="checkbox" name="${name}"></label>`;
   const number=(name,title,min,max)=>`<label>${title}<input type="number" min="${min}" max="${max}" step="1" required name="${name}"></label>`;
   const radios=[['esp','ESP-NOW'],['ble','BLE']];
-  const inputs=['gps','contact','rtu'];
+  const inputs=['gps','contact','leak','rtu'];
   const missing=tr('Нет свежих данных','No fresh data');
   let current;
   box.innerHTML=`
@@ -22,6 +22,11 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
       ${check('contact',tr('Контакт корпуса','Case contact'))}
       <small>${tr('GPIO42 замкнут на GND при закрытой крышке. Отключите кнопки.','GPIO42 connects to GND with the lid closed. Disconnect buttons.')}</small>
       <b data-sensor="contact"></b>
+    </div>
+    <div class="stack tile" data-leak>
+      ${check('leak',tr('Датчик протечки воды','Water leak sensor'))}
+      <small>${tr('GPIO39 замыкается на GND при протечке. Используйте сухой контакт или открытый сток. Отключите кнопки и реле. Обрыв не определяется.','GPIO39 connects to GND when wet. Use a dry contact or open drain. Disconnect buttons and relays. A broken wire cannot be detected.')}</small>
+      <b role="status" data-sensor="leak"></b>
     </div>
     <div class="stack tile">
       ${check('rtu','Modbus RTU · RS-485')}
@@ -46,7 +51,7 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
     if(!field('gps').checked)field('shareGps').checked=false;
     get('[data-register]').hidden=!field('rtu').checked;
     const busy=inputs.filter(key=>field(key).checked&&current[key+'Busy']);
-    const message=busy.length?tr('Заняты GPIO · ','GPIO in use · ')+busy.map(key=>({gps:15,contact:42,rtu:'38, 47, 48'})[key]).join(' / '):'';
+    const message=busy.length?tr('Заняты GPIO · ','GPIO in use · ')+busy.map(key=>({gps:15,contact:42,leak:39,rtu:'38, 47, 48'})[key]).join(' / '):'';
     get('[data-error]').textContent=message||(current.invalid?tr('Ошибка настроек. Сохраните заново.','Invalid settings. Save again.'):'');
     return message;
   }
@@ -74,6 +79,7 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
   };
   return data=>{
     if(!current){
+      get('[data-leak]').hidden=typeof data.leak!=='boolean';
       for(const key of [...inputs,'shareGps'])field(key).checked=!!data[key];
       for(const key of ['espMac','bleMac','slave','reg','function'])field(key).value=data[key];
     }
@@ -84,6 +90,7 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
       gps:Number.isFinite(data.lat)&&Number.isFinite(data.lon)?
         data.lat.toFixed(6)+', '+data.lon.toFixed(6)+(Number.isFinite(data.speedKmh)?' · '+data.speedKmh.toFixed(1)+tr(' км/ч',' km/h'):''):missing,
       contact:typeof data.caseOpen==='boolean'?(data.caseOpen?tr('Открыт','Open'):tr('Закрыт','Closed')):missing,
+      leak:typeof data.wet==='boolean'?(data.wet?tr('Протечка','Leak detected'):tr('Сухо','Dry')):missing,
       rtu:Number.isFinite(data.rtuValue)?'#'+data.reg+' · '+data.rtuValue:missing
     };
     for(const [key] of radios){
@@ -97,6 +104,6 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
       get('[data-sensor="'+key+'"]').textContent=!(data[key]||data[key+'Mac'])?'':data[key+'Ready']?value:tr('Устройство не запущено','Device did not start');
   };
 },{gps:true,gpsReady:true,shareGps:false,lat:55.7512,lon:37.6175,speedKmh:16.3,contact:true,contactReady:true,
-   caseOpen:false,rtu:true,rtuReady:true,reg:12,slave:1,function:4,rtuValue:238,
+   caseOpen:false,leak:false,leakReady:false,leakBusy:true,rtu:true,rtuReady:true,reg:12,slave:1,function:4,rtuValue:238,
    espMac:'02:00:00:00:00:01',espReady:true,espC:22.45,espHumidityPct:46.5,espBatteryPct:89,
    bleMac:'C2:00:00:00:00:02',bleReady:true,bleC:24.22,bleHumidityPct:44.7,bleBatteryPct:75});

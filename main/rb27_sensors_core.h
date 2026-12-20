@@ -5,20 +5,20 @@
 #include "cJSON.h"
 
 typedef struct {
-    uint8_t version, gps, share_gps, contact, rtu, slave, function, reserved;
+    uint8_t version, gps, share_gps, contact, rtu, slave, function, leak;
     uint16_t reg;
     uint8_t esp[6], ble[6];
 } sensor_cfg_t;
 
 static inline sensor_cfg_t sensor_defaults(void)
 {
-    return (sensor_cfg_t){.version = 1, .slave = 1, .function = 4};
+    return (sensor_cfg_t){.version = 2, .slave = 1, .function = 4};
 }
 
 static inline uint64_t sensor_pins(const sensor_cfg_t *cfg)
 {
     return (cfg->gps ? SENSOR_GPS : 0) | (cfg->contact ? SENSOR_CASE : 0) |
-           (cfg->rtu ? SENSOR_RTU : 0);
+           (cfg->rtu ? SENSOR_RTU : 0) | (cfg->leak ? SENSOR_LEAK : 0);
 }
 
 static inline bool sensor_mac_set(const uint8_t mac[6])
@@ -28,7 +28,9 @@ static inline bool sensor_mac_set(const uint8_t mac[6])
 
 static inline bool sensor_valid(const sensor_cfg_t *cfg)
 {
-    return cfg->version == 1 && !cfg->reserved && cfg->gps <= 1 &&
+    // Byte 7 was reserved and always zero on 2.9.
+    return ((cfg->version == 1 && !cfg->leak) || (cfg->version == 2 && cfg->leak <= 1)) &&
+           cfg->gps <= 1 &&
            cfg->share_gps <= cfg->gps && cfg->contact <= 1 && cfg->rtu <= 1 &&
            cfg->slave && cfg->slave <= 247 && (cfg->function == 3 || cfg->function == 4) &&
            !(cfg->esp[0] & 1) && memcmp(cfg->ble, (uint8_t[]){255,255,255,255,255,255}, 6);
@@ -61,6 +63,9 @@ static inline bool sensor_mac(const char *s, uint8_t mac[6])
 static inline bool sensor_parse(const cJSON *in, sensor_cfg_t *cfg)
 {
     *cfg = sensor_defaults();
+    const cJSON *leak = cJSON_GetObjectItemCaseSensitive(in, "leak");
+    if (leak && !cJSON_IsBool(leak)) return false;
+    cfg->leak = cJSON_IsTrue(leak);
     const struct { const char *key; uint8_t *out; } flags[] = {
         {"gps",&cfg->gps}, {"shareGps",&cfg->share_gps},
         {"contact",&cfg->contact}, {"rtu",&cfg->rtu}

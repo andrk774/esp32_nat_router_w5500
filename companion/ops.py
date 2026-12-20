@@ -11,7 +11,7 @@ from contextlib import closing
 
 from PIL import Image, ImageDraw, ImageFont
 
-from router import require, numeric
+from router import internet, require, numeric
 
 DAY=86400
 SUCCESS=("valid","confirmed")
@@ -79,16 +79,6 @@ def report_pdf(name,month,view):
 
 def availability(row):
     return ("%.2f%%"%(100*(1-row["down"]/row["seen"]))) if row["seen"] else "n/a"
-
-
-def internet(state):
-    result=state.get("internet")
-    if type(result) is bool:
-        return result
-    quality=state.get("quality",[])
-    if quality and all(q.get("up") is False for q in quality):
-        return False
-    return None
 
 
 class Extension:

@@ -21,6 +21,9 @@ enum {
 #define HW_POWER HW_PIN(MODEM_EN)
 #define HW_FAN HW_PIN(FAN_EN)
 #define HW_RELAYS (HW_PIN(BTN_WAN) | HW_PIN(BTN_VPN))
+enum { EINK_RST = MODEM_EN, EINK_BUSY = BTN_MODEM, LOAD_EN = BTN_VPN };
+#define HW_EINK (HW_TFT | HW_PIN(EINK_RST) | HW_PIN(EINK_BUSY))
+#define HW_SHED HW_PIN(LOAD_EN)
 
 static inline bool hw_has_pin(uint64_t pins, int pin)
 {
@@ -44,29 +47,39 @@ typedef struct {
     uint8_t colors[RGB_COUNT][3];
     uint16_t sag_mv, capacity_wh;
     uint8_t ina219, reserved;
+    uint8_t eink, co2, pwm, shed, ota_guard, reserved4;
+    uint16_t co2_limit;
 } hw_config_t;
 #define HW_V1_SIZE offsetof(hw_config_t, bme)
 #define HW_V2_SIZE offsetof(hw_config_t, sag_mv)
+#define HW_V3_SIZE offsetof(hw_config_t, eink)
 _Static_assert(HW_V1_SIZE == 9, "v1 hardware record layout changed");
 _Static_assert(HW_V2_SIZE == 36, "v2 hardware record layout changed");
+_Static_assert(HW_V3_SIZE == 42, "v3 hardware record layout changed");
 
 static inline hw_config_t hw_defaults(void)
 {
     return (hw_config_t){
-        .version = 3, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20,
+        .version = 4, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20, .co2_limit = 1200,
         .colors = {{0,160,48}, {220,0,0}, {80,180,255}, {255,120,0}, {255,0,120}, {150,0,255}}
     };
 }
 
 static inline bool hw_valid(const hw_config_t *c)
 {
+    if (c->reserved4 || c->eink > 1 || c->co2 > 1 || c->pwm > 1 || c->shed > 1 ||
+        c->ota_guard > 1 || (c->version < 4 && (c->eink || c->co2 || c->pwm || c->shed || c->ota_guard)) ||
+        (c->version == 4 && (c->co2_limit < 600 || c->co2_limit > 5000)) ||
+        (c->pwm && !c->fan) || (c->eink && (c->tft || c->power || c->buttons)) ||
+        (c->shed && ((!c->gauge && !c->ups) || c->buttons || c->relays)) ||
+        (c->ota_guard && ((!c->ina && !c->ups && !c->gauge) || (c->ina && !c->sag_mv)))) return false;
     if (c->ina219 > 1 || c->reserved || c->capacity_wh > 10000 ||
         (c->sag_mv && (c->sag_mv < 1000 || c->sag_mv > 25000)) ||
         (c->version < 3 && (c->sag_mv || c->capacity_wh || c->ina219))) return false;
     if (c->version == 1) {
         if (c->bme || c->gauge || c->fan || c->relays || c->saver || c->retention || c->rgb)
             return false;
-    } else if ((c->version != 2 && c->version != 3) || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
+    } else if ((c->version < 2 || c->version > 4) || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
                c->relays > 1 || c->saver > 1 || c->rgb > 1 || c->fan_c < 15 || c->fan_c > 80 ||
                c->low_pct < 5 || c->low_pct > 50 || c->retention > HW_LOG_DAYS ||
                (c->fan && !c->bme) || (c->relays && c->buttons) ||
@@ -78,7 +91,8 @@ static inline bool hw_valid(const hw_config_t *c)
 
 static inline uint64_t hw_pins(const hw_config_t *c)
 {
-    return ((c->rtc || c->ina || c->bme || c->gauge) ? HW_I2C : 0) |
+    return ((c->rtc || c->ina || c->bme || c->gauge || c->co2) ? HW_I2C : 0) |
+           (c->eink ? HW_EINK : 0) | (c->shed ? HW_SHED : 0) |
            (c->fan ? HW_FAN : 0) | (c->relays ? HW_RELAYS : 0) | (c->tf ? HW_TF : 0) |
            (c->tft ? HW_TFT : 0) | (c->ups ? HW_UPS : 0) |
            (c->buttons ? HW_BUTTONS : 0) | (c->power ? HW_POWER : 0);
@@ -232,6 +246,64 @@ static inline bool hw_fan(bool running, bool valid, int centi_c, int threshold)
     return !valid || centi_c >= threshold * 100 || (running && centi_c > (threshold - 3) * 100);
 }
 
+static inline int hw_pwm_pct(bool running, bool valid, int centi_c, int threshold)
+{
+    if (!valid) return 100;
+    if (!hw_fan(running, true, centi_c, threshold)) return 0;
+    int delta = centi_c - threshold * 100;
+    return delta <= 0 ? 40 : delta >= 1000 ? 100 : 40 + delta * 60 / 1000;
+}
+
+// The dedicated non-critical output is normally off. Never restart a timed relay.
+static inline bool hw_load_allowed(int64_t *since, int64_t now, bool healthy, bool trial)
+{
+    if (!healthy || trial) {
+        *since = 0;
+        return false;
+    }
+    if (!*since || now < *since) *since = now;
+    return now - *since >= 10000;
+}
+
+enum { HW_INA_GAP = 1000, HW_CELL_GAP = 4000 };
+typedef struct {
+    int64_t start, last;
+    int min_mv, max_mv;
+} hw_stable_t;
+
+typedef struct { hw_stable_t ina, cell, mains; } hw_supply_t;
+
+// Count actual repeated observations. An error, polling gap or >100 mV
+// change starts a new qualification period for this source alone.
+static inline void hw_track_power(hw_stable_t *s, int64_t now, bool good, int mv, int timeout)
+{
+    if (!good) {
+        *s = (hw_stable_t){0};
+        return;
+    }
+    if (!s->start || now < s->last || now - s->last > timeout ||
+        mv < s->max_mv - 100 || mv > s->min_mv + 100) {
+        s->start = now;
+        s->min_mv = s->max_mv = mv;
+    }
+    s->last = now;
+    if (mv < s->min_mv) s->min_mv = mv;
+    if (mv > s->max_mv) s->max_mv = mv;
+}
+
+static inline bool hw_steady(const hw_stable_t *s, int64_t now, int timeout)
+{
+    return s->start > 0 && s->last - s->start >= 5000 &&
+           now >= s->last && now - s->last <= timeout;
+}
+
+static inline bool hw_ota_ok(const hw_config_t *c, const hw_supply_t *s, int64_t now)
+{
+    return !c->ota_guard || ((!c->ina || hw_steady(&s->ina, now, HW_INA_GAP)) &&
+           (!c->gauge || hw_steady(&s->cell, now, HW_CELL_GAP)) &&
+           (!c->ups || hw_steady(&s->mains, now, HW_UPS_MAX_GAP_MS)));
+}
+
 static inline bool hw_gauge_low(bool low, int pct, int threshold)
 {
     return pct <= threshold || (low && pct < threshold + 5);
@@ -259,7 +331,7 @@ static inline bool hw_charge(uint16_t version, uint16_t cell, uint16_t soc, int 
 
 static inline bool hw_ups_fresh(int64_t valid_ms, int64_t now)
 {
-    return valid_ms > 0 && now - valid_ms <= HW_UPS_MAX_GAP_MS;
+    return valid_ms > 0 && now >= valid_ms && now - valid_ms <= HW_UPS_MAX_GAP_MS;
 }
 
 static inline bool hw_relay_allowed(int ups, bool ups_enabled, bool gauge_enabled,

@@ -7,13 +7,13 @@
 static netif_output_fn ppp_send4;
 static err_t guarded_ppp4(struct netif *n, struct pbuf *p, const ip4_addr_t *addr)
 {
-    return rb27_roaming_blocked() ? ERR_RTE : ppp_send4(n,p,addr);
+    return rb30_mobile_link_blocked() ? ERR_RTE : ppp_send4(n,p,addr);
 }
 #if LWIP_IPV6
 static netif_output_ip6_fn ppp_send6;
 static err_t guarded_ppp6(struct netif *n, struct pbuf *p, const ip6_addr_t *addr)
 {
-    return rb27_roaming_blocked() ? ERR_RTE : ppp_send6(n,p,addr);
+    return rb30_mobile_link_blocked() ? ERR_RTE : ppp_send6(n,p,addr);
 }
 #endif
 

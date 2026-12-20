@@ -10,6 +10,7 @@ static wifi_config_t configured;
 static struct netif ap, wan, wg;
 static struct netif *chosen;
 static routes_t persisted;
+static size_t record_size;
 static vpn_record_t records[VPNS];
 static unsigned writes;
 uint32_t my_ap_ip;
@@ -28,7 +29,7 @@ bool vpn_is_connected(void) { return wg.link; }
 static void *storage(const char *key,size_t size)
 {
     if (!strcmp(ROUTES_KEY,key)) {
-        assert(size==sizeof(persisted));
+        assert(size==sizeof(persisted) || size==offsetof(routes_t,bssid));
         return &persisted;
     }
     for (unsigned i=0;i<VPNS;i++) {
@@ -41,12 +42,15 @@ static void *storage(const char *key,size_t size)
 }
 bool rb27_load_record(const char *key, void *out,size_t size)
 {
+    if (!strcmp(key,ROUTES_KEY) && size!=record_size) return false;
+    if (!strcmp(key,ROUTES_KEY)) { memcpy(out,&persisted,size); return true; }
     memcpy(out,storage(key,size),size);
     return *(uint8_t *)out!=0;
 }
 int rb27_save_record(const char *key,const void *data,size_t size)
 {
     memcpy(storage(key,size),data,size);
+    if (!strcmp(key,ROUTES_KEY)) record_size=size;
     ++writes;
     return ESP_OK;
 }
@@ -114,6 +118,13 @@ static bool run(const char *op,const char *body)
 
 static void networks(void)
 {
+    // Pre-3.0 records contain the exact 653-byte prefix.
+    persisted.version=1;
+    strcpy(persisted.network[0].ssid,"Hotel");
+    persisted.network[0].open=1;
+    record_size=5+60+6*(33+64+1);
+    rb27_routes_load();
+    assert(!strcmp(routes.network[0].ssid,"Hotel"));
     wifi_ap_record_t record;
     rb27_routes_reconnect(&record);
     assert(connect_count_test==1 && set_count==0 && !rb27_routes_travel());
@@ -122,8 +133,12 @@ static void networks(void)
     assert(!run("wifiSelect","{\"slot\":3,\"automatic\":true}"));
     assert(!run("wifiSelect","{\"slot\":0,\"automatic\":true}"));
     assert(run("wifiSave","{\"slot\":1,\"ssid\":\"Hotel\",\"password\":\"\",\"open\":true}"));
+    assert(persisted.version==1 && record_size==offsetof(routes_t,bssid));
     assert(!run("wifiSave","{\"slot\":5,\"ssid\":\"Hotel\",\"password\":\"\",\"open\":true}"));
-    assert(run("wifiSave","{\"slot\":5,\"ssid\":\"Phone\",\"password\":\"hotspot password\",\"open\":false}"));
+    assert(!run("wifiSave","{\"slot\":5,\"ssid\":\"Phone\",\"password\":\"hotspot password\",\"open\":false,\"bssid\":\"01:00:00:00:00:01\"}"));
+    assert(!run("wifiSave","{\"slot\":5,\"ssid\":\"Phone\",\"password\":\"hotspot password\",\"open\":false,\"bssid\":17}"));
+    assert(run("wifiSave","{\"slot\":5,\"ssid\":\"Phone\",\"password\":\"hotspot password\",\"open\":false,\"bssid\":\"02:ab:00:11:22:33\"}"));
+    assert(persisted.version==2 && record_size==sizeof(routes_t));
     assert(!rb27_routes_travel());
     travel=true;
     assert(rb27_routes_travel() && first_network()==1 && next_network(1)==5);
@@ -135,8 +150,10 @@ static void networks(void)
     assert(!strcmp((char *)configured.sta.ssid,"Phone"));
     assert(!strcmp((char *)configured.sta.password,"hotspot password"));
     assert(configured.sta.threshold.authmode==WIFI_AUTH_WPA2_PSK);
+    assert(configured.sta.bssid_set && !memcmp(configured.sta.bssid,"\x02\xab\x00\x11\x22\x33",6));
     rb27_routes_reconnect(&record);
     assert(!strcmp((char *)configured.sta.ssid,"Hotel") && !configured.sta.password[0]);
+    assert(!configured.sta.bssid_set);
     info.ip.addr=1;
     associated=true;
     for (int i=0;i<6;i++) rb27_routes_reconnect(&record);
@@ -149,8 +166,15 @@ static void networks(void)
     assert(run("wifiSelect","{\"slot\":1,\"automatic\":false}"));
     assert(next_network(1)==1);
     assert(run("wifiRemove","{\"slot\":5}"));
-    assert(run("wifiSelect","{\"slot\":0,\"automatic\":false}"));
+    assert(!run("wifiSelect","{\"slot\":0,\"automatic\":false,\"bssid\":\"00:00:00:00:00:00\"}"));
+    assert(run("wifiSelect","{\"slot\":0,\"automatic\":false,\"bssid\":\"FE:01:02:03:04:05\"}"));
+    rb30_pin_original(&configured);
+    assert(configured.sta.bssid_set && configured.sta.bssid[0]==0xfe);
+    assert(run("wifiSelect","{\"slot\":0,\"automatic\":false,\"bssid\":\"\"}"));
+    rb30_pin_original(&configured);
+    assert(!configured.sta.bssid_set);
     assert(!rb27_routes_travel());
+    assert(persisted.version==1 && record_size==offsetof(routes_t,bssid));
 }
 
 static void packets(void)

@@ -355,12 +355,16 @@ cJSON *router_status(void)
     cJSON_AddBoolToObject(root,"safeMode",rb27_safe_mode());
     cJSON_AddBoolToObject(root,"roamingBlocked",rb27_roaming_blocked());
     cJSON_AddBoolToObject(root,"mobileBlocked",rb27_mobile_blocked());
+    cJSON_AddBoolToObject(root,"spendBlocked",rb30_spend_blocked());
     cJSON_AddBoolToObject(root,"updating",rb27_update_busy());
     recovery_status(root);
     rb_monitor_status(root);
     rb_online_status(root);
     add_clients(root);
-    if (admin) rb27_dashboard(root);
+    if (admin) {
+        rb30_resources_status(root);
+        rb27_dashboard(root);
+    }
     cJSON_AddItemToObject(root,"policies",client_policy_list());
     router_wan_status(root);
     return root;

@@ -42,14 +42,25 @@ int esp_reset_reason(void){return reason;}
 bool rb_internet_ready(void){return online;}
 bool rb27_safe_mode(void){return false;}
 bool rb29_settings_valid(void){return true;}
-bool rb27_load_record(const char *key,void *val,size_t n){return false;}
-esp_err_t rb27_save_record(const char *key,const void *val,size_t n){return ESP_OK;}
+static uint8_t saved_minutes;
+bool rb27_load_record(const char *key,void *val,size_t n){
+    if (!saved_minutes || strcmp(key,"x27_failback") || n!=1) return false;
+    *(uint8_t*)val=saved_minutes;
+    return true;
+}
+esp_err_t rb27_save_record(const char *key,const void *val,size_t n){
+    assert(!strcmp(key,"x27_failback") && n==1);
+    saved_minutes=*(uint8_t*)val;
+    return ESP_OK;
+}
 void rb27_record_notice(const char *s){notices++;}
 unsigned rb29_dns_restarts(void){return restarted;}
 bool rb29_reopen_dns(void){restarted++;return true;}
 bool rb28_record_absent(const char *key){return true;}
 void rb29_wan_status(cJSON *root){}
 esp_err_t rb29_speed(unsigned i){return ESP_OK;}
+static unsigned action,slot;
+esp_err_t rb30_wan_test(unsigned i,unsigned test){slot=i; action=test;return ESP_OK;}
 esp_err_t nvs_open(const char *ns,int mode,nvs_handle_t *h){*h=1;return ESP_OK;}
 esp_err_t nvs_get_stats(const char *part,nvs_stats_t *s){*s=(nvs_stats_t){1890,800};return ESP_OK;}
 esp_err_t nvs_get_blob(nvs_handle_t h,const char *key,void *p,size_t *n){
@@ -103,5 +114,32 @@ int main(void){
     assert(!history_error);
     rb29_health_reset();
     assert(!length);
+    rb27_health_init();
+    assert(rb30_failback_minutes()==3);
+    const char *bad[]={"{\"minutes\":0}","{\"minutes\":1.1}","{\"minutes\":61}","{\"minutes\":true}"};
+    for(int i=0;i<4;i++) {
+        cJSON *m=cJSON_Parse(bad[i]);
+        assert(rb27_health_action("failback",m,NULL)==ESP_ERR_INVALID_ARG);
+        cJSON_Delete(m);
+    }
+    assert(!saved_minutes);
+    cJSON *m=cJSON_Parse("{\"minutes\":7}");
+    assert(rb27_health_action("failback",m,NULL)==ESP_OK && saved_minutes==7);
+    cJSON_Delete(m);
+    rb27_health_init();
+    assert(rb30_failback_minutes()==7);
+    const char *ops[]={"upload","mtu","portal"};
+    for(int i=0;i<3;i++) {
+        m=cJSON_Parse("{\"slot\":0}");
+        assert(rb27_health_action(ops[i],m,NULL)==ESP_ERR_INVALID_ARG);
+        cJSON_Delete(m);
+        m=cJSON_Parse("{\"slot\":0.5,\"confirmed\":true}");
+        assert(rb27_health_action(ops[i],m,NULL)==ESP_ERR_INVALID_ARG);
+        cJSON_Delete(m);
+        m=cJSON_Parse("{\"slot\":0,\"confirmed\":true}");
+        assert(rb27_health_action(ops[i],m,NULL)==ESP_OK);
+        assert(action==(unsigned)i+1 && slot==0);
+        cJSON_Delete(m);
+    }
     puts("72h simulated RAM, disk, NAT, outage, checkpoint and reset passed");
 }

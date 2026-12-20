@@ -52,6 +52,9 @@ bool rb27_load_record(const char *k,void *p,size_t n)
 { assert(n==sizeof(stored)); memcpy(p,&stored,n); return true; }
 int rb27_save_record(const char *k,const void *p,size_t n)
 { assert(n==sizeof(stored)); memcpy(&stored,p,n); return ESP_OK; }
+static bool mini,reserve_enabled;
+bool rb27_mini(void){return mini;}
+bool rb30_reserve_enabled(void){return reserve_enabled;}
 bool rb_trial_pending(void){return trial;}
 bool router_guest_active(void){return guest;}
 bool router_wifi_primary(void){return wan_wifi;}
@@ -86,10 +89,19 @@ static void config_round_trip(void)
     assert(action("save",SETTINGS "\"hosts\":[\"bad.host 2\"]," PORTS)==ESP_ERR_INVALID_ARG);
     assert(action("save",SETTINGS "\"hosts\":[\"nas 2\",\"NAS 4\"]," PORTS)==ESP_ERR_INVALID_ARG);
     assert(action("save",SETTINGS "\"hosts\":[\"nas 255\"]," PORTS)==ESP_ERR_INVALID_ARG);
+    mini=true;
+    rb27_rules_init();
+    assert(rb28_settings.mac_count==1 && !rb28_settings.auto_channel && !rb28_settings.backup_only);
+    mini=false;
     rb27_rules_init();
     cJSON *body=cJSON_CreateObject();
     rb27_rules_status(body);
     assert(!rb27_rules_action("save",body,NULL));
+    reserve_enabled=true;
+    cJSON_SetBoolValue(cJSON_GetObjectItem(body,"backupOnly"),false);
+    cJSON_DeleteItemFromArray(cJSON_GetObjectItem(body,"macs"),0);
+    assert(rb27_rules_action("save",body,NULL)==ESP_ERR_INVALID_ARG);
+    reserve_enabled=false;
     cJSON_Delete(body);
     assert(!memcmp(&stored,&rb28_settings,sizeof(stored)));
     stored.mac_count=0;

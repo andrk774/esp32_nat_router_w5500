@@ -43,8 +43,10 @@ typedef struct {
     uint8_t codes[RECOVERY_COUNT][32];
     char allow[ALLOW_COUNT][16];
     staff_t staff[STAFF_COUNT];
+    uint8_t family; // v3 only. Ignore v2 tail padding even if nonzero.
 } access_t;
 _Static_assert(offsetof(access_t,idle)==112,"v1 record layout");
+_Static_assert(offsetof(access_t,family)==650 && sizeof(access_t)==656,"v2 record layout");
 
 typedef struct {
     rb_role_t role;
@@ -143,7 +145,9 @@ static bool load_roles(void)
     bool ok=err==ESP_OK && (legacy || len==sizeof(cfg)) &&
             nvs_get_blob(h,"roles",&cfg,&len)==ESP_OK;
     nvs_close(h);
-    if (!ok || cfg.version!=(legacy?1:2) || cfg.otp>1 || cfg.observer>1 || cfg.token>1 ||
+    if (cfg.version==2) cfg.family=0;
+    if (!ok || (legacy ? cfg.version!=1 : (cfg.version!=2 && cfg.version!=3)) ||
+        cfg.family>cfg.token || cfg.otp>1 || cfg.observer>1 || cfg.token>1 ||
         cfg.idle<1 || cfg.idle>120 || cfg.allow_count>ALLOW_COUNT || cfg.fleet>cfg.token ||
         (cfg.recovery_mask && !cfg.otp)) return false;
     for (int i=0;i<cfg.allow_count;i++)
@@ -208,9 +212,9 @@ static esp_err_t save(access_t *next)
     /* An ordinary TOTP login during the first boot after an upgrade must
      * leave 2.8 able to read its own record in case OTA rolls back. */
     const size_t prefix=offsetof(access_t,idle);
-    size_t extension=offsetof(access_t,staff)+sizeof(cfg.staff)-prefix;
+    size_t extension=offsetof(access_t,family)+sizeof(cfg.family)-prefix;
     bool keep_v1=legacy_roles && !memcmp((uint8_t *)next+prefix,(uint8_t *)&cfg+prefix,extension);
-    next->version=keep_v1 ? 1 : 2;
+    next->version=keep_v1 ? 1 : next->family ? 3 : 2;
     esp_err_t err=write_blob("roles",next,keep_v1 ? prefix : sizeof(*next));
     if (err==ESP_OK) {
         cfg=*next;
@@ -543,6 +547,12 @@ bool rb_access_allowed(bool extra, const cJSON *request)
     int count=cJSON_GetArraySize(request);
     if (extra) {
         const char *module=field(request,"module");
+        if (module && !strcmp(module,"family")) {
+            const char *id=field(request,"id");
+            return ready && tls && cfg.token && cfg.family && count==4 && !strcmp(op,"answer") &&
+                   id && strlen(id)==16 && strspn(id,"0123456789abcdef")==16 &&
+                   cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(request,"approve"));
+        }
         if (module && !strcmp(module,"update")) {
             const char *tag=field(request,"tag");
             return ready && tls && cfg.token && cfg.fleet && count==4 && !strcmp(op,"install") &&
@@ -575,7 +585,14 @@ static void restrict_fields(cJSON *obj, const char *const *names)
 void rb_access_limit_status(bool extra, cJSON *root)
 {
     if (extra) {
-        restrict_fields(root,(const char *[]){"hardware","modem","update","health","sensors",NULL});
+        bool family=ready && tls && cfg.token && cfg.family;
+        restrict_fields(root,(const char *[]){"hardware","modem","update","health","sensors",
+            family?"family":NULL,NULL});
+        cJSON *group=cJSON_GetObjectItemCaseSensitive(root,"family");
+        restrict_fields(group,(const char *[]){"requests",NULL});
+        cJSON *request;
+        cJSON_ArrayForEach(request,cJSON_GetObjectItemCaseSensitive(group,"requests"))
+            restrict_fields(request,(const char *[]){"id","profile","minutes","left",NULL});
         cJSON *update=cJSON_GetObjectItemCaseSensitive(root,"update");
         restrict_fields(update,(const char *[]){"stage","version","progress","busy","policy",NULL});
         if (update) cJSON_AddBoolToObject(update,"fleet",cfg.fleet);
@@ -628,6 +645,7 @@ static void security_status(cJSON *out)
     prune(now);
     cJSON_AddNumberToObject(out,"idle",cfg.idle);
     cJSON_AddBoolToObject(out,"fleet",cfg.fleet);
+    cJSON_AddBoolToObject(out,"family",cfg.family);
     cJSON_AddBoolToObject(out,"recovered",recovered());
     if (tls) {
         cJSON_AddNumberToObject(out,"certExpires",cert_expires);
@@ -726,7 +744,7 @@ static esp_err_t issue_token(cJSON *out)
     esp_fill_random(random,sizeof(random));
     random_hex(text,random,sizeof(random));
     access_t next=cfg;
-    next.fleet=0;
+    next.fleet=next.family=0;
     next.token=1;
     esp_err_t err=hash_token(text,next.bearer) ? save(&next) : ESP_FAIL;
     if (err==ESP_OK && !cJSON_AddStringToObject(out,"token",text)) err=ESP_ERR_NO_MEM;
@@ -851,14 +869,17 @@ static esp_err_t update_roles(const char *op,const cJSON *in,cJSON *out,access_t
             s->grants=grants;
         }
         reset=RB_STAFF1+id-1;
-    } else if (!strcmp(op,"fleet")) {
+    } else if (!strcmp(op,"fleet") || !strcmp(op,"family")) {
         const cJSON *enabled=cJSON_GetObjectItemCaseSensitive(in,"enabled");
         if (!cJSON_IsBool(enabled)) return ESP_ERR_INVALID_ARG;
-        if (!tls || !cfg.token || (cJSON_IsTrue(enabled) && !rb28_update_permitted(false)))
-            return ESP_ERR_INVALID_STATE;
-        next->fleet=cJSON_IsTrue(enabled);
+        if (!tls || !cfg.token) return ESP_ERR_INVALID_STATE;
+        if (!strcmp(op,"family")) next->family=cJSON_IsTrue(enabled);
+        else {
+            if (cJSON_IsTrue(enabled) && !rb28_update_permitted(false)) return ESP_ERR_INVALID_STATE;
+            next->fleet=cJSON_IsTrue(enabled);
+        }
     } else if (!strcmp(op,"revoke")) {
-        next->token=next->fleet=0;
+        next->token=next->fleet=next->family=0;
         memset(next->bearer,0,sizeof(next->bearer));
     } else return ESP_ERR_INVALID_ARG;
     esp_err_t err=reset==RB_ADMIN && next->otp ? issue_codes(next,out) : save(next);

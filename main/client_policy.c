@@ -61,7 +61,8 @@ bool client_policy_allow(const struct pbuf *p, bool download)
         (rb27_mobile_blocked() && (rb27_mobile_only() || !ap_connect));
     const rb28_settings_t *rules=&rb28_settings;
     bool restricted=rules->backup_only && router_profile.backup;
-    bool mobile_backup=restricted && rb27_mobile_only();
+    bool reserve=atomic_load(&rb30_reserving);
+    bool mobile_backup=(restricted || reserve) && rb27_mobile_only();
     bool backup=mobile_backup || (restricted && !ap_connect);
     uint32_t guest=router_guest_active() ? (download ? rules->guest_down : rules->guest_up) : 0;
     bool family=rb29_family_active();
@@ -333,6 +334,33 @@ esp_err_t client_policy_set(const cJSON *obj)
     return err;
 }
 
+// Snapshot rules without spending tokens, bytes or active minutes. Report
+// the first blocking rule before softer limits such as speed and DNS.
+const char *rb30_restriction(const uint8_t mac[6])
+{
+    if (atomic_load(&rb28_paused)) return "paused";
+    bool mobile=rb27_mobile_only();
+    if (rb27_mobile_blocked() && (mobile || !ap_connect)) return "mobile";
+    bool reserve=atomic_load(&rb30_reserving) && mobile;
+    bool backup=rb28_settings.backup_only && router_profile.backup && (mobile || !ap_connect);
+    if (!rb28_permitted(&rb28_settings,mac,reserve || backup)) return reserve?"reserve":"backup";
+    uint64_t now=esp_timer_get_time();
+    rb29_policy_enter();
+    int i=find_slot(mac,atomic_load(&slot_limit));
+    policy_record_t p=i<0 ? (policy_record_t){0} : slots[i].record;
+    policy_time_t when=wall_clock;
+    const char *family=rb30_family_reason(mac,now);
+    rb29_policy_exit();
+    if (p.rule.blocked) return "block";
+    if (!policy_in_window(&p.rule,when)) return when.date?"hours":"clock";
+    if (p.rule.daily && p.day_bytes>=p.rule.daily*POLICY_MIB) return "daily";
+    if (p.rule.monthly && p.month_bytes>=p.rule.monthly*POLICY_MIB) return "monthly";
+    if (family && strcmp(family,"dns") && strcmp(family,"groupSpeed")) return family;
+    if (policy_over_quota(&p,1536)) return "dataLow";
+    if (p.rule.down || p.rule.up) return "speed";
+    return family ? family : "none";
+}
+
 static bool append_record(cJSON *list, const policy_record_t *p)
 {
     const policy_rule_t *r = &p->rule;
@@ -345,6 +373,7 @@ static bool append_record(cJSON *list, const policy_record_t *p)
         return false;
     }
     return cJSON_AddStringToObject(obj, "mac", mac) &&
+           cJSON_AddStringToObject(obj, "reason", rb30_restriction(r->mac)) &&
            cJSON_AddNumberToObject(obj, "down", r->down) &&
            cJSON_AddNumberToObject(obj, "up", r->up) &&
            cJSON_AddNumberToObject(obj, "daily", r->daily) &&

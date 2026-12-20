@@ -154,6 +154,34 @@ static void access29(void)
 }
 static void service29(void)
 {
+    const char *reply="{\"module\":\"family\",\"op\":\"answer\",\"id\":\"0123456789abcdef\",\"approve\":true}";
+    assert(!allowed(true,reply));
+    // A v2 record can contain nonzero tail padding, which must never become consent.
+    test_record_t *legacy=find_key("roles");
+    assert(legacy->len==656 && legacy->data[0]==2);
+    legacy->data[650]=1;
+    for (int grant=0;grant<2;grant++) {
+        if (grant) assert(!change("family","{\"enabled\":true}"));
+        rb27_access_init();
+        assert(allowed(true,reply)==grant);
+        cJSON *status=cJSON_Parse("{\"family\":{\"profiles\":[\"private\"],\"requests\":["
+            "{\"id\":\"0123456789abcdef\",\"profile\":1,\"minutes\":30,\"left\":60,\"mac\":\"private\"}]}}");
+        rb_access_limit_status(true,status);
+        char *limited=cJSON_PrintUnformatted(status);
+        assert(!strstr(limited,"private") && !!strstr(limited,"family")==grant &&
+               !!strstr(limited,"0123456789abcdef")==grant);
+        cJSON_free(limited);
+        cJSON_Delete(status);
+    }
+    assert(!allowed(true,"{\"module\":\"family\",\"op\":\"bonus\",\"id\":1}"));
+    assert(!allowed(true,"{\"module\":\"family\",\"op\":\"answer\",\"id\":\"0123456789abcdef\",\"approve\":0}"));
+    assert(!allowed(true,"{\"module\":\"family\",\"op\":\"answer\",\"id\":\"0123456789abcdef\",\"approve\":true,\"profile\":1}"));
+    assert(!allowed(true,"{\"module\":\"family\",\"op\":\"answer\",\"id\":\"0123456789abcdeX\",\"approve\":true}"));
+    assert(!change("token","{}") && !allowed(true,reply)); // rotation clears grant
+    assert(!change("family","{\"enabled\":true}"));
+    assert(!change("family","{\"enabled\":false}") && !allowed(true,reply));
+    rb_tls_pair_t pair;
+    assert(!rb_access_pair(&pair));
     const char *install="{\"module\":\"update\",\"op\":\"install\",\"tag\":\"v2.9.0\",\"allowUnsigned\":false}";
     assert(!allowed(true,install));
     assert(change("fleet","{\"enabled\":true}"));

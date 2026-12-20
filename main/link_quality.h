@@ -58,6 +58,67 @@ static inline void quality_probe(link_history_t *h, int internet, int dns, int l
     if (h->samples < QUALITY_ROUNDS) h->samples++;
 }
 
+// A single spike must not warn. Compare the last three TCP measurements
+// to the three before them. DNS-only outages count as service misses.
+enum { QUALITY_DELAY=1, QUALITY_MISSES };
+static inline int quality_warning(const link_history_t *h)
+{
+    if (h->service.failures==2) return QUALITY_MISSES;
+    if (h->samples<6 || h->service.success<3) return 0;
+    int baseline=0,lowest=INT32_MAX;
+    for (unsigned i=0;i<6;i++) {
+        int ms=h->latency[(h->next+QUALITY_ROUNDS-1-i)%QUALITY_ROUNDS];
+        if (ms<0) return 0;
+        if (i>=3) baseline+=ms;
+        else if (ms<lowest) lowest=ms;
+    }
+    return 3*lowest>=baseline+150 && 2*lowest>=baseline ? QUALITY_DELAY : 0;
+}
+
+// Only successful, fresh TCP + DNS observations count towards failback.
+// The standby is normally probed every 15 s. A missed interval invalidates
+// the streak, even when an older successful sample remains in the snapshot.
+typedef struct { int64_t first,last; bool known; } stable_link_t;
+static inline void stable_sample(stable_link_t *s, int64_t us, bool ok)
+{
+    if (!s->known || us-s->last>30000000) s->first=us;
+    s->last=us;
+    s->known=ok;
+}
+
+static inline unsigned stable_seconds(const stable_link_t *s, int64_t us)
+{
+    return s->known && us-s->last<=30000000 ? (s->last-s->first)/1000000 : 0;
+}
+
+// Ordinary failover uses TCP only. Never extend a failback delay through
+// three DNS failures on the backup when the primary passes both tests.
+static inline bool backup_service_failed(const link_quality_t q[2])
+{
+    return q[0].up && q[0].service.success && q[1].service.failures>=3;
+}
+
+static inline bool wait_for_main(const stable_link_t *s, int64_t us, unsigned minutes,
+                                 int active, int proposed, bool forced)
+{
+    return active==1 && proposed==0 && !forced && stable_seconds(s,us)<minutes*60;
+}
+
+typedef struct { int64_t started; uint32_t ms; } failover_t;
+// Start on the first observed main fault and stop on a successful test
+// initiated on the active backup. Preserve the previous result on recovery.
+static inline void failover_observe(failover_t *f,int64_t us,int active,
+                                    bool failed,bool verified,bool manual)
+{
+    if (manual || (active==0 && verified)) f->started=0;
+    else if (active==0 && failed && !f->started) f->started=us;
+    else if (active==1 && verified && f->started) {
+        int64_t ms=(us-f->started+999)/1000;
+        f->ms=ms>UINT32_MAX ? UINT32_MAX : (uint32_t)ms;
+        f->started=0;
+    }
+}
+
 static inline void quality_observe(link_history_t *h, int available)
 {
     /* Unknown seconds are excluded from the denominator. */

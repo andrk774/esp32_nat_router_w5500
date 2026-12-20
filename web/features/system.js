@@ -235,12 +235,12 @@ RB.add('system','Моя сеть','My network',(box,{tr,send,demo,state})=>{
     button('uplink').textContent=wanName(s.mode)+' → RouterBox S3';
     button('pref').textContent=data.preference>=0?tr('Вручную','Manual'):tr('Автовыбор','Automatic');
     button('auto').hidden=!(data.preference>=0);
-    button('switch').hidden=s.settings.backup==='off'||data.blocked||!!s.roamingBlocked;
-    button('allow').hidden=!data.override && (!data.blocked || !!s.roamingBlocked);
+    button('switch').hidden=s.settings.backup==='off'||data.blocked||!!s.roamingBlocked||!!s.spendBlocked;
+    button('allow').hidden=!!s.spendBlocked || (!data.override && (!data.blocked || !!s.roamingBlocked));
     button('allow').textContent=data.blocked?tr('Разрешить 4G до перезагрузки','Allow 4G until reboot'):tr('Вернуть ограничение','Resume cutoff');
     button('rate').textContent=data.speed===-1?tr('Идёт замер…','Measuring…'):data.speed===-2?
       tr('Ошибка замера','Measurement failed'):data.speed>0?num(data.speed/1000,2)+tr(' Мбит/с',' Mbit/s'):'—';
-    if(data.speed===-1) button('test').disabled=true;
+    if(data.speed===-1 || s.lightMode) button('test').disabled=true;
     drawMap(s);traffic(s);
     const plot=get('.radioPlot');plot.replaceChildren();
     const readings=(data.signal||[]).filter(Number.isFinite);

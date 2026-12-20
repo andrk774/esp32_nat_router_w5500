@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -41,7 +42,8 @@ def checked_images(version):
     config = (BUILD / "config/sdkconfig.h").read_text().splitlines()
     for flag in ("ROUTER_UNIVERSAL", "IDF_TARGET_ESP32S3", "ESPTOOLPY_FLASHSIZE_16MB",
                  "SPIRAM", "SPIRAM_MODE_OCT", "ETH_PHY_SPI_W5500", "USB_MODEM_UPLINK",
-                 "BOOTLOADER_APP_ROLLBACK_ENABLE", "LWIP_STATS", "BT_NIMBLE_ENABLED",
+                 "BOOTLOADER_APP_ROLLBACK_ENABLE", "SPI_FLASH_ENABLE_COUNTERS", "LWIP_STATS",
+                 "BT_NIMBLE_ENABLED",
                  "BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL"):
         require(f"#define CONFIG_{flag} 1" in config, f"Missing CONFIG_{flag}")
     args = read_json(BUILD / "flasher_args.json")
@@ -181,31 +183,47 @@ def package(output, site, tag, android=False):
     qr = (ROOT / "components/http_server/qr/qrcodegen.c").read_bytes()
     files = {**images, "QR-LICENSE.txt": qr.split(b"*/", 1)[0] + b"*/\n"}
     major, minor, _ = version.split(".")
-    source = f"https://github.com/andrk774/esp32_nat_router_w5500/blob/v{version}/"
-    def guide_file(rel):
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        # The firmware archive doesn't include a working tree.
-        return text.replace("](../../", f"]({source}").encode()
+    source = f"https://github.com/andrk774/esp32_nat_router_w5500"
+    def link_guides(contents):
+        # Resolve links separately for each archive. Keep local references to
+        # bundled files and direct source-only references to the matching tag.
+        def guide_link(match):
+            rel, anchor = match.groups()
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), rel))
+            directory = (ROOT / target).is_dir()
+            require(not target.startswith("..") and (ROOT / target).exists(),
+                    f"Broken guide link in {name}: {rel}")
+            if target in contents or (directory and any(p.startswith(target + "/") for p in contents)):
+                return match.group()
+            kind = "tree" if directory else "blob"
+            return f"]({source}/{kind}/v{version}/{target}{anchor or ''})"
+
+        for name in contents:
+            if name.endswith(".md"):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                contents[name] = re.sub(r"\]\(([a-zA-Z0-9_./-]+)(#[^)]+)?\)", guide_link, text).encode()
+
     for folder, names in (("27",("network","routes","telegram","update","hardware")),
                           ("28",("maintenance","hardware","access","insight","rules","modem","android","companion")),
                           ("29",("android","auth","family","health","interface","iot","linux","ops",
-                                 "radio","sensors","settings","variants"))):
+                                 "radio","sensors","settings","variants")),
+                          ("30",("android","companion","family","hardware","interface",
+                                 "linux","radio","update","wan"))):
         for name in names:
             rel = f"docs/{folder}/{name}.md"
-            files[rel] = guide_file(rel)
+            files[rel] = b""
     for edition in ("28","29"):
         screenshot = f"docs/screenshots/desktop-tools-{edition}.png"
         files[screenshot] = (ROOT / screenshot).read_bytes()
+    for view in ("desktop-overview", "desktop-tools", "desktop-coverage", "desktop-flow",
+                 "mobile-coverage", "mobile-dark"):
+        screenshot = f"docs/screenshots/{view}-30.png"
+        files[screenshot] = (ROOT / screenshot).read_bytes()
     for language in ("RU", "EN"):
-        guide = ROOT / f"ROUTER_{major}_{minor}_{language}.md"
-        def guide_link(match):
-            dest = match.group(1)
-            if dest in files or dest == "docs/wiring.svg" or dest.startswith(f"ROUTER_{major}_{minor}_"):
-                return match.group()
-            return f"]({source}{dest})"
-
-        files[guide.name] = re.sub(r"\]\(([a-zA-Z0-9_./-]+)\)", guide_link, guide.read_text()).encode()
+        files[f"ROUTER_2_9_{language}.md"] = b""
+        files[f"ROUTER_{major}_{minor}_{language}.md"] = b""
     files["docs/wiring.svg"] = (ROOT / "docs/wiring.svg").read_bytes()
+    link_guides(files)
     files["SHA256SUMS"] = checksums(files)
     archive(bundle, files)
     assets = [ota, bundle]
@@ -220,11 +238,11 @@ def package(output, site, tag, android=False):
     service = {f"companion/{p}": (ROOT / "companion" / p).read_bytes() for p in runtime}
     # Include the full set of allowlisted module guides so cross-links work offline.
     service.update({k:v for k,v in files.items() if k.startswith("docs/") and k.endswith(".md")})
-    service["docs/28/companion.md"] = (ROOT / "docs/28/companion.md").read_bytes()
     service["docs/wiring.svg"] = files["docs/wiring.svg"]
-    for p in ("routerbox_os.py","routerbox-os.service","router.example.toml","install.sh",
+    for p in ("routerbox_os.py","routerbox_features.py","advanced.example.toml","routerbox-os.service","router.example.toml","install.sh",
               "cloud/Dockerfile","cloud/Dockerfile.dockerignore","cloud/compose.yaml"):
         service["linux/" + p] = (ROOT / "linux" / p).read_bytes()
+    link_guides(service)
     service["SHA256SUMS"] = checksums(service)
     archive(companion, service)
     assets.append(companion)

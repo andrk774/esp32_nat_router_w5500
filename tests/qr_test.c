@@ -34,6 +34,7 @@ int main(int argc, char **argv)
         return 0;
     }
     assert(argc == 4);
+    if (!strcmp(argv[1],"@router")) return router_qr_send(&req,argv[2]);
     esp_err_t err = wifi_qr_send(&req, argv[1], argv[2], argv[3][0] == '1');
     return err == ESP_OK && req.finished ? 0 : 1;
 }

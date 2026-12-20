@@ -22,13 +22,13 @@ RB.add('rules','Доступ в интернет и Wi-Fi','Internet access and 
     <small name="expiry" role="status"></small>
     ${button('restore',tr('Вернуть основной пароль','Restore original password'),'soft')}
 
-    <h3 class="rule">${tr('Резервный 4G','4G backup')}</h3>
-    <label class="row">${tr('Пускать в интернет только устройства из списка','Only allow listed devices online')}<input type="checkbox" name="backupOnly"></label>
+    <h3 class="rule">${tr('Важные устройства и резервный 4G','Important devices and 4G backup')}</h3>
+    <label class="row">${tr('На резервном 4G всегда пускать только устройства из списка','Always limit 4G backup to listed devices')}<input type="checkbox" name="backupOnly"></label>
     <label>${tr('До 16 MAC-адресов, по одному в строке','Up to 16 MAC addresses, one per line')}
       <textarea name="macs" rows="3" spellcheck="false" maxlength="320" placeholder="02:12:34:56:78:90"></textarea>
     </label>
     <label>${tr('Добавить подключённое устройство','Add a connected device')}<select name="clients"></select></label>
-    <small>${tr('Ограничение действует при переходе на резервный модем. Для стабильной работы отключите смену MAC на устройстве в этой сети.','Applies when using the backup modem. Use a stable MAC address on this network.')}</small>
+    <small>${tr('Список также определяет, кому доступен резерв пакета в «LTE и тарифы SIM», даже при снятом флажке. Для стабильной работы отключите смену MAC на устройстве в этой сети.','The SIM allowance reserve in LTE and SIM plans also uses this list, even when unchecked. Use a stable MAC address on this network.')}</small>
 
     <h3 class="rule">${tr('Скорость гостевой сети','Guest bandwidth')}</h3>
     <small>${tr('Кбит/с · 0 снимает ограничение. Действует в гостевом режиме.','kbit/s · 0 means unlimited. Applies in guest mode.')}</small>
@@ -90,7 +90,7 @@ RB.add('rules','Доступ в интернет и Wi-Fi','Internet access and 
   const showTime=n=>[Math.floor(n/60),n%60].map(x=>String(x).padStart(2,'0')).join(':');
   const minutes=key=>el(key).value.split(':').reduce((n,x)=>n*60+Number(x),0);
   const problem=msg=>{ el('problem').textContent=msg; };
-  let first=true,blocked=false,clientList='';
+  let first=true,blocked=false,reserve=false,clientList='';
   function showBlock(pause){
     blocked=pause;
     el('pause').textContent=pause?tr('Вернуть интернет всем клиентам','Resume internet for everyone'):tr('Отключить интернет всем клиентам','Pause internet for everyone');
@@ -115,6 +115,8 @@ RB.add('rules','Доступ в интернет и Wi-Fi','Internet access and 
     const start=minutes('start'),end=minutes('end'),off=(end-start+1440)%1440;
     if(days&&(!off||off>1080))return problem(tr('Укажите интервал от минуты до 18 часов.','Set an off interval from 1 minute to 18 hours.'));
     const backupOnly=el('backupOnly').checked,macs=lines('macs').map(v=>v.toUpperCase());
+    if(reserve&&!macs.length)return problem(tr('Перед очисткой списка отключите резерв в «LTE и тарифы SIM».',
+      'Disable the reserve in LTE and SIM plans before clearing this list.'));
     if((backupOnly&&!macs.length)||macs.length>16||new Set(macs).size!==macs.length||
        macs.some(v=>!/^([A-F0-9][02468ACE])(:[A-F0-9]{2}){5}$/.test(v)||v==='00:00:00:00:00:00'))
       return problem(tr('Проверьте список MAC-адресов. Уберите повторы.','Check the MAC list and remove duplicates.'));
@@ -145,6 +147,7 @@ RB.add('rules','Доступ в интернет и Wi-Fi','Internet access and 
       clientList=hash;
       el('clients').replaceChildren(new Option(tr('Выбрать устройство','Choose a device'),''),...clients.map(c=>new Option([c.name,c.mac].filter(Boolean).join(' · '),c.mac)));
     }
+    reserve=!!data.reserveEnabled;
     showBlock(!!data.block);
     box.querySelector('[data-temporary]').hidden=!!data.remaining||!!data.changing;
     el('restore').hidden=!data.remaining;
@@ -159,5 +162,5 @@ RB.add('rules','Доступ в интернет и Wi-Fi','Internet access and 
     el('resolver').textContent=data.dnsLocked?tr('Резерв отключён при DoH или VPN.','DNS failover is disabled with DoH or VPN.'):
       data.fallbackIp?tr('Активен резервный DNS ','Active backup DNS ')+data.fallbackIp:'';
   };
-},{backupOnly:true,macs:['02:12:34:56:78:90'],guestDown:2048,guestUp:512,autoChannel:true,
+},{backupOnly:false,reserveEnabled:true,macs:['02:12:34:56:78:90'],guestDown:2048,guestUp:512,autoChannel:true,
    start:1380,end:420,days:31,ports:['UDP 3478-3481'],background:2000,hosts:['printer 42'],fallback:2});

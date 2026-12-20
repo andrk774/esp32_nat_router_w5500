@@ -5,6 +5,9 @@
 #define MODEM27_TEXT 512
 #define MODEM28_PDU 314 // (1 SMSC length + 15 header + 140 payload) * 2 + Ctrl-Z + NUL
 enum { SIM_UNKNOWN, SIM_READY, SIM_PIN_NEEDED, SIM_PUK_NEEDED, SIM_MISSING };
+enum { PROFILE30_INHERIT, PROFILE30_MANUAL, PROFILE30_AUTO };
+enum { APN30_IDLE, APN30_TESTING, APN30_VERIFIED, APN30_RETRY, APN30_FAILED, APN30_REJECTED };
+typedef struct { uint8_t mode; char apn[64]; } modem30_profile_t;
 typedef struct modem27_radio {
     int rsrp, rsrq_x2, sinr_x5; // -999 for missing values
     bool ec25;
@@ -20,6 +23,8 @@ typedef struct modem27_radio {
     uint8_t band, ca_count, ca[5], slot; // zero slot means unverified
     bool temperature_valid;
     int16_t temperature;
+    uint8_t spn, apn_state;
+    bool apn_manual, apn_fallback, slot_pending, dual_seen;
 } modem27_radio_t;
 
 typedef struct {

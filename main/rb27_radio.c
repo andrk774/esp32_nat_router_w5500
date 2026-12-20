@@ -8,6 +8,8 @@
 #include "nvs.h"
 #include "rb27.h"
 #include "rb27_modem.h"
+#include "rb28_rules.h"
+#include "router_runtime.h"
 #include "telemetry_core.h"
 #include "usb_modem_uplink.h"
 #include "modem29_parse.h"
@@ -25,7 +27,11 @@ typedef struct {
     uint8_t version, slot, start, end, rollover, automatic;
     char phone[17];
     plan_t plans[2];
+    uint32_t budget; // kopecks, combined ceiling across both SIMs
+    modem30_profile_t profile[2];
+    uint8_t reserve[2]; // percent of each active day/night pack
 } options_t;
+_Static_assert(offsetof(options_t,budget)==48,"Keep the 2.9 x27_plans prefix");
 typedef struct {
     uint64_t total, pending, used[PACK_COUNT], carry[PACK_COUNT];
     uint32_t credits;
@@ -37,21 +43,37 @@ typedef struct {
     uint32_t version, cycle, switched, last_sms;
     bill_t sim[2];
     credit_t credits[6];
+    uint64_t unassigned; // pending the first reliable QDSIM result
 } accounts_t;
+_Static_assert(offsetof(accounts_t,unassigned)==200,"Keep the 2.9 sim29 prefix");
 static options_t options;
 static accounts_t accounts;
 static SemaphoreHandle_t radio_lock;
 static bool dirty, resetting, invalid_record, write_error, config_error;
 
+atomic_bool rb30_reserving;
+enum { SPEND_OPEN, SPEND_WAITING, SPEND_DENIED };
+static atomic_int spend_state;
+static bool had_clock;
+bool rb30_spend_denied(void) { return atomic_load(&spend_state)==SPEND_DENIED; }
+bool rb30_spend_blocked(void) { return atomic_load(&spend_state)!=SPEND_OPEN; }
+bool rb30_reserve_enabled(void) { return options.reserve[0] || options.reserve[1]; }
+
 static bool valid_options(const options_t *opt)
 {
-    if (opt->version!=1 || opt->slot<1 || opt->slot>2 || opt->start>23 || opt->end>23 ||
+    if (opt->version!=2 || opt->budget>MAX_RATE || opt->slot<1 || opt->slot>2 || opt->start>23 || opt->end>23 ||
         opt->rollover>1 || opt->automatic>1 || opt->phone[16]) return false;
     if (*opt->phone && (*opt->phone!='+' || opt->phone[1]=='0' || strlen(opt->phone)<9 ||
                         strspn(opt->phone+1,"0123456789")!=strlen(opt->phone)-1)) return false;
     for (int i=0;i<2;i++) {
         const plan_t *p=&opt->plans[i];
-        if (p->pack[0]>MAX_MIB || p->pack[1]>MAX_MIB || p->rate>MAX_RATE) return false;
+        const modem30_profile_t *profile=&opt->profile[i];
+        if (p->pack[0]>MAX_MIB || p->pack[1]>MAX_MIB || p->rate>MAX_RATE ||
+            (opt->budget && !p->rate) || opt->reserve[i]>100 ||
+            (opt->reserve[i] && !p->pack[0] && (!p->pack[1] || opt->start==opt->end)) ||
+            profile->mode>PROFILE30_AUTO ||
+            (profile->mode==PROFILE30_MANUAL ? !modem30_valid_apn(profile->apn) :
+                                              profile->apn[0]!=0)) return false;
     }
     return !opt->automatic || (opt->plans[0].pack[0] && opt->plans[1].pack[0]);
 }
@@ -60,12 +82,12 @@ static bool valid_options(const options_t *opt)
 // the blob itself can be read. Keep the damaged record for diagnosis.
 static bool valid_accounts(const accounts_t *a)
 {
-    if (a->version!=1 || a->switched>a->cycle ||
+    if (a->version!=2 || a->switched>a->cycle ||
         (a->cycle && (a->cycle<2024*12 || a->cycle>10000*12))) return false;
     if (a->last_sms>1 && a->last_sms<1704067200) return false;
     for (int i=0;i<2;i++) {
         const bill_t *b=&a->sim[i];
-        if (b->pending>b->total) return false;
+        if (b->pending>b->total || a->unassigned>UINT64_MAX-b->total) return false;
         uint64_t accounted=b->total-b->pending;
         for (int j=0;j<PACK_COUNT;j++) {
             if (b->used[j]>accounted || b->carry[j]>((uint64_t)MAX_MIB<<20)) return false;
@@ -354,7 +376,50 @@ static struct {
     bool busy, ok, alerted;
 } task;
 static unsigned current_slot, accounting_session;
-static uint64_t before_poll;
+
+// Work in kopecks multiplied by 2^30. Compare before multiplying large
+// byte counts so even very large counters cannot wrap below the cap.
+static bool over_budget(void)
+{
+    uint64_t left=(uint64_t)options.budget<<30;
+    for (int i=0;i<2;i++) {
+        const bill_t *row=&accounts.sim[i];
+        uint64_t bytes=row->used[0]+row->used[1]+row->pending;
+        uint32_t rate=options.plans[i].rate;
+        if (bytes>left/rate) return true;
+        left-=bytes*rate;
+    }
+    // While QDSIM is pending, enforce the more expensive rate provisionally.
+    uint32_t a=options.plans[0].rate, b=options.plans[1].rate;
+    return !left || accounts.unassigned>(left-1)/(a>b ? a : b);
+}
+
+static void apply_limits(telemetry_clock_t now, bool pending, bool assigned)
+{
+    if (now.date) had_clock=true;
+    bool synced=accounts.cycle && accounts.cycle==period_for(now);
+    bool uncertain=!synced || invalid_record || write_error || pending;
+    int state=SPEND_OPEN;
+    // Only bootstrap before the first clock/slot confirmation. A stored
+    // cutoff, failed storage or clock rollback must also stop WAN probes.
+    if (config_error || (options.budget &&
+        (invalid_record || write_error || (had_clock && !synced) || over_budget())))
+        state=SPEND_DENIED;
+    else if (options.budget && uncertain) state=SPEND_WAITING;
+    unsigned i=current_slot-1;
+    int pack=pack_at(now);
+    bool reserve=uncertain ? rb30_reserve_enabled() :
+        options.reserve[i] && allowance(i,pack) &&
+        remains(i,pack)*100<=allowance(i,pack)*options.reserve[i];
+    int previous=atomic_exchange(&spend_state,state);
+    bool was_reserved=atomic_exchange(&rb30_reserving,reserve);
+    // Persist both a provisional threshold crossing and its attribution,
+    // even if the cutoff stays in force after the slot becomes known.
+    if (!invalid_record && !write_error &&
+        ((state==SPEND_DENIED && previous!=SPEND_DENIED) || (reserve && !was_reserved) ||
+         (assigned && (previous==SPEND_DENIED || state==SPEND_DENIED || reserve))))
+        persist();
+}
 
 static bool permitted(void)
 {
@@ -450,18 +515,34 @@ void rb29_radio_tick(uint64_t mobile_bytes, bool offline)
     bool present=usb_modem_radio(&r);
     const char *reason=rb29_modem_diagnosis(present ? &r : NULL);
     xSemaphoreTake(radio_lock,portMAX_DELAY);
-    if (present && !r.sample) {
-        // QDSIM is unknown while the first AT read is in progress. Charging
-        // the fallback slot here can trigger a false exhaustion on startup.
-        before_poll+=mobile_bytes;
-    } else {
+    bool ppp=router_profile.mode==WAN_PPP || router_profile.backup==WAN_PPP;
+    bool pending=present ? !r.sample || r.slot_pending : ppp && accounts.unassigned;
+    bool assigned=!pending && accounts.unassigned;
+    if (mobile_bytes>UINT64_MAX-accounts.unassigned) invalid_record=true;
+    if (pending) {
+        // Keep the charge unassigned through capability timeouts and unplug.
+        if (mobile_bytes && !invalid_record) {
+            accounts.unassigned+=mobile_bytes;
+            dirty=true;
+        }
+        account(now,current_slot-1,0);
+    } else if (!invalid_record) {
         if (present && accounting_session!=r.session) {
             accounting_session=r.session;
             current_slot=options.slot;
         }
         if (present && r.slot>=1 && r.slot<=2) current_slot=r.slot;
-        account(now,current_slot-1,mobile_bytes+before_poll);
-        before_poll=0;
+        uint64_t debit=mobile_bytes+accounts.unassigned;
+        if (debit>UINT64_MAX-accounts.sim[current_slot-1].total) invalid_record=true;
+        else {
+            account(now,current_slot-1,debit);
+            accounts.unassigned=0;
+        }
+    }
+    apply_limits(now,pending,assigned);
+    if (rb27_mini()) {
+        xSemaphoreGive(radio_lock);
+        return;
     }
     track_link(reason,sec,now.epoch);
     if (present) sample_radio(&r,now,sec,!strcmp(reason,"ok"));
@@ -479,29 +560,42 @@ void rb29_radio_tick(uint64_t mobile_bytes, bool offline)
 void rb27_radio_init(void)
 {
     static StaticSemaphore_t storage;
-    options_t saved;
+    options_t saved={0};
     bool loaded=rb27_load_record(PLANS_KEY,&saved,sizeof(saved));
+    if (!loaded && rb27_load_record(PLANS_KEY,&saved,offsetof(options_t,budget)) &&
+        saved.version==1) {
+        // Do not rewrite settings during migration or start a recovery trial.
+        saved.version=2;
+        loaded=true;
+    }
     config_error=loaded ? !valid_options(&saved) : !rb28_record_absent(PLANS_KEY);
-    options=loaded && !config_error ? saved : (options_t){.version=1,.slot=1,.start=23,.end=7};
+    options=loaded && !config_error ? saved : (options_t){.version=2,.slot=1,.start=23,.end=7};
+    rb30_slot_apn=options.profile[0].mode || options.profile[1].mode;
+    usb_modem_profiles(options.profile,options.slot);
     current_slot=options.slot;
     accounting_session=0;
-    before_poll=0;
+    had_clock=false;
     memset(&observations,0,sizeof(observations));
     memset(&task,0,sizeof(task));
     resetting=write_error=dirty=invalid_record=false;
-    accounts=(accounts_t){.version=1};
+    accounts=(accounts_t){.version=2};
     nvs_handle_t h;
     esp_err_t err=nvs_open("rb_stats",NVS_READONLY,&h);
     if (err==ESP_OK) {
         size_t size=sizeof(accounts);
         err=nvs_get_blob(h,ACCOUNT_KEY,&accounts,&size);
-        if (err==ESP_OK && (size!=sizeof(accounts) || !valid_accounts(&accounts))) err=ESP_FAIL;
+        if (err==ESP_OK) {
+            if (size==offsetof(accounts_t,unassigned) && accounts.version==1) accounts.version=2;
+            else if (size!=sizeof(accounts)) err=ESP_FAIL;
+            if (!valid_accounts(&accounts)) err=ESP_FAIL;
+        }
         nvs_close(h);
     }
     if (err!=ESP_OK && err!=ESP_ERR_NVS_NOT_FOUND) {
         invalid_record=true;
-        accounts=(accounts_t){.version=1};
+        accounts=(accounts_t){.version=2};
     }
+    apply_limits((telemetry_clock_t){0},false,false); // keep clients blocked until the first valid clock
     radio_lock=xSemaphoreCreateMutexStatic(&storage);
 }
 
@@ -513,6 +607,9 @@ void rb27_radio_status(cJSON *out)
     xSemaphoreTake(radio_lock,portMAX_DELAY);
     cJSON_AddNumberToObject(out,"slot",present && r.slot ? r.slot : current_slot);
     cJSON_AddBoolToObject(out,"dual",present && r.slot);
+    if (present && r.slot_pending) cJSON_AddBoolToObject(out,"slotPending",true);
+    cJSON_AddBoolToObject(out,"spendBlocked",rb30_spend_blocked());
+    cJSON_AddBoolToObject(out,"reserving",atomic_load(&rb30_reserving));
     cJSON_AddBoolToObject(out,"storageError",config_error || invalid_record || write_error);
     cJSON_AddNumberToObject(out,"job",task.kind);
     cJSON_AddBoolToObject(out,"busy",task.busy);
@@ -598,6 +695,8 @@ static void billing_report(cJSON *out)
 {
     cJSON_AddNumberToObject(out,"slot",options.slot);
     cJSON_AddNumberToObject(out,"start",options.start);
+    cJSON_AddNumberToObject(out,"budget",options.budget);
+    cJSON_AddNumberToObject(out,"important",rb28_settings.mac_count);
     cJSON_AddNumberToObject(out,"end",options.end);
     cJSON_AddBoolToObject(out,"rollover",options.rollover);
     cJSON_AddBoolToObject(out,"autoSim",options.automatic);
@@ -612,6 +711,8 @@ static void billing_report(cJSON *out)
         cJSON_AddNumberToObject(obj,"day",p->pack[0]);
         cJSON_AddNumberToObject(obj,"night",p->pack[1]);
         cJSON_AddNumberToObject(obj,"rate",p->rate);
+        cJSON_AddNumberToObject(obj,"reserve",options.reserve[i]);
+        cJSON_AddNumberToObject(obj,"apnMode",options.profile[i].mode);
         cJSON_AddNumberToObject(obj,"total",b->total);
         cJSON_AddNumberToObject(obj,"dayUsed",b->used[0]);
         cJSON_AddNumberToObject(obj,"nightUsed",b->used[1]);
@@ -651,8 +752,11 @@ static esp_err_t save_options(const cJSON *in)
         !cJSON_IsBool(roll) || !cJSON_IsBool(automatic) || !cJSON_IsBool(alerts) ||
         !cJSON_IsArray(plans) || cJSON_GetArraySize(plans)!=2 ||
         slot<1 || slot>2 || start<0 || end<0 || start>23 || end>23) return ESP_ERR_INVALID_ARG;
-    options_t opt={.version=1,.slot=slot,.start=start,.end=end,
+    options_t opt={.version=2,.slot=slot,.start=start,.end=end,
         .rollover=cJSON_IsTrue(roll),.automatic=cJSON_IsTrue(automatic)};
+    // Keep 3.0 limits if an older client posts just the original fields.
+    opt.budget=cJSON_GetObjectItemCaseSensitive(in,"budget") ?
+        (uint32_t)whole(in,"budget") : options.budget;
     if (cJSON_IsTrue(alerts)) {
         if (!phone || strlen(phone)>=sizeof(opt.phone)) return ESP_ERR_INVALID_ARG;
         if (!*phone) phone=options.phone;
@@ -662,6 +766,25 @@ static esp_err_t save_options(const cJSON *in)
     for (int i=0;i<2;i++) {
         const cJSON *p=cJSON_GetArrayItem(plans,i);
         opt.plans[i]=(plan_t){{whole(p,"day"),whole(p,"night")},whole(p,"rate")};
+        opt.reserve[i]=options.reserve[i];
+        if (cJSON_GetObjectItemCaseSensitive(p,"reserve")) {
+            int percent=whole(p,"reserve");
+            if (percent<0 || percent>100 || (percent && !rb28_settings.mac_count))
+                return ESP_ERR_INVALID_ARG;
+            opt.reserve[i]=percent;
+        }
+        const cJSON *apn=cJSON_GetObjectItemCaseSensitive(p,"apn");
+        if (!cJSON_GetObjectItemCaseSensitive(p,"apnMode") && !apn) {
+            opt.profile[i]=options.profile[i];
+            continue;
+        }
+        int mode=whole(p,"apnMode");
+        const char *value=cJSON_GetStringValue(apn);
+        if (mode<0 || mode>PROFILE30_AUTO || !value || strlen(value)>=sizeof(opt.profile[i].apn))
+            return ESP_ERR_INVALID_ARG;
+        opt.profile[i].mode=mode;
+        if (mode==PROFILE30_MANUAL && !*value) value=options.profile[i].apn;
+        strcpy(opt.profile[i].apn,value);
     }
     if (!valid_options(&opt)) return ESP_ERR_INVALID_ARG;
     return rb27_save_record(PLANS_KEY,&opt,sizeof(opt));

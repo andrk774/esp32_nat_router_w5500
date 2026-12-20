@@ -9,6 +9,8 @@
 #include "router_runtime.h"
 #include "ota_trial.h"
 #include "rb27.h"
+#include "rb30_resources.h"
+#include "rb30_integrity.h"
 #include "rb27_rules.h"
 #include "rb27_modem.h"
 
@@ -45,6 +47,8 @@ void rb27_boot(void)
         esp_timer_start_once(healthy_timer,90000000);
     rb27_system_init();
     rb27_modem_policy_init();
+    rb27_radio_init();
+    rb30_power_init();
     rb27_maintenance_init();
 }
 
@@ -116,7 +120,6 @@ void rb27_init(void)
     if (!safe && !rb27_mini()) {
         rb27_hardware_init();
         rb27_modem_init();
-        rb27_radio_init();
         rb27_routes_init();
     }
 }
@@ -133,19 +136,11 @@ cJSON *rb27_status(void)
     for (size_t i=0;i<sizeof(modules)/sizeof(*modules);i++) {
         const module_t *m=&modules[i];
         if (!available(m->name)) continue;
+        if (rb30_light() && !rb30_keep_panel(m->name)) continue;
         cJSON *obj=cJSON_AddObjectToObject(root,m->name);
         if (obj) m->status(obj);
     }
-    // Also surface semantic validation failures reported by enabled modules.
-    const char *const checks[][2]={{"family","error"},{"sensors","invalid"},{"radio","storageError"}};
-    for (unsigned i=0;i<sizeof(checks)/sizeof(*checks);i++) {
-        cJSON *module=cJSON_GetObjectItemCaseSensitive(root,checks[i][0]);
-        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(module,checks[i][1]))) {
-            cJSON *health=cJSON_GetObjectItemCaseSensitive(root,"health");
-            cJSON *ok=cJSON_GetObjectItemCaseSensitive(health,"integrity");
-            if (ok) cJSON_SetBoolValue(ok,false);
-        }
-    }
+    rb30_integrity(root);
     return root;
 }
 

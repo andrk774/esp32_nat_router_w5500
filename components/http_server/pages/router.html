@@ -616,6 +616,75 @@ nav a .i{width:21px;height:21px}
  .tool>summary>.iconbox{height:26px;width:26px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#appPair,#wall,#leaveWall{font-size:13px}
+#pairCode img{width:min(100%,245px);display:block;margin:auto}
+#flashOps{border-top:1px solid var(--line);padding-top:9px}
+#arrange{list-style:none;margin:10px 0;padding:0}
+#arrange li{padding:7px 0;border-top:1px solid var(--line);cursor:grab;touch-action:pan-y}
+#arrange li.moving{opacity:.55}
+#arrange button{border-radius:8px;background:var(--paper);border:1px solid var(--line);height:36px;width:38px}
+#arrange li>span:before{content:'⠿';margin-right:10px;color:var(--grey)}
+#networkView{gap:18px}
+.lenses{padding:4px;gap:0;background:var(--bg);border-radius:12px}
+.lenses button{padding:8px 14px;border-radius:9px;font-weight:600;color:var(--grey)}
+.lenses button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 5px #1620441c;color:var(--green)}
+.flowTree{display:grid;grid-template-columns:28% 1fr;align-items:center;margin:4px 0 12px}
+.flowSource{display:grid;justify-items:center;gap:5px;background:var(--mint);border:1px solid var(--line);border-radius:16px;padding:20px 5px;text-align:center}
+.flowSource .i{width:32px;height:32px;color:var(--green)}
+.deviceFlow{position:relative;margin-left:16%;padding:12px 16px;border:1px solid var(--line);border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:9px}
+.deviceFlow+.deviceFlow{margin-top:9px}
+.deviceFlow svg{position:absolute;right:100%;width:19.1%;height:20px;overflow:visible;pointer-events:none}
+.deviceFlow path{vector-effect:non-scaling-stroke;fill:none}
+.deviceFlow span:nth-child(2){display:grid;grid-template-columns:40px 1fr;align-items:center;column-gap:11px}
+.deviceFlow span:nth-child(2):before{content:attr(data-glyph);display:grid;place-items:center;grid-row:span 2;background:var(--bg);border-radius:12px;width:40px;height:40px;font-size:19px}
+.deviceFlow path{stroke:var(--border);stroke-width:1.5}
+.deviceFlow path.active{stroke:var(--green);stroke-dasharray:8 6;animation:transfer 1.5s linear infinite}
+.deviceFlow path+path.active{stroke:var(--purple);animation-direction:reverse}
+@keyframes transfer{to{stroke-dashoffset:-28}}
+@media(prefers-reduced-motion:reduce){.deviceFlow path.active{animation:none}}
+.deviceFlow strong{font-size:14px}
+.deviceFlow small{display:block;font-size:12px;white-space:nowrap}
+#networkView .deviceFlow span:last-child{flex-shrink:0;text-align:right}
+.survey{display:grid;grid-template-columns:1.2fr 1fr;gap:26px;align-items:center}
+#gridWifi{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin:12px 0}
+#gridWifi button{display:grid;align-content:center;border:1px solid var(--line);border-radius:10px;min-height:52px;background:var(--bg);color:var(--grey);font-weight:600}
+#gridWifi button[data-level]:before{content:attr(data-coordinate);font-size:10px;font-weight:500;opacity:.85}
+#gridWifi button[aria-pressed=true]{outline:2px solid var(--green);outline-offset:1px}
+#gridWifi [data-level=low],.scale span:first-child:before{background:#ffe0d7;color:#8a3825}
+#gridWifi [data-level=fair],.scale span:nth-child(2):before{background:#ffefbc;color:#74500f}
+#gridWifi [data-level=good],.scale span:last-child:before{background:#b5f2de;color:#104f42}
+.scale{font-size:12px;justify-content:center;gap:16px}
+.scale span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+#measureResult{font-weight:650;white-space:pre-line}
+#eventKind{max-width:230px}
+#eventList{max-height:356px;overflow:auto}
+#eventList>div{display:grid;grid-template-columns:140px 1fr;gap:16px;margin-left:8px;padding:10px 14px;border-left:2px solid var(--line);position:relative}
+#eventList>div:before{content:'';position:absolute;left:-6px;top:16px;width:10px;height:10px;border-radius:50%;background:var(--green)}
+#eventList>div[data-kind=network]:before{background:var(--purple)}
+#eventList time{color:var(--grey);font-size:13px}
+.simple :is(#networkView,#wall,#appPair),body.wall :is(header,footer,#widgets,#shortcuts,#wall,#find,#bell,.help,#appPair,#share,#healthDetail,.lenses,#refresh){display:none!important}
+body.wall{padding:0!important}
+body.wall main.wrap{width:min(96%,1600px);margin:auto}
+body.wall [data-page=overview]{pointer-events:none}
+body.wall .metric{font-size:clamp(26px,3vw,54px)}
+@media(max-width:700px){
+  .survey{grid-template-columns:1fr;gap:18px}
+  .flowTree{grid-template-columns:1fr;gap:12px}
+  .flowSource{display:flex;justify-content:center;gap:10px;padding:12px}
+  .deviceFlow{padding:9px;margin-left:10%}
+  .deviceFlow svg{width:11%}
+  #flowList{position:relative}
+  #flowList:has(.deviceFlow):before{content:"";position:absolute;inset:-12px auto 25px 0;border-left:2px solid var(--line)}
+  .deviceFlow span:nth-child(2){display:block}
+  .deviceFlow span:nth-child(2):before{display:none}
+  .deviceFlow strong{font-size:12px}
+  #eventList>div{grid-template-columns:1fr;gap:3px}
+  .lenses{width:100%}
+  .lenses button{padding:9px 2px;flex:1 1 auto;font-size:12px}
+  #gridWifi button{min-height:40px;font-size:12px}
+  .scale{gap:9px}
+}
+@media(max-width:490px){#wall{font-size:0}#wall .i{width:19px;height:19px}}
 </style>
 </head>
 <body>
@@ -654,6 +723,8 @@ nav a .i{width:21px;height:21px}
   <div class="row heading">
     <h1 id="title"></h1>
     <div class="flex small" id="last">
+      <button id="wall" class="plain" data-title="На весь экран|Wallboard" hidden><i data-icon="screen"></i></button>
+      <button id="leaveWall" class="btn soft" hidden data-en="Exit">Выйти</button>
       <button id="find" class="plain" data-title="Поиск и избранное|Search and favourites" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog"><i data-icon="search"></i><span data-en="Search">Поиск</span></button>
       <span id="updatedLabel" data-en="Updated">Обновлено</span>
       <time id="updated">—</time>
@@ -661,6 +732,7 @@ nav a .i{width:21px;height:21px}
       <button id="refresh" class="plain" data-title="Обновить|Refresh"><i data-icon="refresh"></i></button>
     </div>
   </div>
+  <div id="ramAlert" class="notice" role="status" hidden data-en="Low memory. History and optional tools are temporarily limited.">Мало памяти. Объём истории и дополнительные инструменты временно ограничены.</div>
   <div id="simpleBar" class="row wrapline notice ok" hidden>
     <strong data-en="Simple mode">Простой режим</strong>
     <button id="advanced" class="link" data-en="Full dashboard">Все функции</button>
@@ -766,6 +838,7 @@ nav a .i{width:21px;height:21px}
         <button id="share" class="btn soft" disabled><i data-icon="qr"></i><span data-en="QR code">QR-код</span></button>
       </div>
       <div class="row small"><span data-en="Router IP">IP роутера</span><b id="apIp">—</b></div>
+      <button id="appPair" class="link flex" hidden><i data-icon="qr"></i><span data-en="Add to Android">Добавить в Android</span></button>
       <a class="row wifiFoot" href="#clients">
         <b class="flex"><i data-icon="clients"></i><span data-en="Connected clients">Клиенты в сети</span></b>
         <span class="flex"><span id="count" class="badge">—</span><i data-icon="right"></i></span>
@@ -814,11 +887,62 @@ nav a .i{width:21px;height:21px}
         <div class="spark" id="ramPlot"></div>
       </div>
       <div class="row small wide"><span data-en="Free memory">Свободно памяти</span><b id="free">—</b></div>
+      <small class="wide" id="flashOps" hidden></small>
       <div class="row small wide" id="thermal" hidden>
         <div><span data-en="Chip temperature">Температура чипа</span><br><b id="temperature">—</b><small id="tempRange"></small></div>
         <div id="temperaturePlot" role="img"></div>
       </div>
     </div>
+    <section class="card wide stack" id="networkView">
+      <div class="row wrapline">
+        <h2 data-topic="topology"><span data-en="Network map">Карта сети</span></h2>
+        <div class="flex lenses" role="group">
+          <button data-lens="flow" aria-pressed="true" data-en="Flow">Потоки</button>
+          <button data-lens="coverage" aria-pressed="false" data-en="Coverage">Покрытие</button>
+          <button data-lens="events" aria-pressed="false" data-en="Events">События</button>
+        </div>
+      </div>
+      <div data-lens-page="flow">
+        <div class="flowTree">
+          <div class="flowSource"><i data-icon="wifi"></i><strong>RouterBox S3</strong><small id="flowWan"></small></div>
+          <div id="flowList"></div>
+        </div>
+        <small data-en="The arrows show transfer directions. Live rates appear after two samples.">Стрелки показывают направление передачи. Скорость появится после двух замеров.</small>
+      </div>
+      <div data-lens-page="coverage" hidden>
+        <div class="survey">
+          <div>
+            <div class="row"><strong data-en="Room grid">План помещения</strong><small>dBm</small></div>
+            <div id="gridWifi"></div>
+            <div class="flex scale"><span data-en="Weak">Слабый</span><span data-en="Fair">Средний</span><span data-en="Strong">Сильный</span></div>
+          </div>
+          <div class="stack">
+            <h3 id="spotName"></h3>
+            <p class="small" data-en="Stand at the selected spot. Test between your device and the router using 192 KiB of local traffic. Results stay in this browser.">Встаньте в выбранной точке. Тест между устройством и роутером передаст 192 КиБ по локальной сети. Результаты хранятся в этом браузере.</p>
+            <div class="row wrapline">
+              <button class="btn primary" id="measureLan" data-en="Measure here">Измерить здесь</button>
+              <button class="link" id="clearSpots" data-en="Clear map">Очистить карту</button>
+            </div>
+            <div id="measureResult" role="status"></div>
+            <p id="advice" class="tile"></p>
+          </div>
+        </div>
+      </div>
+      <div class="stack" data-lens-page="events" hidden>
+        <div class="row wrapline">
+          <select id="eventKind" data-title="Фильтр событий|Event filter">
+            <option value="all" data-en="All events">Все события</option>
+            <option value="network" data-en="Uplinks">Интернет</option>
+            <option value="notice" data-en="Alerts">Оповещения</option>
+            <option value="clients" data-en="Wi-Fi clients">Клиенты Wi-Fi</option>
+            <option value="access" data-en="Access">Доступ</option>
+          </select>
+          <button class="btn soft" id="moreEvents" data-en="Load clients and access log">Загрузить подключения и входы</button>
+        </div>
+        <div id="eventList" tabindex="0"></div>
+        <small id="eventNote" role="status"></small>
+      </div>
+    </section>
     <div class="card stack" id="quality" hidden>
       <div class="row wrapline">
         <h2 data-topic="quality"><span data-en="Link quality">Качество связи</span></h2>
@@ -909,6 +1033,12 @@ nav a .i{width:21px;height:21px}
     <details id="widgets" class="card wide">
       <summary data-topic="widgets"><span data-en="Customize overview">Настроить обзор</span></summary>
       <div class="stack">
+        <label class="row"><span data-en="Night theme on schedule">Тёмная тема по расписанию</span><input type="checkbox" id="autoTheme"></label>
+        <div class="row wrapline" id="themeHours" hidden>
+          <label><span data-en="From">С</span><input type="time" id="darkFrom" value="20:00"></label>
+          <label><span data-en="Until">До</span><input type="time" id="darkUntil" value="07:00"></label>
+          <small data-en="Browser time">По часам браузера</small>
+        </div>
         <div class="row wrapline">
           <label class="row"><span data-en="Color theme">Цветовая тема</span>
             <select id="palette">
@@ -929,11 +1059,18 @@ nav a .i{width:21px;height:21px}
         <div class="pair">
           <label class="row"><span data-en="Traffic speed">Скорость трафика</span><input type="checkbox" data-widget="ratePlot" checked></label>
           <label class="row"><span data-en="System resources">Ресурсы системы</span><input type="checkbox" data-widget="resources" checked></label>
+          <label class="row"><span data-en="My network">Моя сеть</span><input type="checkbox" data-widget="networkView" checked></label>
           <label class="row"><span data-en="Link quality">Качество связи</span><input type="checkbox" data-widget="quality" checked></label>
           <label class="row"><span data-en="Mobile data">Мобильный трафик</span><input type="checkbox" data-widget="mobile" checked></label>
           <label class="row"><span data-en="Data usage">Расход трафика</span><input type="checkbox" data-widget="usage" checked></label>
           <label class="row"><span data-en="Clients">Клиенты</span><input type="checkbox" data-widget="sample" checked></label>
         </div>
+        <section class="tile">
+          <strong data-en="Arrange cards">Порядок карточек</strong>
+          <p class="small" data-en="Drag rows or use the arrows. Connection and Wi-Fi stay at the top.">Перетащите строки или нажмите стрелки. Состояние подключения и Wi-Fi остаются сверху.</p>
+          <ol id="arrange"></ol>
+          <button class="link" id="defaultOrder" data-en="Reset order">Вернуть исходный порядок</button>
+        </section>
       </div>
     </details>
   </section>
@@ -1140,6 +1277,13 @@ nav a .i{width:21px;height:21px}
   <footer class="row small"><span>RouterBox S3 <span id="build"></span></span><a href="/" class="link" data-en="Admin panel">Панель управления</a></footer>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="pairCode" aria-labelledby="pairTitle">
+  <div class="stack">
+    <div class="row"><h2 id="pairTitle">RouterBox · Android</h2><button class="close plain" data-title="Закрыть|Close"><i data-icon="close"></i></button></div>
+    <img alt="QR">
+    <p class="small" data-en="Scan from RouterBox for Android while connected to this Wi-Fi. The QR code contains only the router address.">Подключитесь к этой сети Wi-Fi и отсканируйте код в RouterBox для Android. В коде только адрес роутера.</p>
+  </div>
+</dialog>
 <dialog id="finder" aria-labelledby="findHeading">
   <div class="stack">
     <div class="row">
@@ -1279,6 +1423,7 @@ const $ = selector => document.querySelector(selector);
 const all = selector => Array.from(document.querySelectorAll(selector));
 const text = (id,value) => { document.getElementById(id).textContent = value === '' || value == null ? '—' : value; };
 const icons = {
+  screen:'M8 3H3v5m13-5h5v5m0 8v5h-5M3 16v5h5',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
   help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1.2 1-2 1-2 2.8m0 3h.01',
   star:'M12 2l3 6.3 7 1-5 5 1.2 6.9L12 18l-6.2 3.2L7 14.3l-5-5 7-1z',
@@ -1358,18 +1503,19 @@ const tips={
   outages:['Сопоставьте начало сбоя со сменой канала. Журнал использует часовой пояс браузера.','Match outage times to link changes. The log uses the browser’s time zone.','log журнал'],
   advanced:['Перед сменой адреса точки доступа сохраните настройки и запишите новый адрес панели.','Back up settings and note the new dashboard address before changing the access point IP.','VPN firewall'],
   install:['Для установки откройте панель по HTTPS. В iOS используйте меню «Поделиться».','Open the dashboard over HTTPS to install. On iOS use the Share menu.','PWA'],
+  topology:['Для замера подключитесь к Wi-Fi роутера. В разделе «Покрытие» выберите своё положение на сетке.','Connect to the router Wi-Fi. Choose your position on the coverage grid.','сигнал тепловая карта RSSI скорость события потоки heatmap placement'],
   'tool-system':['Выберите устройство на карте сети, чтобы дать ему имя или приоритет. Смена MAC создаёт другую запись.','Select a device on the network map to assign a name or priority. Changing its MAC creates a different entry.','карта календарь история подключений приоритет трафик calendar history 4G'],
   'tool-modem':['Проверьте поддержку AT-команд перед запросом баланса или SMS. Оператор может взимать плату.','Check AT command support before balance or SMS requests. Carrier charges may apply.','USSD RSRP SINR band диапазоны'],
   'tool-network':['Перед включением DNS-over-HTTPS проверьте часы. Если защищённый сервер недоступен, запросы DNS завершатся ошибкой.','Check the clock before enabling DNS-over-HTTPS. DNS requests fail when the secure server is unreachable.','DoH DuckDNS DDNS Wake-on-LAN WOL родительский контроль parental controls Cloudflare Quad9'],
-  'tool-routes':['Выберите сохранённый туннель и проверьте список устройств перед применением VPN.','Choose a saved tunnel and check the device list before applying VPN settings.','WireGuard AmneziaWG tunnel SSID'],
+  'tool-routes':['Выберите сохранённый туннель и проверьте список устройств перед применением VPN.','Choose a saved tunnel and check the device list before applying VPN settings.','WireGuard AmneziaWG tunnel SSID BSSID'],
   'tool-telegram':['Давайте права только доверенным ID. Если бот не отвечает, проверьте часы и подключение к интернету.','Grant access only to trusted IDs. If the bot is silent, check clock sync and the Internet link.','бот команды bot commands'],
-  'tool-hardware':['Проверьте назначение GPIO и подключение модулей до включения питания.','Check GPIO assignments and module wiring before powering up.','INA219 INA226 RGB RTC TFT SD UPS кнопки питание'],
+  'tool-hardware':['Проверьте назначение GPIO и подключение модулей до включения питания.','Check GPIO assignments and module wiring before powering up.','CO2 PWM E-Ink протечка нагрузка INA219 INA226 RGB RTC TFT SD UPS кнопки питание'],
   'tool-update':['Перед обновлением сохраните копию настроек и проверьте тег версии. Убедитесь, что есть стабильное питание.','Back up settings and check the release tag before updating. Use stable power.','подпись OTA signature backup restore восстановление'],
   'tool-access':['Храните резервные коды TOTP отдельно от телефона. Перед включением списка разрешённых IP добавьте свой адрес.','Keep TOTP recovery codes away from your phone. Include your own IP before enabling the allowlist.','HTTPS TLS сертификат сеансы сотрудники пароль наблюдатель ключ сервера token staff sessions observer password certificate fleet'],
   'tool-rules':['При ограничении доступа через резервный канал укажите MAC всех нужных устройств, включая свой.','When restricting the backup link, include the MAC of every device you need, including your own.','временный пароль гостевая скорость 4G guest temporary password'],
   'tool-maintenance':['Проверьте результаты диагностики запуска перед восстановлением локальной копии.','Review startup diagnostics before restoring a local backup.','поиск неполадок ночная установка обновление billing day troubleshooting night installation'],
-  'tool-health':['Сравните минимум свободной памяти и заполнение NAT под нагрузкой. Проверка скорости расходует трафик.','Compare minimum free memory and NAT usage under load. Speed tests consume data.','RAM PSRAM DNS jitter speed latency стабильность скорость задержка сброс'],
-  'tool-radio':['Сверьте тариф и счётчики каждой SIM с данными оператора. Проверьте поддержку модемом перед переключением.','Check each SIM plan and usage against carrier records. Verify modem support before switching.','LTE-A CA оператор соты баланс cell carrier roaming USSD SMS'],
+  'tool-health':['Сравните минимум свободной памяти и заполнение NAT под нагрузкой. Проверка скорости расходует трафик.','Compare minimum free memory and NAT usage under load. Speed tests consume data.','MTU Отдача Upload failover captive portal Wi-Fi вход в отель RAM PSRAM DNS jitter speed latency стабильность скорость задержка сброс'],
+  'tool-radio':['Сверьте тариф и счётчики каждой SIM с данными оператора. Проверьте поддержку модемом перед переключением.','Check each SIM plan and usage against carrier records. Verify modem support before switching.','MVNO APN рубли бюджет резерв LTE-A CA оператор соты баланс cell carrier roaming USSD SMS'],
   'tool-family':['Проверьте часы роутера и MAC-адреса детей перед применением семейного расписания.','Check the router clock and children’s MAC addresses before applying a family schedule.','ваучер дети группы родительский контроль лимит vouchers groups parental controls quota'],
   'tool-sensors':['Перед подключением сверьте выводы платы и напряжение датчиков. Обесточьте плату для монтажа.','Check board pins and sensor voltage. Disconnect power before wiring.','GPS ГЛОНАСС GLONASS BLE ESP-NOW Modbus RS-485 батарея контакты GPIO']
 };
@@ -1514,7 +1660,7 @@ $('#query').onkeydown=e=>{
   if(e.key==='Enter' && !e.isComposing) $('#results [data-open]')?.click();
 };
 $('#find').onclick=async()=>{
-  if(authRequired || $('#simple').checked || $('dialog[open]')) return;
+  if(authRequired || document.body.classList.contains('wall') || $('#simple').checked || $('dialog[open]')) return;
   $('#query').value='';
   $('#query').placeholder=tr('Например, DNS или VPN','Try DNS or VPN');
   $('#indexNote').hidden=true;
@@ -1745,6 +1891,7 @@ function language(lang) {
     el.title = tr(...el.dataset.title.split('|'));
     el.setAttribute('aria-label',el.title);
   });
+  board.arrange();
   all('.help').forEach(labelHelp);
   shortcuts();
   if(!$('#connection').hidden) connectionError();
@@ -1944,6 +2091,8 @@ function renderTemperature() {
 let readBoot,readID;
 try { [readBoot,readID]=JSON.parse(localStorage.getItem('router-notice-read')); } catch {}
 function noticeText(value) {
+  if(!english && value==='Low RAM: reduced dashboard')return 'Мало памяти. Включён облегчённый режим.';
+  if(!english && value==='RAM recovered: full dashboard')return 'Память освободилась. Панель работает в обычном режиме.';
   if(!english || typeof value!=='string') return value;
   const translations={
     'Нет подключения к внешней сети':'Uplink disconnected',
@@ -2226,11 +2375,13 @@ function render() {
   text('navBuild',s.version);
   $('#navCount').hidden=!Array.isArray(s.clients);
   text('navCount',s.clients?.length);
+  board.update();
   renderNotices();
   $('#safeMode').hidden=!s.safeMode;
   $('#quotaStop').hidden=!s.mobileBlocked;
   if(s.mobileBlocked) text('quotaStop',s.roamingBlocked ?
     tr('Мобильный канал приостановлен из-за настроек роуминга.','Mobile data paused by roaming settings.') :
+    s.spendBlocked ? tr('Проверьте предел расходов SIM, часы и статистику.','Check the SIM spending cap, clock and statistics.') :
     tr('Мобильный канал приостановлен по лимиту. В разделе «Ещё» можно разрешить его временно.',
        'Mobile data paused at the plan limit. Open Tools to allow it temporarily.'));
   if(page==='tools') renderTools();
@@ -2823,7 +2974,7 @@ async function api(path,body) {
 }
 function later(delay = 5000) {
   clearTimeout(pollTimer);
-  if(!document.hidden && !authRequired) pollTimer = setTimeout(refresh,delay);
+  if(!document.hidden && !authRequired) pollTimer = setTimeout(refresh,state?.lightMode ? Math.max(delay,15000) : delay);
 }
 async function refresh() {
   if(busy || fetching || document.hidden) return;
@@ -2956,6 +3107,288 @@ document.onvisibilitychange = () => {
   clearTimeout(pollTimer);
   if(!document.hidden) refresh();
 };
+// The order list also provides a keyboard and touch alternative to dragging.
+const board=(()=>{
+  const store=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value))}catch{}};
+  const read=key=>{try{return JSON.parse(localStorage.getItem(key))}catch{return null}};
+  const initial=widgets.map(input=>input.dataset.widget);
+  const saved=read('router-order');
+  let order=[...new Set([...(Array.isArray(saved)?saved:[]),...initial])].filter(k=>initial.includes(k));
+  const move=(key,to)=>{
+    const from=order.indexOf(key);
+    if(from<0||to<0||to>=order.length||to===from)return;
+    order.splice(from,1);order.splice(to,0,key);
+    store('router-order',order);
+    arrange();
+    $('#arrange li[data-key="'+key+'"]').focus();
+    if(state)charts(state.history);
+  };
+  function arrange(){
+    const list=$('#arrange');
+    list.replaceChildren();
+    let dragged;
+    order.forEach((key,index)=>{
+      const card=$(key==='resources'?'.resources':'#'+key).closest('.card');
+      $('#widgets').before(card);
+      const item=document.createElement('li');
+      const title=widgets.find(el=>el.dataset.widget===key).parentElement.querySelector('span').textContent;
+      item.className='row';
+      item.dataset.key=key;
+      item.draggable=true;
+      item.tabIndex=-1;
+      item.innerHTML='<span></span><div class="flex"><button>↑</button><button>↓</button></div>';
+      item.firstChild.textContent=title;
+      item.querySelectorAll('button').forEach((button,down)=>{
+        const to=index+(down?1:-1);
+        button.disabled=to<0||to>=order.length;
+        button.setAttribute('aria-label',(down?tr('Вниз','Down'):tr('Вверх','Up'))+' · '+title);
+        button.onclick=()=>move(key,to);
+      });
+      item.ondragstart=e=>{dragged=key;e.dataTransfer.setData('text/plain',key);item.classList.add('moving')};
+      item.ondragend=()=>{dragged=null;item.classList.remove('moving')};
+      item.ondragover=e=>{if(dragged)e.preventDefault()};
+      item.ondrop=e=>{e.preventDefault();move(dragged,index)};
+      list.append(item);
+    });
+  }
+  $('#defaultOrder').onclick=()=>{order=initial.slice();store('router-order',order);arrange()};
+  const auto=$('#autoTheme'),from=$('#darkFrom'),until=$('#darkUntil');
+  const hours=read('router-hours');
+  if(hours && [hours.start,hours.end].every(t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t))){
+    auto.checked=hours.enabled===true;
+    from.value=hours.start;until.value=hours.end;
+  }
+  function scheduleTheme(){
+    $('#themeHours').hidden=!auto.checked;
+    if(!auto.checked || !from.value || !until.value)return;
+    const now=new Date().toTimeString().slice(0,5);
+    const night=from.value>until.value?now>=from.value||now<until.value:now>=from.value&&now<until.value;
+    if(night!==document.documentElement.classList.contains('dark'))theme(night);
+  }
+  const saveHours=()=>{
+    if(!from.value||!until.value||from.value===until.value)auto.checked=false;
+    store('router-hours',{enabled:auto.checked,start:from.value,end:until.value});
+    scheduleTheme();
+  };
+  for(const el of [auto,from,until])el.onchange=saveHours;
+  $('#theme').addEventListener('click',()=>{auto.checked=false;saveHours()});
+  setInterval(scheduleTheme,30000);
+  document.addEventListener('visibilitychange',scheduleTheme);
+
+  let spot=0,points=[],scope,measuring=false,history=[],boot,lens='flow';
+  const label=n=>'ABCDEF'[n%6]+(1+Math.floor(n/6));
+  for(let i=0;i<24;i++){
+    const tile=document.createElement('button');
+    tile.dataset.spot=i;
+    tile.onclick=()=>{spot=i;$('#measureResult').textContent='';plotMap()};
+    $('#gridWifi').append(tile);
+  }
+  function plotMap(){
+    const rows=all('[data-spot]');
+    let weakest=-1,strongest=-1;
+    rows.forEach((tile,i)=>{
+      const n=points[i];
+      tile.setAttribute('aria-pressed',String(i===spot));
+      tile.disabled=measuring;
+      tile.textContent=n??label(i);
+      tile.title=label(i)+(n?' · '+n+' dBm':'');
+      tile.setAttribute('aria-label',tile.title);
+      if(!n){delete tile.dataset.level;return}
+      tile.dataset.coordinate=label(i);
+      tile.dataset.level=n>=-60?'good':n>=-72?'fair':'low';
+      if(weakest<0 || n<points[weakest])weakest=i;
+      if(strongest<0 || n>points[strongest])strongest=i;
+    });
+    text('spotName',tr('Точка ','Spot ')+label(spot)+(points[spot]?' · '+points[spot]+' dBm':''));
+    $('#measureLan').disabled=measuring || !(demo || state?.adminSet) || !!state?.lightMode;
+    $('#clearSpots').disabled=measuring || weakest<0;
+    const low=points[weakest],range=points[strongest]-low;
+    text('advice',points.filter(Boolean).length<2 ?
+      tr('Отметьте хотя бы две точки в разных частях помещения.','Measure at least two spots in different parts of the room.') :
+      tr('Слабее всего в ','Weakest at ')+label(weakest)+' · '+low+' dBm. '+
+      (low>=-67 ? tr('Хорошее покрытие в измеренных точках.','Good coverage at sampled spots.') :
+      range<8 ? tr('Поднимите роутер выше, подальше от металла. Повторите замеры.','Raise the router away from metal and retest.') :
+      tr('Сдвиньте роутер от '+label(strongest)+' в сторону '+label(weakest)+' и повторите замеры.',
+         'Move the router from '+label(strongest)+' toward '+label(weakest)+' and retest.')));
+  }
+  async function measure(){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+    try{
+      const test=async up=>{
+        const start=performance.now();
+        const response=await fetch('/router/sample',{method:up?'POST':'GET',redirect:'error',cache:'no-store',
+          signal:controller.signal,headers:{'X-Router-Measure':'1'},body:up?new Uint8Array(65536):undefined});
+        if(!response.ok)throw Error();
+        const body=up?await response.json():await response.arrayBuffer();
+        if(!up && body.byteLength!==131072)throw Error();
+        const bps=(up?65536:131072)*8000/Math.max(1,performance.now()-start);
+        return {bps,rssi:body.rssi};
+      };
+      const up=await test(true),down=await test(false);
+      return {up:up.bps,down:down.bps,rssi:up.rssi};
+    }finally{clearTimeout(timer)}
+  }
+  $('#measureLan').onclick=async()=>{
+    if(measuring)return;
+    const id=scope,originalBoot=boot,index=spot,panel=$('#measureResult');
+    panel.classList.remove('error');
+    panel.textContent=tr('Измеряем…','Measuring…');
+    measuring=true;plotMap();
+    try{
+      const result=demo ? {up:4500000,down:8100000,rssi:-43-(index%6)*6-Math.floor(index/6)*5} : await measure();
+      if(scope!==id || originalBoot!==boot)throw Error();
+      panel.textContent='↓ '+displayRate(result.down)+'   ↑ '+displayRate(result.up);
+      if(Number.isInteger(result.rssi)&&result.rssi>=-127&&result.rssi<0){
+        points[index]=result.rssi;
+        if(!demo)store(scope,points);
+      }else panel.textContent+='\n'+tr('Нет RSSI. Подключитесь к Wi-Fi роутера через DHCP.','No RSSI. Join the router Wi-Fi using DHCP.');
+    }catch{
+      panel.classList.add('error');
+      panel.textContent=tr('Замер не завершён. Проверьте подключение к Wi-Fi роутера.','Test incomplete. Check your router Wi-Fi connection.');
+    }finally{measuring=false;plotMap()}
+  };
+  $('#clearSpots').onclick=()=>{
+    if(!confirm(tr('Удалить замеры из браузера?','Delete measurements from this browser?')))return;
+    points=[];if(!demo)store(scope,points);$('#measureResult').textContent='';plotMap();
+  };
+  function drawPaths(){
+    const mobile=matchMedia('(max-width:700px)').matches;
+    const box=$('.flowSource').getBoundingClientRect();
+    const rows=all('.deviceFlow');
+    rows.forEach((row,i)=>{
+      const rect=row.getBoundingClientRect();
+      const offset=(i-(rows.length-1)/2)*Math.min(18,(box.height-18)/rows.length);
+      const delta=mobile?0:box.top+box.height/2+offset-(rect.top+rect.height/2);
+      row.querySelectorAll('path').forEach((line,j)=>{
+        const y=j?14:6;
+        line.setAttribute('d','M0 '+(delta+y)+' C48 '+(delta+y)+' 52 '+y+' 100 '+y);
+      });
+    });
+  }
+  if(window.ResizeObserver)new ResizeObserver(drawPaths).observe($('#flowList'));
+  function flow(){
+    text('flowWan',wanName(state.mode));
+    const list=$('#flowList');
+    while(list.children.length>state.clients.length)list.lastChild.remove();
+    state.clients.forEach((c,i)=>{
+      let row=list.children[i];
+      if(!row){
+        row=document.createElement('div');
+        row.className='deviceFlow';
+        row.innerHTML='<svg aria-hidden="true" viewBox="0 0 100 20" preserveAspectRatio="none"><path d="M0 6H100"/><path d="M0 14H100"/></svg><span><strong></strong><small></small></span><span><small class="rx"></small><small class="tx"></small></span>';
+        list.append(row);
+      }
+      row.querySelector('span').dataset.glyph=deviceGlyph(c);
+      row.querySelector('strong').textContent=deviceLabel(c.mac)?.name||c.name||tr('Устройство','Device');
+      row.querySelector('small').textContent=c.ip||'—';
+      [c.downBps,c.upBps].forEach((bps,j)=>{
+        row.querySelector(j?'.tx':'.rx').textContent=(j?'↑ ':'↓ ')+displayRate(bps);
+        const line=row.querySelectorAll('path')[j];
+        line.classList.toggle('active',bps>0);
+        line.style.animationDuration=bps>1000000?'.65s':'1.6s';
+      });
+    });
+    if(!state.clients.length)text('flowWan',tr('Нет клиентов','No clients'));
+    else drawPaths();
+  }
+  function timeline(){
+    const rows=[],now=lastUpdate.getTime()/1000;
+    const reason={link:tr('Канал отключён','Link down'),dns:tr('Сбой DNS','DNS outage'),
+      switch:tr('Смена канала','Link change'),internet:tr('Нет интернета','Internet outage')};
+    for(const n of state.notices||[])rows.push(['notice',now-n.age,noticeText(n.text)]);
+    for(const e of state.outages||[])rows.push(['network',e.start,(reason[e.reason]||e.reason)+
+      (e.active?tr(' · продолжается',' · ongoing'):e.seconds?' · '+duration(e.seconds):'')]);
+    rows.push(['network',now-state.uptime,tr('Запуск роутера','Router startup')],...history);
+    const filter=$('#eventKind').value,list=$('#eventList');
+    const prev=list.scrollTop;
+    list.replaceChildren();
+    for(const [kind,at,detail] of rows.sort((a,b)=>b[1]-a[1])){
+      if(filter!=='all'&&kind!==filter)continue;
+      const item=document.createElement('div'),time=document.createElement('time'),body=document.createElement('span');
+      item.dataset.kind=kind;
+      time.textContent=at>0?new Date(at*1000).toLocaleString(english?'en-GB':'ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+      body.textContent=detail;
+      item.append(time,body);list.append(item);
+    }
+    if(!list.childElementCount)list.textContent=tr('Нет событий в выборке','No matching events');
+    list.scrollTop=prev;
+  }
+  $('#eventKind').onchange=timeline;
+  $('#moreEvents').onclick=async()=>{
+    const button=$('#moreEvents'),start=boot;
+    button.disabled=true;
+    try{
+      const details=demo ? {system:{history:['-320,+,02:12:34:56:78:91']},access:{events:[{at:Math.floor(Date.now()/1000)-90,event:'login',role:'admin'}]}}:await api('extra');
+      if(start!==boot)return;
+      history=[];
+      for(const entry of details.system?.history||[]){
+        const [at,kind,mac]=entry.split(',');
+        history.push(['clients',+at<=0?Math.floor(Date.now()/1000)+Number(at):Number(at),
+          (kind==='-'?tr('Отключение','Left'):tr('Подключение','Joined'))+' · '+(deviceLabel(mac)?.name||mac)]);
+      }
+      for(const event of details.access?.events||[])history.push(['access',event.at,event.role+' · '+event.event]);
+      text('eventNote',tr('Журналы загружены','Logs loaded')+' · '+new Date().toLocaleTimeString());
+      timeline();
+    }catch{text('eventNote',tr('Журналы недоступны','Logs unavailable'))}
+    finally{button.disabled=false}
+  };
+  function select(key){
+    lens=key;
+    for(const el of all('[data-lens]'))el.setAttribute('aria-pressed',String(el.dataset.lens===lens));
+    for(const el of all('[data-lens-page]'))el.hidden=el.dataset.lensPage!==lens;
+    if(state)update();
+  }
+  for(const el of all('[data-lens]'))el.onclick=()=>select(el.dataset.lens);
+  function wall(show){
+    document.body.classList.toggle('wall',show);
+    $('#leaveWall').hidden=!show;
+    $('[data-page=overview]').inert=show;
+    if(show){
+      select('flow');
+      window.scrollTo(0,0);
+      $('#leaveWall').focus();
+      document.documentElement.requestFullscreen?.().catch(()=>{});
+    }else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+    if(state)charts(state.history);
+  }
+  $('#wall').onclick=()=>wall(true);
+  $('#leaveWall').onclick=()=>wall(false);
+  document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)wall(false)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('wall'))wall(false)});
+  window.addEventListener('hashchange',()=>{if(document.body.classList.contains('wall'))wall(false)});
+  $('#appPair').onclick=()=>{
+    $('#pairCode img').src='/router/app.svg';
+    $('#pairCode').showModal();
+  };
+  function update(){
+    const s=state;
+    $('#wall').hidden=page!=='overview';
+    $('#ramAlert').hidden=!s.lightMode;
+    $('#flashOps').hidden=!s.flashOps;
+    if(s.flashOps){
+      const f=s.flashOps;
+      text('flashOps',tr('Flash с запуска','Flash since boot')+' · '+num(f.writes)+tr(' зап.',' writes')+' ('+bytes(f.bytes)+') · '+num(f.erases)+tr(' стир.',' erases')+' ('+bytes(f.erased)+')');
+    }
+    $('#appPair').hidden=demo || !s.adminSet;
+    $('#moreEvents').disabled=!(s.adminSet||demo) || !!s.lightMode;
+    if(boot!==s.noticeBoot){
+      history=[];boot=s.noticeBoot;$('#eventNote').textContent='';
+    }
+    // Keep the sample map separate from device data. Never store the SSID or MAC.
+    const key=demo?'demo':'router-coverage';
+    if(scope!==key){
+      scope=key;
+      const saved=demo?[-43,-46,-52,-55,-64,-71,-45,-51,-56,-57,-66,-75,-52,-54,-61,-66,-71,-79,-54,-59,-65,-69,-75,-83]:read(scope);
+      points=Array.isArray(saved)?saved.slice(0,24).map(n=>Number.isInteger(n)&&n>=-127&&n<0?n:null):[];
+      plotMap();
+    }
+    if(page!=='overview')return;
+    if(lens==='flow')flow();
+    else if(lens==='coverage')plotMap();
+    else timeline();
+  }
+  return {arrange,scheduleTheme,update};
+})();
 let lang = 'ru';
 let dark = false;
 try {
@@ -2969,6 +3402,7 @@ try {
 } catch {}
 appearance();
 theme(dark);
+board.scheduleTheme();
 language(lang);
 refresh();
 </script>

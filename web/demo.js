@@ -35,6 +35,7 @@ window.ROUTERBOX_DEMO = true;
       mobileBytes:Math.min(3160000000,Math.round(total(d.getDate()).rx*.65)),mobileWarning:false};
   }
   const state = {
+    flashOps:{writes:458,bytes:731520,erases:52,erased:212992},
     demo:true, adminSet:false, wizard:false, version, settings, clients,
     ssid:'RouterBox Home',apIp:'192.168.4.1',ip:'192.168.1.42',gateway:'192.168.1.1',dns:'1.1.1.1',
     connected:true, gatewayOk:true, dnsOk:true, internet:true, clock:true,

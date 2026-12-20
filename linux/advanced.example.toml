@@ -1,0 +1,36 @@
+# Offline example. Use two distinct, dedicated radios for the AP and mesh.
+# See docs/30/linux.md for credentials, leaf nodes and a wired HA pair.
+[lan]
+port = "eth1"
+address = "192.168.75.1/24"
+dns = ["1.1.1.1", "9.9.9.9"]
+
+[[wan]]
+name = "fiber"
+port = "eth0"
+mode = "dhcp"
+
+[wifi]
+interface = "wlan0"
+channel = 6
+ssid = "Office"
+
+[guest]
+ssid = "Visitors"
+address = "192.168.80.1/24"
+
+# Remove this table for personal WPA2 with a private main key.
+[radius]
+server = "192.168.75.5"
+port = 1812
+
+[mesh]
+interface = "wlan1"
+channel = 36
+id = "Office mesh"
+role = "portal"
+
+[[sqm]]
+wan = "fiber"
+upload_kbit = 18000
+download_kbit = 90000

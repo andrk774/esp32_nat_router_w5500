@@ -15,7 +15,7 @@ async function run(browser,width,locale) {
   page.setDefaultTimeout(5500);
   const extra={}, posts=[], errors=[];
   vm.runInNewContext(script,{RB:{add:(name,ru,en,mount,sample={})=>extra[name]=sample}});
-  const s=Object.assign(fixture(),{version:'2.9.0-rc1',temporaryWifi:true,noticeBoot:1});
+  const s=Object.assign(fixture(),{version:'3.0.0-rc1',temporaryWifi:true,noticeBoot:1});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>d.accept());
   page.on('console',m=>{if(m.type()==='warning') console.log(m.text())});
@@ -68,8 +68,8 @@ async function run(browser,width,locale) {
   await box.locator('[name=billingDay]').fill('31');
   await box.locator('[name=board]').selectOption({index:2});
   await send(box.locator('[data-apply]'),{op:'settings',day:31,board:2,testing:true});
-  await box.locator('[name=nightTag]').fill('v2.9.0-rc1');
-  await send(box.locator('[data-schedule]'),{op:'schedule',tag:'v2.9.0-rc1',hour:3,allowUnsigned:true,confirmed:true});
+  await box.locator('[name=nightTag]').fill('v3.0.0-rc1');
+  await send(box.locator('[data-schedule]'),{op:'schedule',tag:'v3.0.0-rc1',hour:3,allowUnsigned:true,confirmed:true});
   await box.locator('[data-cancel]').waitFor();
   assert(await box.locator('[data-apply]').isDisabled());
   assert(await box.locator('[data-slots] button').nth(1).isDisabled());

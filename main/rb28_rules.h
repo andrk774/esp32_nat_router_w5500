@@ -20,7 +20,8 @@ typedef struct {
 } rb28_settings_t;
 
 extern rb28_settings_t rb28_settings;
-extern atomic_bool rb28_paused;
+extern atomic_bool rb28_paused, rb30_reserving;
+bool rb30_reserve_enabled(void);
 bool rb28_temporary_wifi(void);
 void rb28_rules_tick(policy_time_t now);
 void rb28_rules_channel(unsigned channel);
@@ -31,7 +32,7 @@ const char *rb28_dns_fallback(void);
 
 static inline bool rb28_permitted(const rb28_settings_t *s, const uint8_t *mac, bool backup)
 {
-    if (!s->backup_only || !backup) return true;
+    if (!backup || (!s->backup_only && !atomic_load(&rb30_reserving))) return true;
     for (unsigned i=0;i<s->mac_count;i++)
         if (!memcmp(s->mac[i],mac,6)) return true;
     return false;

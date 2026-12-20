@@ -71,7 +71,9 @@ extern "C" {
 void usb_modem_power_hook(esp_err_t (*power)(bool on));
 bool usb_modem_radio(modem27_radio_t *radio);
 bool usb_modem_home(void);
-bool usb_modem_retry_apn(bool connected);
+// Called before USB initialization. Profiles are immutable until reboot.
+void usb_modem_profiles(const modem30_profile_t *profiles, unsigned fallback);
+bool usb_modem_retry_apn(bool verified);
 void usb_modem_policy(bool home_only, bool automatic_apn);
 const char *usb_modem_auto_apn(void);
 esp_err_t usb_modem_send(unsigned session, const char *phone, const char *text);

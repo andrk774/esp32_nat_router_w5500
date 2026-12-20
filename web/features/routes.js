@@ -27,15 +27,19 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
     </details>
     <strong data-state="wifi"></strong>
     <label>${tr('Предпочтительная сеть Wi-Fi WAN','Preferred Wi-Fi uplink')}<select name="preferred"></select></label>
+    <label data-original>${tr('BSSID сети из настроек WAN','BSSID for the original WAN network')}<input name="originalBssid" maxlength="17" spellcheck="false" placeholder="02:11:22:33:44:55" autocomplete="off"></label>
     <label class="row">${tr('Пробовать другие сохранённые сети','Try other saved networks')}<input name="automatic" type="checkbox"></label>
-    <small>${tr('Для режима путешествий выберите Wi-Fi STA в настройках WAN. Профиль Travel включает DHCP и перебор сетей, включая сохранённые открытые. Для входа в сеть отеля откройте обычный HTTP-сайт с устройства без VPN.',
-      'Choose Wi-Fi STA in WAN settings for travel. The Travel preset enables DHCP and cycles through saved networks, including open ones. To sign in at a hotel, open an HTTP page on a device outside the VPN.')}</small>
+    <small>${tr('BSSID закрепляет сеть за одной точкой доступа. Пустое поле разрешает любую точку с этим SSID. Для входа в сеть отеля используйте инструкции отеля. Проверка доступна в разделе «Память и связь».',
+      'A BSSID pins a network to one access point. Leave blank to allow any access point with that SSID. Follow hotel instructions for sign-in. Check for a sign-in page in Memory and connection.')}</small>
+    <small>${tr('Для режима путешествий выберите Wi-Fi STA в настройках WAN. Профиль Travel включает DHCP и перебор сетей, включая сохранённые открытые.',
+      'Choose Wi-Fi STA in WAN settings for travel. The Travel preset enables DHCP and cycles through saved networks, including open ones.')}</small>
     <button class="btn primary" type="button" name="wifiSelect">${tr('Применить Wi-Fi','Apply Wi-Fi')}</button>
     <details>
       <summary>${tr('Сохранить или удалить сеть','Save or delete a network')}</summary>
       <div class="stack">
         <label>${tr('Ячейка Wi-Fi','Wi-Fi slot')}<select name="wifiSlot"></select></label>
         <label>SSID · 2.4 GHz<input name="ssid" maxlength="32" required autocomplete="off"></label>
+        <label>BSSID · ${tr('необязательно','optional')}<input name="bssid" maxlength="17" placeholder="02:11:22:33:44:55" autocomplete="off" spellcheck="false"></label>
         <label class="row">${tr('Открытая сеть без пароля','Open network without a password')}<input type="checkbox" name="open"></label>
         <label class="private">${tr('Пароль Wi-Fi','Wi-Fi password')}<input name="password" type="password" minlength="8" maxlength="63" required autocomplete="new-password"></label>
         <div class="row wrapline">
@@ -49,6 +53,16 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
   const error=box.querySelector('[role=alert]');
   const empty=tr('Свободно','Empty');
   const bytes=s=>new TextEncoder().encode(s).length;
+  const pin=name=>{
+    const s=el(name).value.trim().toUpperCase();
+    if(s && (!/^[0-9A-F][02468ACE](:[0-9A-F]{2}){5}$/.test(s)||s==='00:00:00:00:00:00')) {
+      error.textContent=tr('Проверьте BSSID точки доступа.','Check the access point BSSID.');
+      el(name).focus();
+      return null;
+    }
+    error.textContent='';
+    return s;
+  };
   let initial=true, data={}, deviceKey;
   function connectedDevices(){
     const clients=state?.()?.clients||[];
@@ -69,6 +83,7 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
   function wifiEditor(){
     const entry=data.networks?.[Number(el('wifiSlot').value)-1];
     el('ssid').value=entry?.ssid||'';
+    el('bssid').value=entry?.bssid||'';
     el('open').checked=!!entry?.open;
     el('password').value='';
     el('password').disabled=el('open').checked;
@@ -82,6 +97,7 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
     el('vpnRemove').disabled=el('vpnSave').disabled || !el('name').value;
   }
   function wifiPolicy(){
+    box.querySelector('[data-original]').hidden=!!+el('preferred').value || (!!data.travel && !!data.networks?.some(n=>n?.ssid));
     el('automatic').disabled=!+el('preferred').value || data.travel;
     el('automatic').checked=!!data.travel || (!el('automatic').disabled && !!data.automatic);
   }
@@ -104,7 +120,9 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
   };
   el('wifiSelect').onclick=()=>{
     const slot=+el('preferred').value;
-    send('wifiSelect',{slot,automatic:!!slot && el('automatic').checked});
+    const usePin=!box.querySelector('[data-original]').hidden;
+    const bssid=usePin?pin('originalBssid'):'';
+    if(bssid!==null)send('wifiSelect',{slot,automatic:!!slot && el('automatic').checked,...(usePin?{bssid}:{})});
   };
   const overwrite=()=>confirm(tr('Заменить сохранённый профиль?','Replace the saved profile?'));
   el('vpnSave').onclick=async()=>{
@@ -122,11 +140,13 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
     if(!el('ssid').reportValidity() || !el('password').reportValidity())return;
     const slot=+el('wifiSlot').value, ssid=el('ssid').value, open=el('open').checked;
     const password=open?'':el('password').value;
+    const bssid=pin('bssid');
+    if(bssid===null)return;
     if(bytes(ssid)>32 || bytes(password)>63)
       return error.textContent=tr('SSID до 32 байт, пароль до 63 байт.','Use an SSID up to 32 bytes and a password up to 63 bytes.');
     if(data.networks?.[slot-1]?.ssid && !overwrite())return;
     error.textContent='';
-    if(await send('wifiSave',{slot,ssid,open,password}))el('password').value='';
+    if(await send('wifiSave',{slot,ssid,open,password,bssid}))el('password').value='';
   };
   for(const type of ['wifi','vpn'])el(type+'Remove').onclick=()=>{
     if(confirm(tr('Удалить сохранённый профиль?','Delete this saved profile?')))
@@ -141,7 +161,8 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
     box.querySelector('[data-state=vpn]').textContent=active+' · '+state;
     const current=d.networks?.[d.attempting-1]?.ssid;
     box.querySelector('[data-state=wifi]').textContent=!d.station?tr('Wi-Fi STA выключен','Wi-Fi STA inactive'):
-      current?'Wi-Fi STA · '+current:tr('Wi-Fi STA · основная сеть','Wi-Fi STA · original network');
+      (current?'Wi-Fi STA · '+current:tr('Wi-Fi STA · основная сеть','Wi-Fi STA · original network'))+
+        (d.connectedBssid?' · BSSID '+d.connectedBssid:'');
     if(!initial)return;
     initial=false;
     el('active').add(new Option(tr('Основной VPN','Original VPN')+(d.legacyEnabled?'':tr(' · выкл.',' · off')),'0'));
@@ -159,6 +180,7 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
     }
     el('active').value=d.invalid?0:d.active||0;
     el('preferred').value=d.preferred||0;
+    el('originalBssid').value=d.bssid||'';
     el('clients').value=(d.clients||[]).join('\n');
     const slot=(d.vpns||[]).findIndex(n=>!n);
     el('vpnSlot').value=slot>=0?slot+1:d.active===1?2:1;
@@ -169,4 +191,5 @@ RB.add('routes','Профили VPN и Wi-Fi','VPN and Wi-Fi profiles',(box,{tr,
     wifiPolicy();
   };
 },{active:1,vpns:['Office','Home','',''],up:true,clients:['00:12:34:56:78:90'],
-  station:true,preferred:1,attempting:1,automatic:true,networks:[{ssid:'Phone'},{ssid:'Hotel',open:true}]});
+  station:true,preferred:1,attempting:1,connectedBssid:'02:23:45:67:89:AB',automatic:true,
+  networks:[{ssid:'Phone',bssid:'02:23:45:67:89:AB'},{ssid:'Hotel',open:true}]});

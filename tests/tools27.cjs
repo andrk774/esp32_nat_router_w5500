@@ -209,6 +209,18 @@ async function verify(browser, width, height) {
         await send('[data-module=hardware] .primary', { module: 'hardware', op: 'save', rtc: true, ina: true,
             ups: false, tf: false, tft: false, buttons: false, power: false, shunt: 12 });
         assert.ok(await page.isDisabled('[data-restore]'));
+        Object.assign(extra.update, { powerOk: false, stage: 'powerError' });
+        await refresh();
+        await page.waitForSelector('[data-install]:disabled');
+        assert.ok(await page.isVisible('[data-ota-power]'));
+        assert.match(await page.textContent('[data-stage]'), /power/i);
+        Object.assign(extra.update, { powerOk: true, stage: 'retry', busy: true, retries: 2, progress: 42 });
+        await refresh();
+        await page.waitForSelector('[data-stage]:text("42%")');
+        assert.ok(await page.isHidden('[data-ota-power]'));
+        assert.match(await page.textContent('[data-stage]'), /retry.*2/i);
+        Object.assign(extra.update, { stage: 'idle', busy: false, retries: 0 });
+        await refresh();
         await send('[data-install]', { module: 'update', op: 'install', tag: 'v2.7.0-rc2', allowUnsigned: true });
     }
 

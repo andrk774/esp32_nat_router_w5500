@@ -52,6 +52,7 @@
 #include "recovery.h"
 #include "router_control.h"
 #include "guest29.h"
+#include "dhcp_reservations.h"
 #endif
 #include "vpn_config.h"
 #include "pcap_capture.h"
@@ -4404,6 +4405,8 @@ static void wipe_strings(cJSON *object)
     }
 }
 
+#include "local30.h"
+
 static esp_err_t router_handler(httpd_req_t *req)
 {
     const bool home = !strcmp(req->uri,"/router");
@@ -4430,6 +4433,12 @@ static esp_err_t router_handler(httpd_req_t *req)
     if (!strcmp(req->uri,"/router-tools.js")) {
         httpd_resp_set_type(req,"application/javascript; charset=utf-8");
         return httpd_resp_send(req,(const char *)router_tools,sizeof(router_tools));
+    }
+    if (!strcmp(req->uri,"/router/sample")) return local_sample(req);
+    if (!strcmp(req->uri,"/router/app.svg")) {
+        char endpoint[48];
+        format_web_endpoint(endpoint,sizeof(endpoint),my_ap_ip,web_ui_port,rb_access_tls());
+        return router_qr_send(req,endpoint);
     }
     const bool tools = !strcmp(req->uri,"/router/extra");
     if (tools && !password_required())
@@ -4592,6 +4601,11 @@ static esp_err_t router_handler(httpd_req_t *req)
 }
 
 static const httpd_uri_t router_pages[] = {
+    {.uri="/child",.method=HTTP_GET,.handler=rb30_child_page},
+    {.uri="/child",.method=HTTP_POST,.handler=rb30_child_page},
+    {.uri="/router/app.svg",.method=HTTP_GET,.handler=router_handler},
+    {.uri="/router/sample",.method=HTTP_POST,.handler=router_handler},
+    {.uri="/router/sample",.method=HTTP_GET,.handler=router_handler},
     {.uri="/status",.method=HTTP_GET,.handler=public_status},
     {.uri="/router/public",.method=HTTP_GET,.handler=public_status},
     {.uri="/observer",.method=HTTP_GET,.handler=public_status},
@@ -4662,7 +4676,7 @@ httpd_handle_t start_webserver(uint16_t port)
     config.server_port = port;
     config.stack_size = 16384;  // Large stack needed for mappings page with 3x 2KB HTML buffers
 #if CONFIG_ROUTER_UNIVERSAL
-    config.max_uri_handlers = 34;
+    config.max_uri_handlers = 40;
 #else
     config.max_uri_handlers = 20;
 #endif

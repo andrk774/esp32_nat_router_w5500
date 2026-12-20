@@ -45,6 +45,7 @@ static atomic_uint retries, wait_seconds;
 
 typedef struct { uint8_t version, home_only, automatic; } radio_cfg_t;
 static radio_cfg_t policy;
+bool rb30_slot_apn;
 static atomic_uint align_until;
 enum { MOBILE_DOWN, MOBILE_WAIT, MOBILE_DNS, MOBILE_UPSTREAM, MOBILE_OK };
 static atomic_int link_state;
@@ -79,8 +80,8 @@ bool rb27_modem_poll_due(int64_t sec)
 {
     static int64_t last = -60;
     bool fast = aligning(sec);
-    bool waiting_apn = policy.automatic && !router_profile.apn[0] &&
-                       atomic_load(&link_state)==MOBILE_DOWN;
+    bool waiting_apn = (policy.automatic || rb30_slot_apn) && !router_profile.apn[0] &&
+                       atomic_load(&link_state)!=MOBILE_OK;
     if (!fast && !policy.home_only && !waiting_apn) return false;
     int period = fast ? 2 : 5;
     if (sec-last<period) return false;
@@ -100,6 +101,7 @@ const char *rb29_modem_diagnosis(const modem27_radio_t *radio)
     if (mode < WAN_PPP) return "disabled";
     int link = atomic_load(&link_state);
     bool roaming_block = rb27_roaming_blocked();
+    if (!roaming_block && rb30_spend_blocked()) return "spend";
     if (!roaming_block && rb27_mobile_blocked()) return "quota";
     if (!roaming_block && link==MOBILE_OK) return "ok";
     if (radio) {
@@ -150,9 +152,17 @@ bool rb27_modem_restart_due(int64_t sec, bool healthy, bool watchdog, bool manua
 {
     static modem27_recovery_t recovery; // owned by WAN monitor
     if (rb27_modem_busy()) return false; // Do not spend a retry during a long USSD.
-    bool allowed = !rb_trial_pending() && !rb27_safe_mode() && !rb27_mobile_blocked();
-    bool retry_apn = allowed && !manual && policy.automatic &&
-        usb_modem_retry_apn(atomic_load(&link_state)!=MOBILE_DOWN);
+    bool allowed = !rb_trial_pending() && !rb27_safe_mode() &&
+        !(manual ? rb27_mobile_blocked() : rb30_mobile_link_blocked());
+    int link=atomic_load(&link_state);
+    // A modem that never supplies DNS can leave the probe result unknown.
+    // Wait at least one full standalone probe interval before giving up.
+    static int64_t waiting;
+    if (!allowed || link!=MOBILE_WAIT) waiting=0;
+    else if (!waiting) waiting=sec+1;
+    bool tested=link!=MOBILE_WAIT || (waiting && sec+1-waiting>=90);
+    bool retry_apn = allowed && !manual && (policy.automatic || rb30_slot_apn) &&
+        !router_profile.apn[0] && tested && usb_modem_retry_apn(link==MOBILE_OK);
     bool restart = modem27_restart(&recovery, sec, healthy, allowed && watchdog,
                                    (allowed && manual) || retry_apn);
     atomic_store(&retries, recovery.attempts);
@@ -187,7 +197,15 @@ void rb27_modem_status(cJSON *out)
         }
         const char *suggested = modem28_detect(&radio), *applied = usb_modem_auto_apn();
         if (suggested) cJSON_AddStringToObject(out, "suggested", suggested);
-        if (applied) cJSON_AddStringToObject(out, "applied", applied);
+        if (applied && *applied) cJSON_AddStringToObject(out, "applied", applied);
+        cJSON_AddNumberToObject(out,"apnState",radio.apn_state);
+        if (radio.apn_manual) cJSON_AddBoolToObject(out,"slotManual",true);
+        if (radio.apn_fallback) cJSON_AddBoolToObject(out,"apnFallback",true);
+        const modem30_brand_t *mvno=modem30_mvno(&radio);
+        if (mvno) {
+            cJSON_AddStringToObject(out,"mvno",mvno->name);
+            cJSON_AddStringToObject(out,"mvnoSource",radio.spn ? "sim" : "network");
+        }
         cJSON_AddBoolToObject(out, "ec25", radio.ec25);
         if (radio.rsrp != -999) cJSON_AddNumberToObject(out, "rsrp", radio.rsrp);
         if (radio.rsrq_x2 != -999) cJSON_AddNumberToObject(out, "rsrq", radio.rsrq_x2 / 2.0);

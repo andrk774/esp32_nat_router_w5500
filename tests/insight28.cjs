@@ -95,6 +95,10 @@ async function check(browser,width) {
   s.clients[0].rx=0; s.uptime+=5;
   await refresh();
   await page.waitForSelector('.mapNode .rx:text("↓ —")');
+  s.lightMode=true;
+  await refresh();
+  await page.waitForSelector('[data-test]:disabled');
+  s.lightMode=false;
   s.roamingBlocked=true;
   await refresh();
   await page.waitForSelector('[data-switch]',{state:'hidden'});

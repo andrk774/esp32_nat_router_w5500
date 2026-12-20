@@ -47,7 +47,36 @@ async function check(browser, width, english) {
         await page.fill('[name=sagMv]', '4600');
         await page.click('.primary');
         assert.equal(await page.evaluate(() => sent[0].sagMv), 4600);
+        assert.match(await page.textContent('[data-state=co2]'), /ppm/);
+        await page.check('[name=eink]');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 1); // GPS, RTU, case
+        await page.uncheck('[name=eink]');
+        await page.check('[name=shed]');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 1); // relays
+        await page.uncheck('[name=relays]');
+        await page.check('[name=pwm]');
+        await page.check('[name=otaGuard]');
+        await page.fill('[name=sagMv]', '0');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 1);
+        await page.fill('[name=sagMv]', '4800');
+        accept = true;
+        await page.click('.primary');
+        assert.ok(await page.evaluate(() => {
+            const v=sent.pop();
+            return v.shed && v.pwm && v.otaGuard && v.co2 && v.co2Limit===1200;
+        }));
+        accept = false;
         await load('sensors');
+        await page.check('[name=leak]');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length), 1); // busy
+        await page.evaluate(() => refresh({...sample, leakBusy:false, leak:true, leakReady:true, wet:true}));
+        assert.match(await page.textContent('[data-sensor=leak]'), /Протечка|Leak/);
+        await page.click('.primary');
+        assert.ok(await page.evaluate(() => sent.pop().leak));
         assert.match(await page.textContent('[data-sensor=gps]'), /[0-9]+\.[0-9]{4}/);
         await page.check('[name=shareGps]');
         await page.click('.primary');

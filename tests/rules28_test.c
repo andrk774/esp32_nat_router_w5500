@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "../main/rb28_rules.h"
 
+atomic_bool rb30_reserving;
 static void access_policy(void)
 {
     rb28_settings_t s = {.backup_only=1,.mac_count=1,.mac={{2,1,2,3,4,5}}};

@@ -117,6 +117,77 @@ static void intermittent_outages(void)
     assert(smart_link(0, q, 70) == 0);
 }
 
+static void early_warning(void)
+{
+    link_history_t h={0};
+    for (int i=0;i<12;i++) quality_probe(&h,1,1,20);
+    assert(!quality_warning(&h));
+    quality_probe(&h,1,1,300);
+    quality_probe(&h,1,1,20);
+    quality_probe(&h,1,1,20);
+    assert(!quality_warning(&h)); // one spike
+    for (int i=0;i<5;i++) quality_probe(&h,1,1,22);
+    for (int i=0;i<3;i++) quality_probe(&h,1,1,95+i);
+    assert(quality_warning(&h)==QUALITY_DELAY);
+    quality_probe(&h,0,0,0);
+    quality_probe(&h,1,0,12);
+    assert(quality_warning(&h)==QUALITY_MISSES);
+    quality_probe(&h,0,0,0);
+    assert(!quality_warning(&h)); // already in outage
+    quality_reconnect(&h);
+    assert(!quality_warning(&h));
+}
+
+static void return_to_main(void)
+{
+    stable_link_t s={0};
+    // With Smart WAN disabled, a working TCP handshake can hide DNS failure.
+    link_history_t mobile={0};
+    link_quality_t q[2]={{.up=true,.service={.success=3}},{0}};
+    for (int i=1;i<=3;i++) {
+        quality_probe(&mobile,1,0,50);
+        q[1]=quality_read(&mobile,true);
+        assert(wait_for_main(&s,0,60,1,0,backup_service_failed(q))==(i<3));
+    }
+    q[0].service=(health_t){.failures=1};
+    assert(!backup_service_failed(q));
+    assert(wait_for_main(&s,0,3,1,0,false));
+    // Repeated manual checks cannot reduce the wall-clock requirement.
+    for (int i=0;i<400;i++) stable_sample(&s,1000000,true);
+    assert(wait_for_main(&s,2000000,3,1,0,false));
+    assert(!wait_for_main(&s,2000000,3,1,0,true)); // failed/capped backup or explicit route
+    assert(!wait_for_main(&s,2000000,3,0,1,false));
+    for (int i=1;i<13;i++) stable_sample(&s,(1+i*15)*1000000,true);
+    assert(!wait_for_main(&s,181000000,3,1,0,false));
+    assert(wait_for_main(&s,213000000,3,1,0,false)); // stale
+    stable_sample(&s,214000000,true);
+    assert(!stable_seconds(&s,214000000));
+    stable_sample(&s,229000000,true);
+    assert(stable_seconds(&s,229000000)==15);
+    stable_sample(&s,230000000,false);
+    assert(!stable_seconds(&s,230000000));
+}
+
+static void failover_time(void)
+{
+    failover_t f={0};
+    failover_observe(&f,1000,1,false,false,false);
+    assert(!f.started); // started on backup
+    failover_observe(&f,10000,0,true,false,false);
+    failover_observe(&f,30000,0,true,false,false);
+    failover_observe(&f,40000,-1,false,false,false);
+    failover_observe(&f,50000,1,false,false,false); // previous standby success is stale
+    assert(f.started==10000 && !f.ms);
+    failover_observe(&f,70100,1,false,true,false);
+    assert(f.ms==61 && !f.started);
+    failover_observe(&f,90000,0,true,false,false);
+    failover_observe(&f,95000,0,false,true,false); // main recovered
+    assert(f.ms==61 && !f.started);
+    failover_observe(&f,100000,0,true,false,false);
+    failover_observe(&f,120000,1,false,true,true); // manual switch
+    assert(f.ms==61 && !f.started);
+}
+
 static void channel_advice(void)
 {
     char ssid[33];
@@ -163,6 +234,9 @@ int main(void)
     measurements();
     smart_selection();
     intermittent_outages();
+    early_warning();
+    return_to_main();
+    failover_time();
     channel_advice();
     puts("Link quality, smart WAN and channel recommendation tests passed");
     return 0;

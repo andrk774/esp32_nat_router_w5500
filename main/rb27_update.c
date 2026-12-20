@@ -27,15 +27,18 @@
 #define META_MAX (96 * 1024)
 #define CHUNK 4096
 #define DOWNLOAD_US (300LL * 1000000)
+#define MAX_RETRIES 4
+#define POWER_MESSAGE "Проверьте питание роутера / Check router power"
 
 enum trust { BLOCKED, UNSET, PINNED };
 enum stage {
     IDLE, METADATA, DOWNLOAD, VERIFY, BACKUP, INSTALL, REBOOT,
     RELEASE_ERROR, TRANSFER_ERROR, MEMORY_ERROR, HASH_ERROR,
-    SIGNATURE_ERROR, IMAGE_ERROR, BACKUP_ERROR, INSTALL_ERROR
+    SIGNATURE_ERROR, IMAGE_ERROR, BACKUP_ERROR, INSTALL_ERROR, RETRY, POWER_ERROR
 };
 static _Atomic enum stage stage;
 static atomic_int progress;
+static atomic_uint retries;
 static atomic_bool busy;
 static _Atomic enum trust policy;
 static uint8_t public_key[RB_KEY_SIZE];
@@ -138,6 +141,7 @@ static bool image_matches(const uint8_t *bytes, size_t length, const char *tag)
 
 static enum stage install(const uint8_t *bytes, size_t size, const rb_asset_t *asset)
 {
+    if (!rb30_ota_power_ok()) return POWER_ERROR;
     stage = VERIFY;
     if (asset) {
         uint8_t digest[32];
@@ -152,34 +156,50 @@ static enum stage install(const uint8_t *bytes, size_t size, const rb_asset_t *a
     if (!image_matches(bytes, size, asset ? asset->tag : NULL)) return IMAGE_ERROR;
     const esp_partition_t *dest = esp_ota_get_next_update_partition(NULL);
     if (!dest || size > dest->size || !ota_trial_update_allowed()) return INSTALL_ERROR;
+    if (!rb30_ota_power_ok()) return POWER_ERROR;
     stage = BACKUP;
     if (recovery_backup_before_ota() != ESP_OK) return BACKUP_ERROR;
     progress = 0;
     stage = INSTALL;
     esp_ota_handle_t writer;
+    if (!rb30_ota_power_ok()) return POWER_ERROR;
     if (recovery_pending() || !ota_trial_update_allowed() ||
         esp_ota_begin(dest, OTA_WITH_SEQUENTIAL_WRITES, &writer) != ESP_OK) return INSTALL_ERROR;
     for (size_t pos = 0; pos < size; pos += CHUNK) {
         size_t n = size - pos > CHUNK ? CHUNK : size - pos;
+        if (!rb30_ota_power_ok()) {
+            esp_ota_abort(writer);
+            return POWER_ERROR;
+        }
         if (esp_ota_write(writer, bytes + pos, n) != ESP_OK) {
             esp_ota_abort(writer);
             return INSTALL_ERROR;
         }
         progress = (pos + n) * 100 / size;
     }
-    if (esp_ota_end(writer) != ESP_OK || recovery_pending() || !ota_trial_update_allowed() ||
-        esp_ota_set_boot_partition(dest) != ESP_OK) return INSTALL_ERROR;
+    if (!rb30_ota_power_ok()) {
+        esp_ota_abort(writer);
+        return POWER_ERROR;
+    }
+    if (esp_ota_end(writer) != ESP_OK || recovery_pending() || !ota_trial_update_allowed()) return INSTALL_ERROR;
+    if (!rb30_ota_power_ok()) return POWER_ERROR;
+    if (esp_ota_set_boot_partition(dest) != ESP_OK) return INSTALL_ERROR;
     return REBOOT;
 }
 
 // HTTP actions run serially. Keep the lock until reboot after success, so
 // settings edits cannot race the pre-update backup or a selected image.
-static bool start(void)
+static enum stage start(void)
 {
-    if (busy || recovery_pending() || !ota_trial_update_allowed() || !key_matches()) return false;
+    if (busy || recovery_pending() || !ota_trial_update_allowed() || !key_matches()) return INSTALL_ERROR;
     progress = 0;
+    retries = 0;
+    if (!rb30_ota_power_ok()) {
+        stage = POWER_ERROR;
+        return POWER_ERROR;
+    }
     busy = true;
-    return true;
+    return IDLE;
 }
 
 static void finish(enum stage result)
@@ -193,25 +213,36 @@ esp_err_t rb27_update_upload(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/json");
     size_t size = req->content_len;
-    if (!size || size > RB_IMAGE_MAX + (policy == PINNED ? RB_TRAILER_MAX : 0) || !start())
+    bool valid_size = size && size <= RB_IMAGE_MAX + (policy == PINNED ? RB_TRAILER_MAX : 0);
+    enum stage result = valid_size ? start() : INSTALL_ERROR;
+    if (result == POWER_ERROR)
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"" POWER_MESSAGE "\"}");
+    if (result != IDLE)
         return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"OTA unavailable or invalid file size\"}");
     uint8_t *bytes = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    enum stage result = MEMORY_ERROR;
+    result = MEMORY_ERROR;
     if (bytes) {
         stage = DOWNLOAD;
         size_t pos = 0;
         int64_t deadline = esp_timer_get_time() + DOWNLOAD_US;
+        result = TRANSFER_ERROR;
         while (pos < size && esp_timer_get_time() < deadline) {
+            if (!rb30_ota_power_ok()) {
+                result = POWER_ERROR;
+                break;
+            }
             int n = httpd_req_recv(req, (char *)bytes + pos, size - pos > CHUNK ? CHUNK : size - pos);
             if (n <= 0) break;
             pos += n;
         }
-        result = pos == size ? install(bytes, size, NULL) : TRANSFER_ERROR;
+        if (pos == size) result = install(bytes, size, NULL);
         free(bytes);
     }
     finish(result);
     if (result == REBOOT)
         return httpd_resp_sendstr(req, "{\"ok\":true,\"msg\":\"Firmware updated. Rebooting...\"}");
+    if (result == POWER_ERROR)
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"" POWER_MESSAGE "\"}");
     if (result == SIGNATURE_ERROR && policy == UNSET)
         return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"Pin a public key before uploading signed firmware\"}");
     if (result == SIGNATURE_ERROR)
@@ -223,60 +254,141 @@ esp_err_t rb27_update_upload(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"Upload, validation or install failed. Check target and version\"}");
 }
 
-// Follow at most one redirect, from a verified repository asset URL to a
-// verified GitHub asset CDN. Metadata has no redirects. Never log signed URLs.
-static esp_err_t capture_location(esp_http_client_event_t *event)
+typedef struct {
+    char *location;
+    char range[48];
+    bool invalid;
+} headers_t;
+
+// Only the original asset URL may redirect. Never log CDN URLs. Require a
+// single, unambiguous Content-Range before appending to the staged prefix.
+static esp_err_t capture_headers(esp_http_client_event_t *event)
 {
-    if (event->event_id == HTTP_EVENT_ON_HEADER && event->user_data &&
-        !strcasecmp(event->header_key, "Location") && rb_asset_redirect(event->header_value))
-        strcpy(event->user_data, event->header_value);
+    if (event->event_id != HTTP_EVENT_ON_HEADER) return ESP_OK;
+    headers_t *headers = event->user_data;
+    const char *key = event->header_key, *value = event->header_value;
+    if (!strcasecmp(key, "Location") && headers->location) {
+        if (*headers->location || !rb_asset_redirect(value)) headers->invalid = true;
+        else strcpy(headers->location, value);
+    } else if (!strcasecmp(key, "Content-Range")) {
+        if (*headers->range || !*value || strlen(value) >= sizeof(headers->range)) headers->invalid = true;
+        else strcpy(headers->range, value);
+    } else if (!strcasecmp(key, "Content-Encoding") && strcasecmp(value, "identity")) {
+        headers->invalid = true;
+    }
     return ESP_OK;
 }
 
-static size_t fetch(const char *url, uint8_t *bytes, size_t cap, bool asset)
+typedef struct {
+    uint8_t *bytes;
+    size_t cap, used;
+    int64_t deadline;
+    bool asset;
+} transfer_t;
+enum response { COMPLETE, INTERRUPTED, REJECTED, LOW_POWER };
+
+static enum response read_body(esp_http_client_handle_t client, const headers_t *headers,
+                               int code, int64_t length, transfer_t *t)
 {
-    char *location = asset ? malloc(RB_URL_MAX) : NULL;
+    size_t start = t->used;
+    if (start) {
+        char expected[48];
+        snprintf(expected, sizeof(expected), "bytes %zu-%zu/%zu", start, t->cap - 1, t->cap);
+        if (code != 206 || strcmp(headers->range, expected) ||
+            length != (int64_t)(t->cap - start)) return REJECTED;
+    } else if (code != 200 || *headers->range || length > (int64_t)t->cap ||
+               (t->asset && length && length != (int64_t)t->cap)) {
+        return REJECTED;
+    }
+
+    stage = t->asset ? DOWNLOAD : METADATA;
+    size_t end = length ? start + (size_t)length : t->cap;
+    while (t->used < end) {
+        if (!rb30_ota_power_ok()) return LOW_POWER;
+        if (esp_timer_get_time() >= t->deadline || !rb27_outbound_allowed()) return INTERRUPTED;
+        size_t left = end - t->used;
+        int n = esp_http_client_read(client, (char *)t->bytes + t->used, left > CHUNK ? CHUNK : left);
+        if (n <= 0) break;
+        t->used += n;
+        if (t->asset) progress = t->used * 100 / t->cap;
+    }
+    if (!rb30_ota_power_ok()) return LOW_POWER;
+    if (t->used != end && (length || t->asset)) return INTERRUPTED;
+    // Chunked bodies may still have a final chunk header at the size limit.
+    char extra;
+    if (!length && t->used == end && esp_http_client_read(client, &extra, 1) != 0) return REJECTED;
+    if (headers->invalid || esp_timer_get_time() >= t->deadline) return REJECTED;
+    if (!esp_http_client_is_complete_data_received(client))
+        return t->used == t->cap ? REJECTED : INTERRUPTED;
+    return COMPLETE;
+}
+
+static enum response fetch_once(const char *url, char *location, transfer_t *t)
+{
     if (location) *location = 0;
-    size_t used = 0;
-    bool ok = false;
-    int64_t deadline = esp_timer_get_time() + DOWNLOAD_US;
-    for (int attempt = 0; attempt <= 1 && rb27_outbound_allowed(); ++attempt) {
+    for (int hop = 0; hop <= 1; ++hop) {
+        if (!rb30_ota_power_ok()) return LOW_POWER;
+        if (esp_timer_get_time() >= t->deadline || !rb27_outbound_allowed()) return INTERRUPTED;
+        headers_t headers = {.location = hop ? NULL : location};
         esp_http_client_config_t config = {
-            .url = attempt ? location : url, .user_agent = "RouterBox-S3",
+            .url = hop ? location : url, .user_agent = "RouterBox-S3",
             .timeout_ms = 15000, .buffer_size_tx = RB_URL_MAX + 256,
             .buffer_size = CHUNK, .disable_auto_redirect = true,
             .crt_bundle_attach = esp_crt_bundle_attach,
-            .event_handler = capture_location, .user_data = attempt ? NULL : location
+            .event_handler = capture_headers, .user_data = &headers
         };
         esp_http_client_handle_t client = esp_http_client_init(&config);
-        if (!client) break;
+        if (!client) return REJECTED;
+        if (t->used) {
+            char range[24];
+            snprintf(range, sizeof(range), "bytes=%zu-", t->used);
+            if (esp_http_client_set_header(client, "Range", range) != ESP_OK) {
+                esp_http_client_cleanup(client);
+                return REJECTED;
+            }
+        }
         int64_t len = esp_http_client_open(client, 0) == ESP_OK ? esp_http_client_fetch_headers(client) : -1;
         int code = esp_http_client_get_status_code(client);
-        if (attempt == 0 && location && *location && len >= 0 &&
-            (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
+        enum response result;
+        if (len < 0 || code == 408 || (code >= 500 && code < 600)) result = INTERRUPTED;
+        else if (headers.invalid) result = REJECTED;
+        else if (!hop && location && *location && !*headers.range &&
+                 (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
             esp_http_client_cleanup(client);
             continue;
-        }
-        if (code == 200 && len >= 0 && len <= (int64_t)cap && (!asset || !len || len == (int64_t)cap)) {
-            while (used < cap && esp_timer_get_time() < deadline && rb27_outbound_allowed()) {
-                int n = esp_http_client_read(client, (char *)bytes + used, cap - used > CHUNK ? CHUNK : cap - used);
-                if (n <= 0) break;
-                used += n;
-                if (asset) progress = used * 100 / cap;
-                if (len && used == len) break;
-            }
-            // A chunked payload exactly at the limit may still have a final
-            // chunk header pending. Reject any extra byte, partial or timeout.
-            char extra;
-            ok = (!len || used == len) && (!asset || used == cap) &&
-                 (len || used != cap || esp_http_client_read(client, &extra, 1) == 0) &&
-                 esp_http_client_is_complete_data_received(client);
-        }
+        } else result = read_body(client, &headers, code, len, t);
         esp_http_client_cleanup(client);
-        break;
+        return result;
+    }
+    return REJECTED;
+}
+
+// One shared time and retry budget for metadata and image. Always start a
+// retry at GitHub's canonical URL so a stale CDN redirect cannot be reused.
+static enum stage fetch(const char *url, transfer_t *t)
+{
+    char *location = t->asset ? malloc(RB_URL_MAX) : NULL;
+    if (t->asset && !location) return MEMORY_ERROR;
+    enum response result;
+    for (;;) {
+        result = fetch_once(url, location, t);
+        if (result != INTERRUPTED || retries >= MAX_RETRIES || esp_timer_get_time() >= t->deadline) break;
+        if (!t->asset) t->used = 0;
+        stage = RETRY;
+        unsigned seconds = 1u << ++retries;
+        while (seconds-- && esp_timer_get_time() < t->deadline) {
+            if (!rb30_ota_power_ok()) {
+                result = LOW_POWER;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+        if (result == LOW_POWER) break;
     }
     free(location);
-    return ok ? used : 0;
+    if (result == LOW_POWER) return POWER_ERROR;
+    if (result != COMPLETE) return t->asset ? TRANSFER_ERROR : RELEASE_ERROR;
+    return IDLE;
 }
 
 typedef struct { char tag[32]; bool stable; } request_t;
@@ -289,7 +401,16 @@ static enum stage download(const request_t *request)
     else strcpy(url, RB_API "/latest");
     char *json = heap_caps_malloc(META_MAX + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!json) return MEMORY_ERROR;
-    size_t n = fetch(url, (uint8_t *)json, META_MAX, false);
+    transfer_t meta_transfer = {
+        .bytes = (uint8_t *)json, .cap = META_MAX,
+        .deadline = esp_timer_get_time() + DOWNLOAD_US
+    };
+    enum stage result = fetch(url, &meta_transfer);
+    if (result != IDLE) {
+        free(json);
+        return result;
+    }
+    size_t n = meta_transfer.used;
     json[n] = 0;
     cJSON *meta = n && !memchr(json, 0, n) ? cJSON_ParseWithOpts(json, NULL, true) : NULL;
     free(json);
@@ -303,8 +424,13 @@ static enum stage download(const request_t *request)
     uint8_t *bytes = heap_caps_malloc(asset.length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!bytes) return MEMORY_ERROR;
     stage = DOWNLOAD;
-    size_t size = fetch(asset.url, bytes, asset.length, true);
-    enum stage result = size == asset.length ? install(bytes, size, &asset) : TRANSFER_ERROR;
+    transfer_t image_transfer = {
+        .bytes = bytes, .cap = asset.length, .asset = true,
+        .deadline = meta_transfer.deadline
+    };
+    result = fetch(asset.url, &image_transfer);
+    if (result == IDLE)
+        result = image_transfer.used == asset.length ? install(bytes, asset.length, &asset) : TRANSFER_ERROR;
     free(bytes);
     return result;
 }
@@ -322,11 +448,13 @@ void rb27_update_status(cJSON *out)
     static const char *const names[] = {
         "idle", "metadata", "download", "verify", "backup", "install", "reboot",
         "releaseError", "transferError", "memoryError", "hashError",
-        "signatureError", "imageError", "backupError", "installError"
+        "signatureError", "imageError", "backupError", "installError", "retry", "powerError"
     };
     cJSON_AddStringToObject(out, "stage", names[stage]);
     cJSON_AddStringToObject(out, "version", esp_app_get_description()->version);
     cJSON_AddNumberToObject(out, "progress", progress);
+    cJSON_AddNumberToObject(out, "retries", retries);
+    cJSON_AddBoolToObject(out, "powerOk", rb30_ota_power_ok());
     cJSON_AddBoolToObject(out, "busy", busy);
     cJSON_AddBoolToObject(out, "backup", recovery_has_ota_backup());
     cJSON_AddStringToObject(out, "policy", policy == PINNED ? "signed" : policy == UNSET ? "open" : "blocked");
@@ -377,7 +505,12 @@ esp_err_t rb27_update_action(const char *op, const cJSON *in, cJSON *out)
         cJSON_AddStringToObject(out, "error", "Time synchronization required");
         return ESP_ERR_INVALID_STATE;
     }
-    if (!rb27_outbound_allowed() || !start()) return ESP_ERR_INVALID_STATE;
+    if (!rb27_outbound_allowed()) return ESP_ERR_INVALID_STATE;
+    enum stage result = start();
+    if (result != IDLE) {
+        if (out && result == POWER_ERROR) cJSON_AddStringToObject(out, "error", POWER_MESSAGE);
+        return ESP_ERR_INVALID_STATE;
+    }
     request_t *copy=malloc(sizeof(*copy));
     if (copy) {
         strcpy(copy->tag,tag); // rb_new_tag limits length to 29

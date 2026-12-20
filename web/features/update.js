@@ -2,11 +2,15 @@ RB.add('update','Обновление прошивки','Firmware update',(box,{
   box.innerHTML =
     '<div class="row wrapline"><b data-version></b><span data-stage role="status"></span></div>'+
     '<small data-policy></small><small data-fingerprint style="overflow-wrap:anywhere"></small>'+
-    '<label>'+tr('Тег релиза GitHub, например v2.8.0-rc2','GitHub release tag, e.g. v2.8.0-rc2')+
+    '<label>'+tr('Тег релиза GitHub, например v3.0.0-rc2','GitHub release tag, e.g. v3.0.0-rc2')+
     '<input name="tag" autocomplete="off" autocapitalize="off" maxlength="29" spellcheck="false" placeholder="'+
     tr('Последний стабильный релиз','Latest stable release')+'"></label>'+
     '<small>'+tr('Источник — andrk774/esp32_nat_router_w5500. Роутер проверит SHA-256, сохранит настройки и перезапустится. Не отключайте питание.',
     'Source is andrk774/esp32_nat_router_w5500. The router will verify SHA-256, back up settings and reboot. Keep power connected.')+'</small>'+
+    '<small>'+tr('При обрыве связи роутер попробует докачать файл с GitHub до 4 раз. После перезапуска начните заново.',
+    'If disconnected, the router will try to resume from GitHub up to 4 times. Start again after a restart.')+'</small>'+
+    '<small data-ota-power role="status" hidden>'+tr('Обновления приостановлены. Проверьте питание и датчики, затем дождитесь стабильных показаний.',
+    'Updates paused. Check power and sensors, then wait for stable readings.')+'</small>'+
     '<button type="button" class="btn primary" data-install>'+tr('Установить с GitHub','Install from GitHub')+'</button>'+
     '<small data-copy></small><button type="button" class="btn soft" data-restore>'+tr('Восстановить настройки до OTA','Restore pre-OTA settings')+'</button>'+
     '<details><summary>'+tr('Включить проверку подписи','Require digital signatures')+'</summary><div class="stack">'+
@@ -19,6 +23,8 @@ RB.add('update','Обновление прошивки','Firmware update',(box,{
   const messages = {
     idle:tr('Ожидание','Idle'),metadata:tr('Проверка релиза…','Checking release…'),
     download:tr('Загрузка','Downloading'),verify:tr('Проверка файла…','Verifying image…'),
+    retry:tr('Повтор подключения','Connection retry'),
+    powerError:tr('Обновление отменено из-за питания','Update canceled due to power conditions'),
     backup:tr('Сохранение настроек…','Backing up settings…'),install:tr('Установка','Installing'),
     reboot:tr('Перезагрузка…','Rebooting…'),
     releaseError:tr('Нет подходящего нового релиза. Проверьте тег, подключение, подпись и наличие SHA-256.',
@@ -61,8 +67,10 @@ RB.add('update','Обновление прошивки','Firmware update',(box,{
     state = data;
     const open = data.policy === 'open', pinned = data.policy === 'signed';
     el('[data-version]').textContent = data.version || '—';
-    const pct = ['download','install'].includes(data.stage) ? ' '+(data.progress || 0)+'%' : '';
-    el('[data-stage]').textContent = (messages[data.stage] || messages.idle)+pct;
+    const pct = ['download','retry','install'].includes(data.stage) ? ' '+(data.progress || 0)+'%' : '';
+    const retry = data.stage === 'retry' ? ' '+(data.retries || 1)+'/4 ·' : '';
+    el('[data-stage]').textContent = (messages[data.stage] || messages.idle)+retry+pct;
+    el('[data-ota-power]').hidden = data.powerOk !== false;
     el('[data-policy]').textContent = pinned ?
       tr('Требуется подпись P-256 для всех OTA. Отпечаток ключа SHA-256','P-256 signatures required for all OTA. Key fingerprint (SHA-256)') :
       open ? tr('Ключ не задан. Проверка подписи выключена.','No key enrolled. Signature verification is off.') :
@@ -73,8 +81,8 @@ RB.add('update','Обновление прошивки','Firmware update',(box,{
     el('[data-copy]').textContent = data.backup ?
       tr('На роутере есть копия настроек до OTA.','A pre-OTA settings backup is stored on the router.') :
       tr('Копии до OTA пока нет.','No pre-OTA backup yet.');
-    el('[data-install]').disabled = demo || data.busy || !(open || pinned);
+    el('[data-install]').disabled = demo || data.busy || data.powerOk === false || !(open || pinned);
     el('[data-restore]').disabled = demo || data.busy || !data.backup;
     el('[data-enroll]').disabled = demo || data.busy || !open;
   };
-},{version:'2.8.0-rc1',policy:'open',stage:'idle',backup:false});
+},{version:'3.0.0-rc1',policy:'open',stage:'idle',powerOk:true,retries:0,backup:false});

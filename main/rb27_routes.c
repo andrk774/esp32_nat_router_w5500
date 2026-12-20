@@ -1,6 +1,7 @@
 #include "sdkconfig.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include <ctype.h>
+#include <stddef.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,8 @@ typedef struct {
     uint8_t version, active, preferred, automatic, count;
     uint8_t mac[CLIENTS][6];
     network_t network[NETWORKS];
+    // Keep the complete version 1 prefix. Index 0 is the WAN settings SSID.
+    uint8_t bssid[NETWORKS+1][6];
 } routes_t;
 typedef struct {
     uint8_t version;
@@ -46,7 +49,7 @@ typedef struct {
     wg_awg_config_t awg;
 } tunnel_t;
 
-static routes_t routes={.version=1};
+static routes_t routes={.version=2};
 static char names[VPNS][33];
 static tunnel_t tunnel;
 static vpn_record_t *active_file;
@@ -82,8 +85,12 @@ static bool parse_mac(const char *s, uint8_t mac[6])
 
 static bool valid(const routes_t *r)
 {
-    if (r->version!=1 || r->active>VPNS || r->count>CLIENTS ||
+    if (r->version!=2 || r->active>VPNS || r->count>CLIENTS ||
         r->preferred>NETWORKS || r->automatic>1 || (!r->preferred && r->automatic)) return false;
+    for (int i=0;i<=NETWORKS;i++) {
+        if (!memcmp(r->bssid[i],"\0\0\0\0\0\0",6)) continue;
+        if (!unicast(r->bssid[i]) || (i && !r->network[i-1].ssid[0])) return false;
+    }
     for (int i=0;i<r->count;++i) {
         if (!unicast(r->mac[i])) return false;
         for (int j=0;j<i;++j)
@@ -267,8 +274,13 @@ void rb27_routes_load(void)
     pause_next=0;
     if (rb27_safe_mode()) return;
     original_enabled=vpn_enabled!=0;
-    if (!rb27_load_record(ROUTES_KEY,&routes,sizeof(routes)) || !valid(&routes))
-        routes=(routes_t){.version=1};
+    if (!rb27_load_record(ROUTES_KEY,&routes,sizeof(routes))) {
+        routes=(routes_t){0};
+        if (rb27_load_record(ROUTES_KEY,&routes,offsetof(routes_t,bssid)) && routes.version==1)
+            routes.version=2;
+        else routes=(routes_t){.version=2};
+    }
+    if (!valid(&routes)) routes=(routes_t){.version=2};
     for (unsigned i=0;i<VPNS;++i) {
         vpn_record_t *r=malloc(sizeof(*r));
         if (!r) continue;
@@ -340,6 +352,14 @@ static unsigned next_network(unsigned previous)
     return 0;
 }
 
+static void pin_network(wifi_config_t *cfg,unsigned slot)
+{
+    memcpy(cfg->sta.bssid,routes.bssid[slot],6);
+    cfg->sta.bssid_set=unicast(cfg->sta.bssid);
+}
+
+void rb30_pin_original(wifi_config_t *cfg) { pin_network(cfg,0); }
+
 // Called only by the existing WAN monitor, every ten seconds outside surveys.
 // Each esp_wifi_connect performs a directed scan of one known SSID. Stay on a
 // working association even when Internet probes fail behind a hotel portal.
@@ -369,6 +389,7 @@ void rb27_routes_reconnect(wifi_ap_record_t *connected)
     const network_t *n=&routes.network[slot-1];
     wifi_config_t cfg={0};
     copy_wifi_ssid(cfg.sta.ssid,n->ssid);
+    pin_network(&cfg,slot);
     if (!n->open) {
         memcpy(cfg.sta.password,n->password,strlen(n->password));
         cfg.sta.threshold.authmode=WIFI_AUTH_WPA2_PSK;
@@ -434,6 +455,14 @@ struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,const ip4_addr_t *
     return __real_ip4_route_src_hook(src,dest);
 }
 
+static void add_pin(cJSON *out,const char *key,const uint8_t *m)
+{
+    if (!unicast(m)) return;
+    char mac[18];
+    snprintf(mac,sizeof(mac),"%02X:%02X:%02X:%02X:%02X:%02X",m[0],m[1],m[2],m[3],m[4],m[5]);
+    cJSON_AddStringToObject(out,key,mac);
+}
+
 void rb27_routes_status(cJSON *out)
 {
     cJSON_AddNumberToObject(out,"active",routes.active);
@@ -446,6 +475,10 @@ void rb27_routes_status(cJSON *out)
     cJSON_AddNumberToObject(out,"preferred",routes.preferred);
     cJSON_AddNumberToObject(out,"attempting",atomic_load(&attempting));
     cJSON_AddBoolToObject(out,"automatic",routes.automatic);
+    add_pin(out,"bssid",routes.bssid[0]);
+    wifi_ap_record_t ap={0};
+    if (router_wifi_primary() && esp_wifi_sta_get_ap_info(&ap)==ESP_OK)
+        add_pin(out,"connectedBssid",ap.bssid);
     cJSON *clients=cJSON_AddArrayToObject(out,"clients");
     cJSON *vpns=cJSON_AddArrayToObject(out,"vpns");
     cJSON *networks=cJSON_AddArrayToObject(out,"networks");
@@ -464,6 +497,7 @@ void rb27_routes_status(cJSON *out)
         cJSON_AddItemToArray(networks,n);
         cJSON_AddStringToObject(n,"ssid",routes.network[i].ssid);
         cJSON_AddBoolToObject(n,"open",routes.network[i].open);
+        add_pin(n,"bssid",routes.bssid[i+1]);
     }
 }
 
@@ -504,6 +538,17 @@ done:
     return err;
 }
 
+static bool read_pin(const cJSON *in,uint8_t mac[6])
+{
+    const cJSON *field=cJSON_GetObjectItemCaseSensitive(in,"bssid");
+    if (!field) return true;
+    const char *s=cJSON_GetStringValue(field);
+    if (!s) return false;
+    if (*s) return parse_mac(s,mac);
+    memset(mac,0,6);
+    return true;
+}
+
 esp_err_t rb27_routes_action(const char *op, const cJSON *in, cJSON *out)
 {
     int slot=slot_number(in);
@@ -527,21 +572,31 @@ esp_err_t rb27_routes_action(const char *op, const cJSON *in, cJSON *out)
     } else if (!strcmp(op,"wifiSelect")) {
         const cJSON *automatic=cJSON_GetObjectItemCaseSensitive(in,"automatic");
         if (slot>NETWORKS || !cJSON_IsBool(automatic)) return ESP_ERR_INVALID_ARG;
+        if (!slot && !read_pin(in,next.bssid[0])) return ESP_ERR_INVALID_ARG;
         next.preferred=slot;
         next.automatic=cJSON_IsTrue(automatic);
     } else if (!strcmp(op,"wifiSave") || !strcmp(op,"wifiRemove")) {
         if (!slot || slot>NETWORKS) return ESP_ERR_INVALID_ARG;
         network_t *n=&next.network[slot-1];
         *n=(network_t){0};
+        memset(next.bssid[slot],0,6);
         if (!strcmp(op,"wifiSave")) {
             const cJSON *open=cJSON_GetObjectItemCaseSensitive(in,"open");
             if (!cJSON_IsBool(open) || !copy_field(in,"ssid",n->ssid,sizeof(n->ssid)) ||
                 !n->ssid[0] || !copy_field(in,"password",n->password,sizeof(n->password)))
                 return ESP_ERR_INVALID_ARG;
             n->open=cJSON_IsTrue(open);
+            if (!strcmp(n->ssid,routes.network[slot-1].ssid))
+                memcpy(next.bssid[slot],routes.bssid[slot],6);
+            if (!read_pin(in,next.bssid[slot])) return ESP_ERR_INVALID_ARG;
         }
     } else return ESP_ERR_INVALID_ARG;
     if (!valid(&next)) return ESP_ERR_INVALID_ARG;
-    return rb27_save_record(ROUTES_KEY,&next,sizeof(next));
+    // Remain readable by 2.9 until a pin is actually requested. Clearing
+    // the final pin restores the old layout on the same atomic NVS write.
+    for (unsigned i=0;i<=NETWORKS;i++)
+        if (unicast(next.bssid[i])) return rb27_save_record(ROUTES_KEY,&next,sizeof(next));
+    next.version=1;
+    return rb27_save_record(ROUTES_KEY,&next,offsetof(routes_t,bssid));
 }
 #endif

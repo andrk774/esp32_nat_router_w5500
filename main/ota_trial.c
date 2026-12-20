@@ -13,6 +13,9 @@
 #include "freertos/task.h"
 #include "hal/wdt_hal.h"
 #include "wifi_config.h"
+#if CONFIG_ROUTER_UNIVERSAL
+#include "rb27.h"
+#endif
 
 #define TRIAL_TIMEOUT_S 90
 #define SETTLE_MS 15000
@@ -85,6 +88,13 @@ static void stop_watchdog(void)
     wdt_hal_write_protect_enable(&wdt);
 }
 
+static void keep_recovery_session(void)
+{
+    stop_watchdog();
+    state = NO_FALLBACK;
+    ESP_LOGE(TAG, "No bootable fallback. Keeping this session open for recovery");
+}
+
 static void reject_trial(void)
 {
     state = ROLLING_BACK;
@@ -92,9 +102,7 @@ static void reject_trial(void)
     // IDF verifies the fallback image before invalidating the running slot.
     esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
     if (err == ESP_ERR_OTA_ROLLBACK_FAILED) {
-        stop_watchdog();
-        state = NO_FALLBACK;
-        ESP_LOGE(TAG, "No bootable fallback. Keeping this session open for recovery");
+        keep_recovery_session();
         return;
     }
     // If writing otadata failed, leave the decision to the bootloader.
@@ -157,6 +165,12 @@ void ota_trial_ready(bool healthy)
     if (state != PENDING) return;
     if (healthy) {
         vTaskDelay(pdMS_TO_TICKS(SETTLE_MS));
+#if CONFIG_ROUTER_UNIVERSAL
+        // The power monitor starts with local services. Give it a bounded
+        // settling period within the 90 s trial watchdog.
+        for (unsigned i = 0; i < 10 && !rb30_ota_power_ok(); ++i)
+            vTaskDelay(pdMS_TO_TICKS(1000));
+#endif
         healthy = lan_healthy();
     }
     // IDF marks the selected slot, which must still be this trial image.
@@ -165,6 +179,19 @@ void ota_trial_ready(bool healthy)
         ESP_LOGE(TAG, "OTA metadata changed during validation, restarting");
         esp_restart();
     }
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!rb30_ota_power_ok()) {
+        // Validate the fallback without writing otadata. Leave PENDING_VERIFY
+        // intact so only the bootloader records the rollback on restart.
+        if (!esp_ota_check_rollback_is_possible()) {
+            keep_recovery_session();
+            return;
+        }
+        state = ROLLING_BACK;
+        ESP_LOGE(TAG, "Unsafe power during OTA trial, restarting for rollback");
+        esp_restart();
+    }
+#endif
     if (!healthy) {
         reject_trial();
         return;

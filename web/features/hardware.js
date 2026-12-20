@@ -16,11 +16,19 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     ['rgb',tr('События RGB · WS2812','RGB events · WS2812'),tr('Штатный пиксель, обычно GPIO21. Чёрный гасит подсветку. Для нагрева действует порог вентилятора.','Status pixel, normally GPIO21. Black turns it off. Heat uses the fan threshold.')],
     ['relays',tr('Два внешних реле','Two external relays'),tr('GPIO39 и 41. Отсоедините кнопки. Активный высокий уровень. Нужны драйверы с подтяжкой к GND. Только безопасная низковольтная нагрузка.','GPIO39 and 41. Disconnect buttons. Active high. Use drivers with pull-downs to GND. Safe low-voltage loads only.')]
   ];
+  const additions=[
+    ['eink','E-Ink · SSD1681 · 200 × 200',tr('Waveshare 1,54″ V2, чёрно-белый. SCK 15 · MOSI 38 · DC 47 · CS 48 · RST 16 · BUSY 42. Снимок раз в 3 мин.','Waveshare 1.54″ V2 black and white. SCK 15 · MOSI 38 · DC 47 · CS 48 · RST 16 · BUSY 42. Snapshot every 3 min.')],
+    ['co2','CO₂ · SCD40 / SCD41',tr('SDA 17 · SCL 18 · 0x62. Снятие предупреждения на 100 ppm ниже порога.','SDA 17 · SCL 18 · 0x62. Alarm clears 100 ppm below threshold.')],
+    ['pwm',tr('ШИМ вентилятора · 25 кГц','Fan PWM · 25 kHz'),tr('Для охлаждения по BME280. Драйвер ШИМ на 3,3 В. От 40 % на пороге до 100 % при нагреве ещё на 10 °C.','Requires BME280 fan control and a 3.3 V PWM driver. From 40% at the threshold to 100% at 10 °C above it.')],
+    ['shed',tr('Отключать нагрузку при низком заряде','Shed load on low battery'),tr('GPIO41 · EN отдельного ключа с подтяжкой к GND. ИБП или MAX17048. При потере данных выход выключается. Автозапуск через 10 с после восстановления.','GPIO41 · separate switch EN with pull-down. UPS or MAX17048. Turns off if readings fail. Restarts automatically after 10 s of healthy readings.')],
+    ['otaGuard',tr('Контроль питания при OTA','OTA power check'),tr('Нужны 5 с стабильных показаний всех включённых источников. ИБП от сети, заряд выше порога, для INA задайте порог просадки. В Mini и безопасном режиме обновление будет заблокировано.','Requires 5 s of stable readings from all enabled sources. UPS on mains, charge above threshold and a voltage limit for INA. Blocks updates in Mini and safe mode.')]
+  ];
   const events=[tr('В сети','Online'),tr('Нет интернета','Offline'),tr('Трафик','Traffic'),
     tr('От ИБП','On UPS'),tr('Низкий заряд','Low battery'),tr('Нагрев','Heat')];
   const options={
     ina:['shunt',tr('Шунт, мОм (R010 = 10)','Shunt, mΩ (R010 = 10)'),1,100],
     gauge:['lowPct',tr('Предупреждать при заряде, %','Low charge alert, %'),5,50],
+    co2:['co2Limit',tr('Порог CO₂, ppm','CO₂ alert, ppm'),600,5000],
     tf:['retention',tr('Хранить дней, 0 без очистки','Days to keep, 0 disables cleanup'),0,31],
     fan:['fanC',tr('Порог вентилятора и RGB, °C','Fan and RGB threshold, °C'),15,80]
   };
@@ -50,19 +58,22 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     group(true,[19,20,43,44],['USB D−','USB D+','TX0','RX0']);
     group(true,p.eth||[],['W5500 MISO','W5500 MOSI','W5500 SCK','W5500 CS','W5500 INT','W5500 RST']);
     group(true,[p.led,p.pixel,p.ant,p.antEn],['LED','WS2812','ANT','ANT EN']);
-    const i2c=['rtc','ina','bme','gauge'].filter(key=>field(key)?.checked).map(key=>key==='ina'?
-      field('ina219')?.checked?'INA219':'INA226':({rtc:'DS3231',bme:'BME280',gauge:'MAX17048'})[key]);
+    const i2c=['rtc','ina','bme','gauge','co2'].filter(key=>field(key)?.checked).map(key=>key==='ina'?
+      field('ina219')?.checked?'INA219':'INA226':({rtc:'DS3231',bme:'BME280',gauge:'MAX17048',co2:'SCD4x'})[key]);
     if(p.sda===17&&p.scl===18)i2c.push('OLED');
     else group(true,[p.sda,p.scl],['OLED SDA','OLED SCL']);
     if(i2c.length)group(true,[17,18],['SDA','SCL'].map(line=>line+' · '+i2c.join(', ')));
     const on=key=>field(key)?.checked;
     group(on('tf'),[4,5,6,7],['TF CS','TF MISO','TF MOSI','TF SCK']);
     group(on('tft'),[15,38,47,48],['TFT SCK','TFT MOSI','TFT DC','TFT CS']);
+    group(on('eink'),[15,38,47,48,16,42],['SCK','MOSI','DC','CS','RST','BUSY'].map(s=>'E-Ink '+s));
     group(on('ups'),[1,2],['UPS BAT','UPS LOW']);
     group(on('buttons'),[39,41,42],['WAN','VPN',tr('Модем','Modem')].map(s=>tr('Кнопка ','Button ')+s));
     group(on('relays'),[39,41],[tr('Реле 1','Relay 1'),tr('Реле 2','Relay 2')]);
     if(on('power'))pin(16,tr('Питание модема','Modem power'));
-    if(on('fan'))pin(40,tr('Вентилятор','Fan'));
+    if(on('fan'))pin(40,tr('Вентилятор','Fan')+(on('pwm')?' PWM':''));
+    if(on('shed'))pin(41,tr('Ключ нагрузки','Load switch'));
+    if(p.leak)pin(39,tr('Датчик протечки','Leak sensor'));
     if(p.gps)pin(15,'GPS RX');
     if(p.contact)pin(42,tr('Контакт корпуса','Case contact'));
     group(p.rtu,[38,47,48],['RS-485 TX','RS-485 RX','RS-485 DE']);
@@ -88,6 +99,7 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
   function build(data){
     extended=Number.isFinite(data.fanC);
     modules=extended?[...legacy,...extra]:legacy;
+    if(Number.isFinite(data.co2Limit))modules.push(...additions);
     box.innerHTML=`
       <small>${tr('Только для Waveshare S3-ETH без камеры и внешнего JTAG. Перед монтажом обесточьте плату. Только логика 3,3 В.','For Waveshare S3-ETH without a camera or external JTAG. Disconnect power before wiring. Use 3.3 V logic only.')}</small>
       <strong role="status"></strong><small data-profile></small>
@@ -178,14 +190,20 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     }
     if(v.relays&&v.buttons)return alert(tr('Реле и кнопки занимают одни и те же GPIO. Выберите один вариант.','Relays and buttons share pins. Choose one.'));
     if(v.fan&&!v.bme)return alert(tr('Включите BME280 для вентилятора.','Enable BME280 for fan control.'));
+    if(v.pwm&&!v.fan)return alert(tr('Включите охлаждение по BME280 для ШИМ.','Enable BME280 fan control for PWM.'));
+    if(v.shed&&!v.ups&&!v.gauge)return alert(tr('Включите ИБП или MAX17048 для контроля нагрузки.','Enable UPS inputs or MAX17048 for load control.'));
+    if(v.otaGuard&&(!(v.ina||v.ups||v.gauge)||v.ina&&!v.sagMv))
+      return alert(tr('Для OTA включите ИБП, MAX17048 или INA. Для включённого INA нужен порог просадки.','Enable UPS, MAX17048 or INA for OTA. Each enabled INA requires a low voltage limit.'));
     if(v.saver&&!v.ups)return alert(tr('Для экономии заряда включите сигналы ИБП.','Enable UPS inputs for battery saver.'));
     if(extended)v.colors=events.map((_,i)=>parseInt(field('color'+i).value.slice(1),16));
     if(v.retention&&v.retention!==current.retention&&!confirm(tr('Удалять старые суточные файлы RB28 на microSD? Срок хранения в днях — '+v.retention+'.',
       'Delete expired daily RB28 logs on microSD? Days to keep — '+v.retention+'.')))return;
-    if((v.relays&&!current.relays||v.fan&&!current.fan)&&!confirm(tr('Драйверы и подтяжки подключены? Не подключайте нагрузку напрямую к GPIO.',
+    if((v.relays&&!current.relays||v.fan&&!current.fan||v.pwm&&!current.pwm)&&!confirm(tr('Драйверы и подтяжки подключены? Не подключайте нагрузку напрямую к GPIO.',
       'Are the drivers and pull resistors connected? Never drive a load directly from a GPIO.')))return;
     if(v.power&&!current.power&&!confirm(tr('Подключён отдельный ключ 5 В с входом EN на 3,3 В? Перезапуск модема будет отключать его питание.',
       'Is a separate 5 V switch with 3.3 V enable connected? Restarting the modem will cut its power.')))return;
+    if(v.shed&&!current.shed&&!confirm(tr('К GPIO41 подключён только вход EN ключа? Нагрузка должна допускать автоматическое отключение и повторное включение.',
+      'Is GPIO41 connected only to the switch enable input? Your load must allow automatic shutdown and restart.')))return;
     send('save',v);
   }
   return data=>{
@@ -210,6 +228,11 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
         data.card===-2?tr('Достигнут лимит файла','File limit reached'):
         data.card===-1?tr('Ошибка карты или файла','Card or file error'):missing,
       tft:data.tftStarted?tr('Передача включена · без обратной связи','Output active · no readback'):missing,
+      eink:data.einkStatus===1?tr('Экран обновлён','Display refreshed'):data.einkStatus===-1?tr('Проверьте BUSY и подключение','Check BUSY and wiring'):tr('Ожидаем обновления','Waiting for refresh'),
+      co2:Number.isFinite(data.co2Ppm)?data.co2Ppm+' ppm'+(data.co2High?tr(' · высокий уровень',' · high'):''):missing,
+      pwm:data.pwmFault?tr('Ошибка ШИМ. Проверьте охлаждение.','PWM error. Check cooling.'):Number.isFinite(data.fanPct)?data.fanPct+' %':missing,
+      shed:typeof data.loadOn==='boolean'?(data.loadOn?tr('Нагрузка включена','Load on'):tr('Нагрузка отключена','Load off')):missing,
+      otaGuard:data.otaPowerOk?tr('Питание стабильно','Supply stable'):tr('OTA заблокировано. Проверьте питание и датчики.','OTA blocked. Check power and sensors.'),
       buttons:data.buttonsOk?ready:missing,
       power:data.powerReady?tr('Управление включено','Control enabled'):missing,
       bme:Number.isFinite(data.ambientC)&&Number.isFinite(data.humidityPct)?data.ambientC.toFixed(1)+' °C · '+data.humidityPct.toFixed(1)+' %':missing,
@@ -236,6 +259,7 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
 },{rtc:true,clockOk:true,ina:true,shunt:10,mv:5010,ma:740,ups:true,battery:0,tf:true,card:1,records:137,
    pinUse:{eth:[12,11,13,14,10,9],pixel:21,sda:17,scl:18,gps:true,rtu:true,contact:true},
    sagMv:4750,capacityWh:32,minMv:4830,powerW:3.707,wh:9.2,sag:false,sagCount:0,
+   eink:false,einkStatus:0,co2:true,co2Ppm:742,co2Limit:1200,pwm:false,fanPct:0,shed:false,otaGuard:false,otaPowerOk:true,
    bme:true,ambientC:27.6,humidityPct:52.3,gauge:true,chargePct:87,batteryMv:4040,lowPct:20,retention:14,removed:2,
    fan:true,fanC:40,fanOn:false,relays:true,relayReady:true,left1:0,left2:0,saver:true,rgb:true,rgbReady:true,
    colors:[0x00a030,0xdc0000,0x50b4ff,0xff7800,0xff0078,0x9600ff]});

@@ -8,6 +8,7 @@
 #include <sys/time.h>
 #include <inttypes.h>
 #include "esp_timer.h"
+#include "esp_rom_sys.h"
 #include "esp_wifi.h"
 #include "led_strip_status.h"
 #include "rb27_hardware_bme.h"
@@ -15,6 +16,7 @@
 #include "esp_vfs_fat.h"
 #include "driver/sdspi_host.h"
 #include "driver/i2c_master.h"
+#include "driver/ledc.h"
 #include "oled_display.h"
 #include "router_config.h"
 #include "router_runtime.h"
@@ -26,6 +28,8 @@
 #include "rb27_hardware_json.h"
 #include "rb27_hardware_log.h"
 #include "rb27_hardware_tft.h"
+#include "rb27_hardware_eink.h"
+#include "rb27_hardware_scd.h"
 #include "rb27_sensors.h"
 
 #define HARDWARE_KEY "x27_hw"
@@ -34,10 +38,11 @@
 
 static hw_config_t cfg;
 static uint64_t used;
-static bool invalid, conflict, started;
+static bool invalid, conflict, started, power_loaded;
 static atomic_bool power_ready, rgb_ready;
+static atomic_int eink_status;
 static i2c_master_bus_handle_t bus;
-static i2c_master_dev_handle_t rtc, ina, gauge, bme;
+static i2c_master_dev_handle_t rtc, ina, gauge, bme, scd;
 typedef struct {
     bool clock_ok, seeded, meter_ok, tft_started, buttons_ok;
     int mv, ma, ups, card;
@@ -47,11 +52,15 @@ typedef struct {
     int battery_mv, charge_pct;
     int64_t sample_ms, low_valid_ms;
     hw_energy_t energy;
+    hw_supply_t supply;
+    scd_t air;
 } readings_t;
 static readings_t values = {.ups = -1};
 static portMUX_TYPE values_lock = portMUX_INITIALIZER_UNLOCKED;
 
-static bool fan_ready, fan_on, relays_ready;
+static bool fan_ready, pwm_fault, relays_ready, load_ready, load_on, load_fault;
+static int fan_pct;
+static int64_t load_since, spin_until;
 static const int relay_pins[] = {BTN_WAN, BTN_VPN};
 static int64_t relay_until[2];
 
@@ -80,6 +89,16 @@ bool rb27_oled_pins_busy(int sda, int scl)
 }
 
 bool rb27_modem_power_available(void) { return atomic_load(&power_ready); }
+
+bool rb30_ota_power_ok(void)
+{
+    if (!power_loaded || invalid) return false;
+    if (!cfg.ota_guard) return true;
+    portENTER_CRITICAL(&values_lock);
+    hw_supply_t s = values.supply;
+    portEXIT_CRITICAL(&values_lock);
+    return hw_ota_ok(&cfg, &s, esp_timer_get_time() / 1000);
+}
 
 esp_err_t rb27_modem_power(bool on)
 {
@@ -134,6 +153,7 @@ static void pin_status(cJSON *out)
     uint64_t pins = rb29_sensor_pins();
     cJSON_AddBoolToObject(map, "gps", (pins & SENSOR_GPS) != 0);
     cJSON_AddBoolToObject(map, "contact", (pins & SENSOR_CASE) != 0);
+    cJSON_AddBoolToObject(map, "leak", (pins & SENSOR_LEAK) != 0);
     cJSON_AddBoolToObject(map, "rtu", (pins & SENSOR_RTU) != 0);
     cJSON_AddBoolToObject(map, "spi3", CONFIG_ETH_SPI_HOST == SPI3_HOST);
 }
@@ -323,6 +343,54 @@ static void tft_draw(const readings_t *v)
             v->card < 0 ? TFT_AMBER : TFT_WHITE);
 }
 
+// A full refresh may hold BUSY for several seconds. Keep it off the sensor task.
+static void eink_task(void *arg)
+{
+    if (!eink_configure()) {
+        atomic_store(&eink_status, -1);
+        vTaskDelete(NULL);
+        return;
+    }
+    vTaskDelay(pdMS_TO_TICKS(8000));
+    for (;;) {
+        portENTER_CRITICAL(&values_lock);
+        readings_t v = values;
+        portEXIT_CRITICAL(&values_lock);
+        int64_t ms = esp_timer_get_time() / 1000;
+        time_t now = time(NULL);
+        struct tm tm;
+        eink_page_t page = {{"RouterBox S3","Clock pending","","","","Bus --",
+                             "Charge --","Air --","CO2 --","UPS --"}};
+        if (now >= VALID_CLOCK && gmtime_r(&now,&tm))
+            strftime(page.line[1],17,"%m-%d %H:%M UTC",&tm);
+        strlcpy(page.line[2],router_active_label(),17);
+        strlcpy(page.line[3],rb_internet_ready() ? "Internet OK" : "Offline",17);
+        strlcpy(page.line[4],vpn_is_connected() ? "VPN up" : "VPN down",17);
+        if (v.meter_ok && sensor_fresh(v.energy.last_ms,ms,2000))
+            snprintf(page.line[5],17,"Bus %u mV",(unsigned)(uint16_t)v.mv);
+        if (sensor_fresh(v.sample_ms,ms,HW_CELL_GAP)) {
+            if (v.gauge_ok) snprintf(page.line[6],17,"Charge %u%%",(unsigned)(uint8_t)v.charge_pct);
+            if (v.bme_ok) snprintf(page.line[7],17,"Air %d C",v.ambient_centi / 100);
+        }
+        if (sensor_fresh(v.air.sample_ms,ms,12000))
+            snprintf(page.line[8],17,"CO2 %u ppm",(unsigned)(uint16_t)v.air.ppm);
+        if (v.ups >= 0 && hw_ups_fresh(v.low_valid_ms,ms))
+            strlcpy(page.line[9],v.ups & 2 ? "UPS low" : v.ups ? "UPS battery" : "UPS mains",17);
+        atomic_store(&eink_status, eink_draw(&page) ? 1 : -1);
+        vTaskDelay(pdMS_TO_TICKS(180000));
+    }
+}
+
+static bool init_pwm(void)
+{
+    const ledc_timer_config_t timer = {.speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_8_BIT, .timer_num = LEDC_TIMER_0,
+        .freq_hz = 25000, .clk_cfg = LEDC_AUTO_CLK};
+    const ledc_channel_config_t out = {.gpio_num = FAN_EN, .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0, .duty = 256};
+    return ledc_timer_config(&timer) == ESP_OK && ledc_channel_config(&out) == ESP_OK;
+}
+
 // Runs separately from the SD/I2C task so an I/O stall cannot extend a
 // relay pulse or keep cooling inhibited. No filesystem or network calls.
 static bool relay_allowed(int64_t now)
@@ -337,10 +405,24 @@ static void supervise_outputs(void *arg)
     int64_t now = esp_timer_get_time() / 1000;
     bool trial = rb_trial_pending();
     portENTER_CRITICAL(&values_lock);
-    if (fan_ready) {
-        bool valid = values.bme_ok && now - values.sample_ms < 10000;
-        bool on = hw_fan(fan_on, valid, values.ambient_centi, cfg.fan_c);
-        if (on != fan_on && gpio_set_level(FAN_EN, on) == ESP_OK) fan_on = on;
+    int duty = fan_pct;
+    if (fan_ready && !pwm_fault) {
+        bool valid = values.bme_ok && sensor_fresh(values.sample_ms,now,9999);
+        int temp = values.ambient_centi;
+        if (cfg.pwm) {
+            duty = hw_pwm_pct(fan_pct > 0, valid, temp, cfg.fan_c);
+            if (duty && !fan_pct) spin_until = now + 2000;
+            if (duty && now < spin_until) duty = 100;
+        } else duty = hw_fan(fan_pct > 0, valid, temp, cfg.fan_c) ? 100 : 0;
+    }
+    if (load_ready) {
+        bool ok = relay_allowed(now) && sensor_fresh(values.sample_ms,now,HW_CELL_GAP);
+        bool enable = hw_load_allowed(&load_since,now,ok,trial);
+        if (enable != load_on || load_fault) {
+            load_fault = gpio_set_level(LOAD_EN, enable) != ESP_OK;
+            if (!load_fault) load_on = enable;
+            else load_since = 0;
+        }
     }
     if (relays_ready) {
         for (int i = 0; i < 2; i++) {
@@ -349,19 +431,39 @@ static void supervise_outputs(void *arg)
             }
         }
     }
+    bool change = duty != fan_pct;
     portEXIT_CRITICAL(&values_lock);
+    // Only this timer writes the duty. Keep LEDC operations outside our lock.
+    if (change) {
+        bool ok = cfg.pwm ?
+            ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (duty*256+50)/100) == ESP_OK &&
+            ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0) == ESP_OK :
+            gpio_set_level(FAN_EN, duty > 0) == ESP_OK;
+        bool fallback = !ok && cfg.pwm && ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 1) == ESP_OK;
+        portENTER_CRITICAL(&values_lock);
+        if (ok) fan_pct = duty;
+        else if (cfg.pwm) {
+            pwm_fault = true;
+            fan_ready = fallback;
+            fan_pct = fallback ? 100 : 0;
+        }
+        portEXIT_CRITICAL(&values_lock);
+    }
 }
 
 static void init_outputs(void)
 {
-    if (!cfg.relays && !cfg.fan) return;
+    if (!cfg.relays && !cfg.fan && !cfg.shed) return;
     gpio_config_t io = {.pin_bit_mask = HW_FAN, .mode = GPIO_MODE_OUTPUT_OD};
     bool fan = cfg.fan && gpio_set_level(FAN_EN, 1) == ESP_OK && gpio_config(&io) == ESP_OK;
+    if (cfg.pwm && (!fan || !init_pwm())) pwm_fault = true;
     io.pin_bit_mask = HW_RELAYS;
     io.mode = GPIO_MODE_OUTPUT;
     bool relays = cfg.relays && gpio_set_level(relay_pins[0], 0) == ESP_OK &&
                   gpio_set_level(relay_pins[1], 0) == ESP_OK && gpio_config(&io) == ESP_OK;
-    if (!relays && !fan) return;
+    io.pin_bit_mask = HW_SHED;
+    bool load = cfg.shed && gpio_set_level(LOAD_EN, 0) == ESP_OK && gpio_config(&io) == ESP_OK;
+    if (!relays && !fan && !load) return;
     esp_timer_handle_t timer;
     const esp_timer_create_args_t args = {.name = "outputs", .callback = supervise_outputs};
     if (esp_timer_create(&args, &timer) != ESP_OK) return;
@@ -370,7 +472,9 @@ static void init_outputs(void)
         return;
     }
     portENTER_CRITICAL(&values_lock);
-    fan_ready = fan_on = fan;
+    fan_ready = fan;
+    fan_pct = fan ? 100 : 0;
+    load_ready = load;
     relays_ready = relays;
     portEXIT_CRITICAL(&values_lock);
 }
@@ -431,6 +535,9 @@ static void poll_inputs(readings_t *v, bool ups_ready, int64_t ms)
         int bits = (!gpio_get_level(UPS_BAT)) | ((!gpio_get_level(UPS_LOW)) << 1);
         unsigned events = hw_power_events(&supervisor, bits, ms, rb27_car(), rb27_dacha(), &v->ups);
         v->low_valid_ms = supervisor.low_valid_ms;
+        if (cfg.ota_guard)
+            hw_track_power(&v->supply.mains, ms, bits == 0 && v->ups == 0 &&
+                           hw_ups_fresh(v->low_valid_ms,ms), 0, HW_UPS_MAX_GAP_MS);
         if (events & HW_MAINS_LOST) rb_notice("Основное питание отключено. ИБП работает от батареи");
         if (events & HW_MAINS_BACK) rb_notice("Сетевое питание ИБП восстановлено");
         if (events & HW_UPS_LOW) rb_notice("Низкий заряд батареи ИБП");
@@ -469,6 +576,7 @@ static void hardware_task(void *arg)
     if (bus && cfg.ina) add_device(&ina, 0x40);
     if (bus && cfg.bme) add_device(&bme, 0x76);
     if (bus && cfg.gauge) add_device(&gauge, 0x36);
+    if (bus && cfg.co2) add_device(&scd, 0x62);
     if (rtc) clock_sample(&v);
     if (cfg.tf) v.card = mount_card() ? 1 : -1;
     v.tft_started = cfg.tft && tft_init();
@@ -486,13 +594,27 @@ static void hardware_task(void *arg)
             v.meter_ok = meter_sample(&v);
             bool was_low = v.energy.sag;
             hw_energy_update(&v.energy, ms, v.meter_ok, v.mv, v.ma, cfg.sag_mv);
+            if (cfg.ota_guard) {
+                hw_track_power(&v.supply.ina, ms, v.meter_ok && !v.energy.sag, v.mv, HW_INA_GAP);
+                publish_readings(&v);
+            }
             if (was_low != v.energy.sag)
                 rb_notice(v.energy.sag ? "Просадка напряжения питания" : "Напряжение восстановлено");
+        }
+        if (scd) {
+            int event = scd_poll(&v.air,scd,ms,cfg.co2_limit);
+            if (event > 0) rb_notice("Высокий уровень CO₂");
+            if (event < 0) rb_notice("Уровень CO₂ вернулся в норму");
         }
         if (ms >= sample_at) {
             sample_at = ms + 2000;
             if (bme) v.bme_ok = bme_sample(&v);
-            if (gauge) v.gauge_ok = gauge_sample(&v);
+            if (gauge) {
+                v.gauge_ok = gauge_sample(&v);
+                if (cfg.ota_guard)
+                    hw_track_power(&v.supply.cell, ms, v.gauge_ok && !v.gauge_low,
+                                   v.battery_mv, HW_CELL_GAP);
+            }
             saver_update(&v);
             v.sample_ms = ms;
             // Let the independent outputs timer see alarm states before SD/display I/O.
@@ -513,18 +635,26 @@ static void hardware_task(void *arg)
     }
 }
 
-void rb27_hardware_init(void)
+// Read the gate even in Mini and safe modes. Those modes have no fresh
+// measurements and cannot authorize an update with the guard enabled.
+void rb30_power_init(void)
 {
     cfg = hw_defaults();
     hw_config_t saved = cfg;
-    unsigned version = rb27_load_record(HARDWARE_KEY,&saved,sizeof(saved)) ? 3 :
+    unsigned version = rb27_load_record(HARDWARE_KEY,&saved,sizeof(saved)) ? 4 :
+                       rb27_load_record(HARDWARE_KEY,&saved,HW_V3_SIZE) ? 3 :
                        rb27_load_record(HARDWARE_KEY,&saved,HW_V2_SIZE) ? 2 :
                        rb27_load_record(HARDWARE_KEY,&saved,HW_V1_SIZE) ? 1 : 0;
     invalid = version ? saved.version != version || !hw_valid(&saved) : !rb28_record_absent(HARDWARE_KEY);
     if (version && !invalid) {
         cfg = saved;
-        cfg.version = 3;
+        cfg.version = 4;
     }
+    power_loaded = true;
+}
+
+void rb27_hardware_init(void)
+{
     bool enabled;
     int sda, scl;
     oled_display_get_config(&enabled, &sda, &scl);
@@ -545,8 +675,10 @@ void rb27_hardware_init(void)
             atomic_store(&power_ready, true);
     }
     if (pins & HW_I2C) oled_shared_i2c_bus(&bus);
-    if (pins & ~HW_POWER)
-        started = xTaskCreate(hardware_task, "accessories", 6144, NULL, 1, NULL) == pdPASS;
+    uint64_t polled = pins & ~(HW_POWER | (cfg.eink ? HW_EINK : 0));
+    started = !polled || xTaskCreate(hardware_task, "accessories", 6144, NULL, 1, NULL) == pdPASS;
+    if (cfg.eink && (!started || xTaskCreate(eink_task,"eink",4096,NULL,1,NULL) != pdPASS))
+        atomic_store(&eink_status, -1);
 }
 
 void rb27_hardware_status(cJSON *out)
@@ -555,7 +687,8 @@ void rb27_hardware_status(cJSON *out)
     portENTER_CRITICAL(&values_lock);
     readings_t v = values;
     bool ready = relays_ready && relay_allowed(now);
-    bool fan = fan_on;
+    int duty = fan_ready ? fan_pct : -1;
+    bool failed_pwm = pwm_fault, load = load_on, load_ok = load_ready && !load_fault;
     int left1 = hw_relay_left(relay_until[0], now);
     int left2 = hw_relay_left(relay_until[1], now);
     portEXIT_CRITICAL(&values_lock);
@@ -564,6 +697,20 @@ void rb27_hardware_status(cJSON *out)
     }
     if (!hw_ups_fresh(v.low_valid_ms, now)) v.ups = -1;
     pin_status(out);
+    cJSON_AddBoolToObject(out, "eink", cfg.eink);
+    cJSON_AddNumberToObject(out, "einkStatus", atomic_load(&eink_status));
+    cJSON_AddBoolToObject(out, "co2", cfg.co2);
+    cJSON_AddNumberToObject(out, "co2Limit", cfg.co2_limit);
+    if (sensor_fresh(v.air.sample_ms,now,12000)) {
+        cJSON_AddNumberToObject(out, "co2Ppm", v.air.ppm);
+        cJSON_AddBoolToObject(out, "co2High", v.air.high);
+    }
+    cJSON_AddBoolToObject(out, "pwm", cfg.pwm);
+    cJSON_AddBoolToObject(out, "pwmFault", failed_pwm);
+    cJSON_AddBoolToObject(out, "shed", cfg.shed);
+    if (load_ok) cJSON_AddBoolToObject(out, "loadOn", load);
+    cJSON_AddBoolToObject(out, "otaGuard", cfg.ota_guard);
+    cJSON_AddBoolToObject(out, "otaPowerOk", rb30_ota_power_ok());
     cJSON_AddBoolToObject(out, "bme", cfg.bme);
     cJSON_AddBoolToObject(out, "gauge", cfg.gauge);
     cJSON_AddBoolToObject(out, "fan", cfg.fan);
@@ -588,7 +735,10 @@ void rb27_hardware_status(cJSON *out)
         cJSON_AddNumberToObject(out, "chargePct", v.charge_pct);
         cJSON_AddBoolToObject(out, "chargeLow", v.gauge_low);
     }
-    if (fan_ready) cJSON_AddBoolToObject(out, "fanOn", fan);
+    if (duty >= 0) {
+        cJSON_AddBoolToObject(out, "fanOn", duty > 0);
+        cJSON_AddNumberToObject(out, "fanPct", duty);
+    }
     if (relays_ready) {
         cJSON_AddBoolToObject(out, "relayOn", left1 > 0 || left2 > 0);
         cJSON_AddNumberToObject(out, "left1", left1);
@@ -650,6 +800,15 @@ esp_err_t rb27_hardware_action(const char *op, const cJSON *in, cJSON *out)
         next.sag_mv = cfg.sag_mv;
         next.capacity_wh = cfg.capacity_wh;
     }
+    if (!cJSON_GetObjectItemCaseSensitive(in, "co2Limit")) {
+        next.eink = cfg.eink;
+        next.co2 = cfg.co2;
+        next.co2_limit = cfg.co2_limit;
+        next.pwm = cfg.pwm;
+        next.shed = cfg.shed;
+        next.ota_guard = cfg.ota_guard;
+    }
+    if (!hw_valid(&next)) return ESP_ERR_INVALID_ARG;
     if (pins_busy(&next)) {
         cJSON_AddStringToObject(out, "error", "GPIO/SPI conflict");
         return ESP_ERR_INVALID_STATE;

@@ -26,6 +26,9 @@ static int trend;
 static uint32_t app_bytes,app_slot;
 static rb29_window_t window;
 static atomic_int requested;
+static atomic_uint failback_minutes=3;
+
+unsigned rb30_failback_minutes(void) { return atomic_load(&failback_minutes); }
 
 static void persist(log_t *entry)
 {
@@ -63,6 +66,13 @@ void rb27_health_init(void)
         rb29_target(p.ip[0]) && rb29_target(p.ip[1]) && strcmp(p.ip[0],p.ip[1]);
     if (valid_probes) probes=p;
     integrity=(valid_probes || rb28_record_absent("x27_checks")) && rb29_settings_valid();
+    uint8_t minutes;
+    if (rb27_load_record("x27_failback",&minutes,sizeof(minutes)) && minutes && minutes<=60)
+        failback_minutes=minutes;
+    else {
+        failback_minutes=3;
+        if (!rb28_record_absent("x27_failback")) integrity=false;
+    }
     const esp_partition_t *running=esp_ota_get_running_partition();
     if (running) {
         esp_partition_pos_t pos={.offset=running->address,.size=running->size};
@@ -197,6 +207,7 @@ void rb27_health_status(cJSON *out)
     cJSON_AddNumberToObject(out,"offline",h.offline);
     cJSON_AddStringToObject(out,"primary",probes.ip[0]);
     cJSON_AddStringToObject(out,"secondary",probes.ip[1]);
+    cJSON_AddNumberToObject(out,"failbackMinutes",rb30_failback_minutes());
     rb29_wan_status(out);
 }
 
@@ -204,6 +215,13 @@ esp_err_t rb27_health_action(const char *op,const cJSON *in,cJSON *out)
 {
     if (!ready || rb27_safe_mode()) return ESP_ERR_INVALID_STATE;
     if (!strcmp(op,"dns")) return rb29_reopen_dns() ? ESP_OK : ESP_ERR_INVALID_STATE;
+    if (!strcmp(op,"failback")) {
+        const cJSON *m=cJSON_GetObjectItemCaseSensitive(in,"minutes");
+        if (!cJSON_IsNumber(m) || m->valuedouble!=m->valueint || m->valueint<1 || m->valueint>60)
+            return ESP_ERR_INVALID_ARG;
+        uint8_t minutes=m->valueint;
+        return rb27_save_record("x27_failback",&minutes,sizeof(minutes));
+    }
     if (!strcmp(op,"endpoints")) {
         const char *a=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(in,"primary"));
         const char *b=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(in,"secondary"));
@@ -213,10 +231,12 @@ esp_err_t rb27_health_action(const char *op,const cJSON *in,cJSON *out)
         return rb27_save_record("x27_checks",&p,sizeof(p));
     }
     if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in,"confirmed"))) return ESP_ERR_INVALID_ARG;
-    if (!strcmp(op,"speed")) {
+    if (!strcmp(op,"speed") || !strcmp(op,"upload") || !strcmp(op,"mtu") || !strcmp(op,"portal")) {
         const cJSON *i=cJSON_GetObjectItemCaseSensitive(in,"slot");
         if (!cJSON_IsNumber(i) || !(i->valuedouble==0 || i->valuedouble==1)) return ESP_ERR_INVALID_ARG;
-        return rb29_speed(i->valueint);
+        if (!strcmp(op,"speed")) return rb29_speed(i->valueint);
+        unsigned test=!strcmp(op,"upload") ? RB30_UPLOAD : !strcmp(op,"mtu") ? RB30_MTU : RB30_PORTAL;
+        return rb30_wan_test(i->valueint,test);
     }
     if (!strcmp(op,"test")) {
         const cJSON *i=cJSON_GetObjectItemCaseSensitive(in,"hours");

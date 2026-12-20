@@ -157,7 +157,8 @@ static void start_window(void *unused)
         if (write_plan(NULL)==ESP_OK) last="missed";
         return;
     }
-    if (!rb27_outbound_allowed() || !rb_internet_ready() || !rb28_update_permitted(plan.plain)) return;
+    if (!rb27_outbound_allowed() || !rb_internet_ready() || !rb28_update_permitted(plan.plain) ||
+        !rb30_ota_power_ok()) return;
     cJSON *body=cJSON_CreateObject(), *result=cJSON_CreateObject();
     if (body && result && cJSON_AddBoolToObject(body,"scheduled",true) &&
         cJSON_AddStringToObject(body,"tag",plan.tag) &&

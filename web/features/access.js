@@ -81,6 +81,9 @@ RB.add('access','Доступ и безопасность','Access and security'
       <small>${tr('Групповая установка прошивок требует закреплённого открытого ключа обновлений. Новый ключ сервера выключает это разрешение.',
         'Fleet installs require a pinned public update key. Issuing a new server token clears this permission.')}</small>
       ${button('fleet','Групповые обновления','Fleet installs')}
+      <small>${tr('Отдельное разрешение позволяет серверу видеть номер детского профиля и отвечать на запросы +30 минут. Новый ключ сбрасывает разрешение.',
+        'A separate permission lets the server see the child profile number and answer +30 minute requests. A new token resets this permission.')}</small>
+      ${button('family','Детские запросы','Child requests')}
       ${button('revoke','Отозвать ключ','Revoke token')}
     </div></details>
     <h3>${tr('Журнал панели','Panel activity')}</h3>
@@ -140,6 +143,11 @@ RB.add('access','Доступ и безопасность','Access and security'
     if(allow.length && !confirm(tr('Доступ получат только указанные IP-адреса. Продолжить?',
                                     'Only the listed IP addresses will have access. Continue?'))) return;
     await run('security',{allow,idle:Number(input('idle').value)});
+  };
+  el('family').onclick=()=>{
+    const enabled=!current.family;
+    if(!enabled||confirm(tr('Разрешить локальному серверу одобрять или отклонять запросы детей?',
+      'Allow the local server to approve or decline child requests?')))return run('family',{enabled});
   };
   el('fleet').onclick=()=>{
     const enabled=!current.fleet;
@@ -244,6 +252,9 @@ RB.add('access','Доступ и безопасность','Access and security'
       info.textContent=tr('В сети ','Connected ')+Math.floor(session.age/60)+tr(' мин · бездействие ',' min · idle ')+session.idle+tr(' с',' s');
       row.className='stack';row.append(name,info);sessions.append(row);
     }
+    el('family').hidden=!data.token;
+    el('family').textContent=data.family?tr('Отключить ответы сервера детям','Disable server answers to children'):
+      tr('Разрешить серверу отвечать детям','Allow server answers to children');
     el('fleet').hidden=!data.token;
     el('fleet').textContent=data.fleet?tr('Запретить обновления с сервера','Disable fleet installs'):
       tr('Разрешить подписанные обновления с сервера','Allow signed fleet installs');
@@ -289,6 +300,6 @@ RB.add('access','Доступ и безопасность','Access and security'
     if(!log.childElementCount) log.textContent=tr('Событий пока нет.','No events yet.');
     if(demo) box.querySelectorAll('button,input').forEach(x=>x.disabled=true);
   };
-},{tls:true,totp:true,clock:true,observer:true,idle:30,remaining:6,
+},{tls:true,totp:true,clock:true,observer:true,idle:30,remaining:6,token:true,family:false,
    sessions:[{role:'admin',ip:'192.0.2.8',current:true,age:120,idle:3}],
    staff:[{id:1,grants:1}],events:[{at:1767211200,event:'login',role:'admin',ip:'192.0.2.8'}]});

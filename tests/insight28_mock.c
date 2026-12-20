@@ -48,11 +48,16 @@ typedef void *esp_http_client_handle_t;
 
 router_profile_t router_profile;
 bool router_guest_active(void){return guest;}
+static bool light;
+bool rb30_light(void){return light;}
 bool rb27_safe_mode(void){return false;}
+static bool spend, waiting_clock;
+bool rb30_spend_denied(void){return spend && !waiting_clock;}
+bool rb30_spend_blocked(void){return spend;}
 bool rb27_roaming_blocked(void){return roaming;}
-bool rb_internet_ready(void){return false;}
+bool rb_internet_ready(void){return light;}
 bool rb_trial_pending(void){return false;}
-bool rb27_outbound_allowed(void){return false;}
+bool rb27_outbound_allowed(void){return light;}
 void rb27_request_reboot(void){assert(false);}
 void rb27_toggle_wan(void){assert(false);}
 void rb27_clear_preference(void){}
@@ -99,10 +104,37 @@ static cJSON *snapshot(void)
     return root;
 }
 
+static void budget_bootstrap(void)
+{
+    // Both DHCP leases are valid. Only the USB route can reach NTP.
+    spend=waiting_clock=true;
+    assert(rb27_mobile_blocked()); // AP traffic remains denied
+    health_t ethernet={0}, usb={0};
+    for (int i=0;i<3;i++) {
+        record_probe(&ethernet,false);
+        if (!rb30_mobile_link_blocked()) record_probe(&usb,true);
+    }
+    int next=preferred_link(0,true,true,ethernet,usb);
+    assert(select_route(next,-1,true,true,false,true,rb30_mobile_link_blocked())==1);
+    roaming=true;
+    assert(rb30_mobile_link_blocked());
+    roaming=false;
+    cfg.cap=1;
+    rb27_traffic(1,10*1048576);
+    assert(rb30_mobile_link_blocked());
+    rb27_traffic(1,0);
+    cfg.cap=0;
+    waiting_clock=false; // the RUB cap itself was reached
+    assert(rb30_mobile_link_blocked());
+    assert(select_route(next,-1,true,true,false,true,rb30_mobile_link_blocked())==-1);
+    spend=false;
+    assert(!rb30_mobile_link_blocked() && !rb27_mobile_blocked());
+}
 int main(void)
 {
     const uint8_t a[]={2,3,4,5,6,7};
     rb27_system_init();
+    budget_bootstrap();
     rb27_temperature(40.5,true);
     rb27_client_event(a,true);
     seconds=5;
@@ -133,8 +165,12 @@ int main(void)
     rb27_history_checkpoint();
     assert(writes==2);
     rb27_system_init();
+    budget_bootstrap();
     seconds=1;
     epoch=1750010000;
+    light=true;
+    assert(rb27_system_action("speed",NULL,NULL)==ESP_ERR_INVALID_STATE);
+    light=false;
     cfg.notify=1;
     rb27_client_event(a,true);
     assert(!outbound);
@@ -161,10 +197,19 @@ int main(void)
     data=snapshot();
     assert(cJSON_IsFalse(get(data,"blocked")));
     cJSON_Delete(data);
+    spend=true; roaming=false;
+    rb27_mobile_override(true);
+    assert(rb27_mobile_blocked()); // ordinary quota release must not cancel the RUB cap
+    spend=false;
     cfg.cap=1;
     roaming=false;
     assert(rb27_system_action("allowOnce",NULL,NULL)!=ESP_OK);
     rb27_traffic(1,10*1048576);
+    spend=true;
+    assert(rb27_system_action("allowOnce",NULL,NULL)!=ESP_OK);
+    rb27_mobile_override(true);
+    spend=false;
+    assert(rb27_mobile_blocked());
     roaming=true;
     assert(rb27_system_action("allowOnce",NULL,NULL)!=ESP_OK);
     assert(rb27_system_action("allow",NULL,NULL)!=ESP_OK);

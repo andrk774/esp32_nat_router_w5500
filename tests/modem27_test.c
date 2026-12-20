@@ -62,9 +62,11 @@ static int usbh_cdc_read_bytes(int *port, uint8_t *buf, size_t *n, unsigned wait
 }
 static void vTaskDelay(unsigned delta);
 static unsigned dial_count;
+static bool not_idle;
 static esp_err_t usbh_modem_ppp_start(unsigned timeout)
 {
     assert(!timeout);
+    if (not_idle) return ESP_ERR_TIMEOUT;
     ++dial_count;
     return ESP_OK;
 }
@@ -125,6 +127,7 @@ static void test_io(void)
         {"AT+QDSIM?\r", "+QDSIM: 0\r\nOK\r\n"},
         {"AT+QCAINFO\r", "+QCAINFO: \"PCC\",567,100,\"LTE BAND 1\",1\r\nOK\r\n"},
         {"AT+QTEMP\r", "+QTEMP: \"xo_therm\",\"41\"\r\nOK\r\n"},
+        {"AT+CRSM=176,28486,0,0,17\r", "ERROR\r\n"},
         {"AT+CGDCONT=1,\"IP\",\"internet.mts.ru\"\r", "OK\r\n"},
         {"AT+CMGF?\r", "+CMGF: 1\r\nOK\r\n"},
         {"AT+CMGF=0\r", "\r\nOK\r\n"},
@@ -247,6 +250,100 @@ static void test_io(void)
     assert(s_radio.session!=session && !usb_modem_home() && resets==1 && !script->cmd);
 }
 
+static void test_profiles(void)
+{
+    static const modem30_profile_t profiles[2]={{.mode=1,.apn="test.apn"},{.mode=2}};
+    usb_modem_policy(true,false);
+    usb_modem_profiles(profiles,1);
+    device_t dev={0x2c7c,0x0125};
+    usbh_cdc_device_event_data_t data={{1,&dev}};
+    const usb_modem_id_t id={3,2};
+    static const transfer_t apns[]={
+        {"AT+CGDCONT=1,\"IP\",\"test.apn\"\r","OK\r\n"},
+        {"AT+CGDCONT=1,\"IP\",\"m.tinkoff\"\r","OK\r\n"},
+        {"AT+CGDCONT=1,\"IP\",\"internet.tele2.ru\"\r","OK\r\n"},
+        {NULL,NULL}
+    };
+    static const transfer_t no_slot[]={
+        {"AT+QDSIM=?\r","+QDSIM: (0,1)\r\nOK\r\n"},
+        {"AT+QDSIM?\r","ERROR\r\n"},
+        {"AT+QCAINFO\r","ERROR\r\n"},
+        {"AT+QTEMP\r","ERROR\r\n"},
+        {NULL,NULL}
+    };
+    static const transfer_t discovery[]={
+        {"AT+QDSIM=?\r",NULL},
+        {"AT+QCAINFO\r","ERROR\r\n"},
+        {"AT+QTEMP\r","ERROR\r\n"},
+        {"AT+QDSIM=?\r","+QDSIM: (0,\r\nOK\r\n"},
+        {"AT+QDSIM=?\r","+QDSIM: (0,1)\r\nOK\r\n"},
+        {"AT+QDSIM?\r","+QDSIM: 1\r\nOK\r\n"},
+        {"AT+QDSIM=?\r","ERROR\r\n"},
+        {"AT+QCAINFO\r","ERROR\r\n"},
+        {"AT+QTEMP\r","ERROR\r\n"},
+        {NULL,NULL}
+    };
+    script=discovery;
+    modem27_detach(1);
+    modem27_attach(&data,&id);
+    s_radio.sim=SIM_READY;
+    s_radio.registration=1;
+    at_reply_t reply;
+    unsigned before=dial_count;
+    for (int i=0;i<2;i++) {
+        modem29_read(&s_radio,&reply);
+        assert(s_radio.slot_pending && !s_radio.slot);
+        atomic_store(&s_home_tick,++ticks);
+        modem28_dial();
+        assert(dial_count==before);
+        ticks+=5000;
+    }
+    modem29_read(&s_radio,&reply);
+    assert(!s_radio.slot_pending && s_radio.slot==2);
+    modem27_detach(1);
+    modem27_attach(&data,&id);
+    modem29_read(&s_radio,&reply);
+    assert(!s_radio.slot_pending && !s_radio.slot && !script->cmd); // unsupported
+    script=no_slot;
+    modem27_detach(1);
+    modem27_attach(&data,&id);
+    s_radio.sim=SIM_READY;
+    s_radio.registration=1;
+    modem29_read(&s_radio,&reply);
+    assert(s_radio.slot_pending && !s_radio.slot);
+    atomic_store(&s_home_tick,++ticks);
+    modem28_dial();
+    assert(!script->cmd && dial_count==before); // never use another slot's manual APN
+    script=apns;
+    for(unsigned i=0;i<3;i++) {
+        modem27_detach(1);
+        modem27_attach(&data,&id);
+        s_radio.registration=1; s_radio.sim=SIM_READY; s_radio.sample=1;
+        s_radio.slot=i ? 2 : 1;
+        strcpy(s_radio.carrier,"Tinkoff Mobile");
+        strcpy(s_radio.plmn,"25020");
+        modem28_dial(); // home guard still closed
+        assert(script==apns+i);
+        atomic_store(&s_home_tick,++ticks);
+        not_idle=true;
+        modem28_dial();
+        not_idle=false;
+        modem28_dial(); // no repeated CGDCONT while waiting for PPP to become idle
+        assert(script==apns+i+1);
+        ticks+=60000;
+        assert(!usb_modem_retry_apn(false)); // stale CEREG
+        atomic_store(&s_home_tick,ticks);
+        if(!i) {
+            assert(!usb_modem_auto_apn() && !usb_modem_retry_apn(false));
+        } else if(i==1) {
+            assert(usb_modem_retry_apn(false) && !usb_modem_retry_apn(false));
+        } else {
+            assert(!usb_modem_retry_apn(true));
+            assert(usb_modem_radio(&s_radio) && s_radio.apn_state==APN30_VERIFIED);
+            assert(!usb_modem_retry_apn(false));
+        }
+    }
+}
 static void test_decode(void)
 {
     char result[64];
@@ -304,6 +401,7 @@ static void test_recovery(void)
 int main(void)
 {
     test_io();
+    test_profiles();
     test_decode();
     test_recovery();
     puts("Modem 2.7 mocked CDC, parser and recovery tests passed");

@@ -6,10 +6,11 @@
 #define WIFI_AUTH_WPA2_PSK 3
 #define ESP_ERR_INVALID_STATE 4
 #define ESP_ERR_NO_MEM 5
-typedef struct { uint8_t ssid[33]; } wifi_ap_record_t;
+typedef struct { uint8_t ssid[33],bssid[6]; } wifi_ap_record_t;
 typedef struct {
     struct {
-        uint8_t ssid[32], password[64];
+        uint8_t ssid[32], password[64], bssid[6];
+        bool bssid_set;
         struct { int authmode; } threshold;
         struct { bool capable; } pmf_cfg;
     } sta;

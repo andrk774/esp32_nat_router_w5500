@@ -50,10 +50,11 @@ bool rb27_car(void) { return cfg.preset==CAR; }
 bool rb27_dacha(void) { return cfg.preset==DACHA; }
 bool rb27_travel(void) { return cfg.preset==TRAVEL || rb27_car(); }
 static bool quota_blocked(void) { return atomic_load(&quota)==QUOTA_CAPPED; }
-bool rb27_mobile_blocked(void) { return rb27_roaming_blocked() || quota_blocked(); }
+bool rb27_mobile_blocked(void) { return rb27_roaming_blocked() || quota_blocked() || rb30_spend_blocked(); }
+bool rb30_mobile_link_blocked(void) { return rb27_roaming_blocked() || quota_blocked() || rb30_spend_denied(); }
 void rb27_mobile_override(bool enabled)
 {
-    if (enabled && rb27_roaming_blocked()) return;
+    if (enabled && (rb27_roaming_blocked() || rb30_spend_blocked())) return;
     int before=enabled ? QUOTA_CAPPED : QUOTA_OVERRIDDEN;
     atomic_compare_exchange_strong(&quota,&before,enabled ? QUOTA_OVERRIDDEN : QUOTA_CAPPED);
 }
@@ -278,7 +279,7 @@ static void speed_test(void *arg)
         .timeout_ms=8000,.crt_bundle_attach=esp_crt_bundle_attach,
         .disable_auto_redirect=true,
     };
-    esp_http_client_handle_t client=esp_http_client_init(&config);
+    esp_http_client_handle_t client=rb30_light()?NULL:esp_http_client_init(&config);
     int result=-2;
     if (client) {
         int64_t deadline=esp_timer_get_time()+30000000;
@@ -287,7 +288,7 @@ static void speed_test(void *arg)
             int total=0;
             char block[1024];
             int64_t start=esp_timer_get_time();
-            while (total<524288 && esp_timer_get_time()<deadline && !rb_trial_pending() &&
+            while (total<524288 && esp_timer_get_time()<deadline && !rb30_light() && !rb_trial_pending() &&
                    rb27_outbound_allowed()) {
                 int left=524288-total;
                 int n=esp_http_client_read(client,block,left<1024 ? left : 1024);
@@ -324,6 +325,11 @@ void rb27_system_status(cJSON *out)
     if (cfg.rate) mac_text(value,cfg.priority);
     cJSON_AddStringToObject(out,"priority",value);
     cJSON_AddNumberToObject(out,"rate",cfg.rate);
+    if (rb30_light()) {
+        cJSON_AddArrayToObject(out,"signal");
+        cJSON_AddArrayToObject(out,"history");
+        return;
+    }
     uint32_t sec=esp_timer_get_time()/1000000;
     client_book_t copy;
     int signal[96];
@@ -389,7 +395,7 @@ esp_err_t rb27_system_action(const char *op,const cJSON *in,cJSON *out)
         return ESP_OK;
     }
     if (!strcmp(op,"speed")) {
-        if (!rb_internet_ready() || time(NULL)<1704067200 || atomic_load(&speed)==-1 ||
+        if (rb30_light() || !rb_internet_ready() || time(NULL)<1704067200 || atomic_load(&speed)==-1 ||
             !rb27_outbound_allowed()) return ESP_ERR_INVALID_STATE;
         atomic_store(&speed,-1);
         if (xTaskCreate(speed_test,"rb_speed",11264,NULL,2,NULL)!=pdPASS) {
@@ -408,7 +414,7 @@ esp_err_t rb27_system_action(const char *op,const cJSON *in,cJSON *out)
         if (before==QUOTA_OPEN) return ESP_ERR_INVALID_STATE;
         // A retried companion command must never toggle the cutoff back on.
         bool enable=!strcmp(op,"allowOnce") || before==QUOTA_CAPPED;
-        if (enable && rb27_roaming_blocked()) return ESP_ERR_INVALID_STATE;
+        if (enable && (rb27_roaming_blocked() || rb30_spend_blocked())) return ESP_ERR_INVALID_STATE;
         if (!enable || before==QUOTA_CAPPED) rb27_mobile_override(enable);
         int target=enable ? QUOTA_OVERRIDDEN : QUOTA_CAPPED;
         return atomic_load(&quota)==target ? ESP_OK : ESP_ERR_INVALID_STATE;

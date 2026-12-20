@@ -1,6 +1,8 @@
 package dev.routerbox.s3;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import java.util.*;
 import android.net.*;
 import java.io.IOException;
 import java.net.*;
@@ -20,15 +22,67 @@ final class Net {
         throw new IOException();
     }
 
-    static String selected(Context ctx) {
-        return Address.origin(ctx.getSharedPreferences("Dashboard",0).getString("origin","http://192.168.4.1"));
+    // Use the same file in both package IDs. Activity.getPreferences() uses the class name
+    // relative to the package, which changes when aapt2 renames the release package.
+    static SharedPreferences profiles(Context ctx) {
+        return ctx.getSharedPreferences("Dashboard",0);
     }
 
-    static JSONObject summary(Context ctx, String address) throws Exception {
-        JSONObject data = new JSONObject(new RouterApi(address, wifi(ctx)).summary());
-        if (!data.has("internet") || !data.has("clients") || !data.has("uptime") ||
-            !data.optString("mode").matches("wifi|eth|rndis|ppp|ecm|off") ||
-            data.getInt("clients") < 0 || data.getLong("uptime") < 0) throw new IOException();
+    static String selected(Context ctx) {
+        return Address.origin(profiles(ctx).getString("origin","http://192.168.4.1"));
+    }
+
+    static LinkedHashSet<String> saved(Context ctx) {
+        LinkedHashSet<String> hosts = new LinkedHashSet<>();
+        hosts.add(selected(ctx));
+        hosts.addAll(new TreeSet<>(profiles(ctx).getStringSet("hosts",Collections.emptySet())));
+        return hosts;
+    }
+
+    static synchronized void select(Context ctx, String target, String forget) {
+        LinkedHashSet<String> hosts = saved(ctx);
+        hosts.add(Address.origin(target));
+        SharedPreferences.Editor edit = profiles(ctx).edit();
+        if (forget != null) {
+            hosts.remove(forget);
+            edit.remove("pin:" + forget);
+            cache(ctx).edit().remove(forget).apply();
+        }
+        edit.putString("origin",target).putStringSet("hosts",hosts).apply();
+    }
+
+    private static SharedPreferences cache(Context ctx) {
+        return ctx.getSharedPreferences("public-snapshots",0);
+    }
+
+    static boolean offline(Context ctx) { return cache(ctx).getBoolean("enabled",false); }
+
+    static synchronized void offline(Context ctx, boolean enabled) {
+        cache(ctx).edit().clear().putBoolean("enabled",enabled).apply();
+    }
+
+    static Snapshot cached(Context ctx, String origin) {
+        return offline(ctx) ? Snapshot.restore(cache(ctx).getString(origin,null)) : null;
+    }
+
+    /** Saving is opt-in. Ignore late responses for routers that have been forgotten. */
+    static Snapshot refresh(Context ctx, String origin) throws Exception {
+        Snapshot data = summary(ctx,origin);
+        synchronized (Net.class) {
+            if (offline(ctx) && saved(ctx).contains(origin))
+                cache(ctx).edit().putString(origin,data.encode()).apply();
+        }
         return data;
+    }
+
+    static Snapshot summary(Context ctx, String address) throws Exception {
+        JSONObject data = new JSONObject(new RouterApi(address, wifi(ctx)).summary());
+        if (!data.has("internet")) throw new IOException();
+        return Snapshot.capture(System.currentTimeMillis(),data.optString("mode"),
+            data.opt("clients"),data.opt("uptime"),value(data,"internet"),value(data,"gatewayOk"),value(data,"dnsOk"));
+    }
+
+    private static Object value(JSONObject data, String key) {
+        return data.isNull(key) ? null : data.opt(key);
     }
 }

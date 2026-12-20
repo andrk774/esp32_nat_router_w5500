@@ -194,8 +194,9 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     }
     xSemaphoreGive(lock);
 
-    if (!rb27_safe_mode() && !rb27_mini())
+    if (!rb27_safe_mode())
         rb29_radio_tick(delta.mobile, reason!=RB_OK && reason!=RB_UNKNOWN);
+    rb30_resources_tick();
     rb29_health_tick();
     if (!rb27_safe_mode()) rb_access_flush_notice();
     report_changes(change, mode, reason, warning);

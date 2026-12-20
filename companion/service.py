@@ -16,13 +16,13 @@ import time
 import tomllib
 
 from chats import Bot, Telegram, VK
-from router import CheckFailed, Router, endpoint, mac, report, request, require, secret, sensors
+from router import CheckFailed, Router, endpoint, internet, mac, report, request, require, secret, sensors, weekly_report
 
 
 class Notices:
     """Persist transitions and an outbox atomically. No chat commands are queued."""
 
-    def __init__(self, db, targets):
+    def __init__(self, db, targets, routers=None):
         self.targets = targets
         self.lock = threading.Lock()
         self.db = sqlite3.connect(db, check_same_thread=False)
@@ -33,11 +33,70 @@ class Notices:
             CREATE TABLE IF NOT EXISTS queue (
                 target TEXT, due INTEGER, expires INTEGER, message TEXT
             );
+            CREATE INDEX IF NOT EXISTS queue_target ON queue(target);
+            CREATE TABLE IF NOT EXISTS bursts (
+                target TEXT, router TEXT, metric TEXT, until INTEGER,
+                recovery INTEGER, changes INTEGER, latest TEXT,
+                PRIMARY KEY (target,router,metric)
+            );
         """)
+        # Migrate the existing 2.8/2.9 outbox in place, including unsent notices.
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(queue)")}
+        with self.db:
+            for field in ("attempts INTEGER DEFAULT 0", "router TEXT", "kind TEXT"):
+                if field.split()[0] not in columns:
+                    self.db.execute("ALTER TABLE queue ADD COLUMN " + field)
+            for table in ("queue", "bursts"):
+                for (target,) in self.db.execute("SELECT DISTINCT target FROM " + table).fetchall():
+                    if target not in targets:
+                        self.db.execute("DELETE FROM " + table + " WHERE target=?", (target,))
+            if routers is not None:
+                for name, kind in self.db.execute("SELECT DISTINCT router,kind FROM queue").fetchall():
+                    if name and (name not in routers or not getattr(routers[name], kind, None)):
+                        self.db.execute("DELETE FROM queue WHERE router=? AND kind=?", (name, kind))
+                for (name,) in self.db.execute("SELECT DISTINCT router FROM bursts").fetchall():
+                    if name not in routers or not routers[name].events:
+                        self.db.execute("DELETE FROM bursts WHERE router=?", (name,))
+
+    def enqueue(self, target, name, kind, stamp, text):
+        self.db.execute("INSERT INTO queue(target,due,expires,message,router,kind) VALUES (?,?,?,?,?,?)",
+                        (target, stamp, stamp + 86400, text, name, kind))
+
+    def close_bursts(self, stamp):
+        rows = self.db.execute("""SELECT target,router,until,changes,latest FROM bursts
+                                  WHERE until<=? AND changes>0 ORDER BY until""", (stamp,)).fetchall()
+        for target, name, due, count, text in rows:
+            self.enqueue(target, name, "events", due, text + f"\nЗа 10 мин ещё изменений · {count}")
+        self.db.execute("DELETE FROM bursts WHERE until<=?", (stamp,))
+
+    def event(self, target, name, metric, stamp, text, recovered):
+        # Keep the first outage and its first recovery immediate. Coalesce
+        # further transitions for that metric only, ending at a fixed deadline.
+        key = (target, name, metric)
+        row = self.db.execute("SELECT recovery FROM bursts WHERE target=? AND router=? AND metric=?",
+                              key).fetchone()
+        if row is None:
+            if not recovered:
+                self.db.execute("INSERT INTO bursts VALUES (?,?,?,?,0,0,'')", (*key, stamp + 600))
+        elif recovered and not row[0]:
+            self.db.execute("UPDATE bursts SET recovery=1 WHERE target=? AND router=? AND metric=?", key)
+        else:
+            self.db.execute("""UPDATE bursts SET changes=changes+1,latest=?
+                               WHERE target=? AND router=? AND metric=?""", (text, *key))
+            return
+        if recovered and metric in ("online", "internet"):
+            # A recovery is a chance to retry early. The server's own route to
+            # the messenger may be different, so normal retries are independent.
+            self.db.execute("UPDATE queue SET due=? WHERE target=? AND attempts>0 AND due>?",
+                            (stamp, target, stamp))
+        self.enqueue(target, name, "events", stamp, text)
 
     def observe(self, router, state, now):
         day = now.date()
+        stamp = int(now.timestamp())
         with self.lock, self.db:
+            self.close_bursts(stamp)
+
             def changed(metric, value, first):
                 if value is None:
                     return False
@@ -49,50 +108,73 @@ class Notices:
                                 (router.name, metric, str(value)))
                 return first or prev is not None
 
-            def enqueue(message):
+            def enqueue(message, kind, recovered=False):
                 text = f"{router.name} · {now:%d.%m %H:%M}\n{message}"
-                stamp = int(now.timestamp())
-                self.db.executemany("INSERT INTO queue VALUES (?,?,?,?)",
-                                    [(target, stamp, stamp + 86400, text) for target in self.targets])
+                for target in self.targets:
+                    if kind in ("daily", "weekly", "expiry"):
+                        self.enqueue(target, router.name, kind, stamp, text)
+                    else:
+                        self.event(target, router.name, kind, stamp, text, recovered)
 
             if router.events:
                 if changed("online", state["online"], not state["online"]):
-                    enqueue("Роутер снова доступен" if state["online"] else "Нет ответа от роутера")
+                    enqueue("Роутер снова доступен" if state["online"] else "Нет ответа от роутера",
+                            "online", state["online"])
                 if changed("mains", state.get("mains"), state.get("mains") is False):
-                    enqueue("Питание от сети восстановлено" if state["mains"] else "Отключено основное питание")
-                if changed("internet", state.get("internet"), state.get("internet") is False):
-                    enqueue("Интернет доступен" if state["internet"] else "Интернет недоступен")
-                if changed("lowBattery", state.get("lowBattery"), True) and state["lowBattery"]:
-                    enqueue("Низкий заряд ИБП")
-                if changed("warning", state.get("warning"), True) and state["warning"]:
-                    enqueue("Мобильный трафик приближается к лимиту")
+                    enqueue("Питание от сети восстановлено" if state["mains"] else "Отключено основное питание",
+                            "mains", state["mains"])
+                available = internet(state)
+                if changed("internet", available, available is False):
+                    enqueue("Интернет доступен" if available else "Интернет недоступен", "internet", available)
+                if changed("lowBattery", state.get("lowBattery"), state.get("lowBattery") is True):
+                    enqueue("Низкий заряд ИБП" if state["lowBattery"] else "Заряд ИБП восстановлен",
+                            "lowBattery", not state["lowBattery"])
+                if changed("warning", state.get("warning"), state.get("warning") is True):
+                    enqueue("Мобильный трафик приближается к лимиту" if state["warning"]
+                            else "Предупреждение о мобильном трафике снято", "warning", not state["warning"])
                 if changed("mode", state.get("mode"), False):
-                    enqueue("Смена WAN · " + state["mode"])
+                    enqueue("Смена WAN · " + state["mode"], "mode")
                 if changed("blocked", state.get("blocked"), state.get("blocked") is True):
-                    enqueue("Мобильная связь заблокирована" if state["blocked"] else "Мобильная связь разрешена")
+                    enqueue("Мобильная связь заблокирована" if state["blocked"] else "Мобильная связь разрешена",
+                            "blocked", not state["blocked"])
             if (router.daily and now.strftime("%H:%M") >= router.daily
                     and changed("daily", day, True)):
-                enqueue("Ежедневный отчёт\n" + report(state, day - dt.timedelta(days=1)))
+                enqueue("Ежедневный отчёт\n" + report(state, day - dt.timedelta(days=1)), "daily")
+            if (router.weekly and state["online"] and day.weekday() == 0
+                    and now.strftime("%H:%M") >= router.weekly and changed("weekly", day, True)):
+                enqueue(weekly_report(state, day, router.zone), "weekly")
             if router.expiry:
                 days = (router.expiry - day).days
                 if 0 < days <= router.lead and changed("sim", router.expiry, True):
-                    enqueue(f"Оплата SIM действует до {router.expiry:%d.%m.%Y}. Осталось дней · {days}")
+                    enqueue(f"Оплата SIM действует до {router.expiry:%d.%m.%Y}. Осталось дней · {days}", "expiry")
                 if days <= 0 and changed("expired", router.expiry, True):
-                    enqueue(f"Срок оплаты SIM истёк {router.expiry:%d.%m.%Y}. Проверьте баланс и обновите дату.")
+                    enqueue(f"Срок оплаты SIM истёк {router.expiry:%d.%m.%Y}. Проверьте баланс и обновите дату.",
+                            "expiry")
 
     def deliver(self, now):
         with self.lock, self.db:
+            self.close_bursts(now)
             self.db.execute("DELETE FROM queue WHERE expires<=?", (now,))
-            rows = self.db.execute("SELECT rowid,target,message FROM queue WHERE due<=? ORDER BY rowid LIMIT 32",
-                                   (now,)).fetchall()
-        for key, target, text in rows:
+        # A failed destination must not receive 'restored' ahead of 'down'.
+        # Always take just its oldest row. Other destinations can still drain.
+        for _ in range(32):
+            with self.lock:
+                row = self.db.execute("""SELECT rowid,target,message,attempts,expires FROM queue
+                    WHERE rowid IN (SELECT MIN(rowid) FROM queue GROUP BY target)
+                    AND due<=? ORDER BY rowid LIMIT 1""", (now,)).fetchone()
+            if not row:
+                break
+            key, target, text, attempts, expires = row
             try:
                 if target in self.targets:
+                    if attempts or now - (expires - 86400) >= 90:
+                        text = "Отложено · " + text
                     self.targets[target](text)
             except Exception as error:
                 logging.warning("Notification deferred (%s)", type(error).__name__)
                 with self.lock, self.db:
-                    self.db.execute("UPDATE queue SET due=? WHERE rowid=?", (now+90, key))
+                    self.db.execute("UPDATE queue SET due=?,attempts=attempts+1 WHERE rowid=?",
+                                    (now + min(900, 90 * 2**min(attempts, 4)), key))
             else:
                 with self.lock, self.db:
                     self.db.execute("DELETE FROM queue WHERE rowid=?", (key,))
@@ -319,7 +401,7 @@ def start(config_path, check=False):
         server.extensions, server.metrics, server.monitor = extensions, metrics, monitor
         for ext in extensions.values():
             ext.start()
-        notices = Notices(config_path.with_suffix(".sqlite3"), targets) if targets else None
+        notices = Notices(config_path.with_suffix(".sqlite3"), targets, routers) if targets else None
         for router in routers.values():
             threading.Thread(target=poll, args=(router, notices, interval, tuple(extensions.values())), daemon=True).start()
         for worker in bots + ([notices] if notices else []):

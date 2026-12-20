@@ -8,14 +8,41 @@ static usbh_cdc_port_handle_t s_at_port;
 static unsigned s_session;
 static atomic_uint s_home_tick;
 static bool s_home_only, s_auto_apn, s_dial_sent;
-static bool s_fallback, s_retried_apn;
+static bool s_automatic, s_fallback;
+// PPP start may return "not idle" for a few polls after enumeration.
+// Issue at most one PDP write for the chosen profile in a USB session.
+static const char *s_context;
+static const modem30_profile_t *s_profiles;
+static unsigned s_default_slot=1, s_dial_slot;
+// At most one automatic re-enumeration per slot and boot. A candidate is
+// recomputed on the new session, never sent blindly to a replacement SIM.
+static struct { bool used; const char *failed; } s_retry[2];
 static TickType_t s_attach_tick, s_fallback_tick;
 static _Atomic(const char *) s_applied_apn;
 
 void usb_modem_policy(bool home_only, bool automatic_apn)
 {
     s_home_only = home_only;
-    s_auto_apn = automatic_apn;
+    s_auto_apn = s_automatic = automatic_apn;
+}
+
+void usb_modem_profiles(const modem30_profile_t *profiles, unsigned fallback)
+{
+    s_profiles=profiles;
+    s_default_slot=fallback==2 ? 2 : 1;
+    s_auto_apn=s_automatic || profiles[0].mode || profiles[1].mode;
+}
+
+static unsigned modem30_index(const modem27_radio_t *radio)
+{
+    return (radio->slot==1 || radio->slot==2 ? radio->slot : s_default_slot)-1;
+}
+
+static unsigned modem30_mode(const modem27_radio_t *radio)
+{
+    if (!s_auto_apn) return PROFILE30_INHERIT; // network APN takes priority
+    unsigned mode=s_profiles ? s_profiles[modem30_index(radio)].mode : 0;
+    return mode ? mode : s_automatic ? PROFILE30_AUTO : PROFILE30_INHERIT;
 }
 
 const char *usb_modem_auto_apn(void)
@@ -104,6 +131,7 @@ static void modem27_detach(uint8_t address)
     xSemaphoreTake(s_serial, portMAX_DELAY);
     if (address == s_address || !s_at_port) {
         s_fallback = s_dial_sent = false;
+        s_context = NULL;
         atomic_store(&s_applied_apn, NULL);
         atomic_store(&s_home_tick, 0);
         s_has_at_port = false;
@@ -180,35 +208,56 @@ static bool modem27_ec25(unsigned session, at_reply_t *r)
            (at_line(r->data, "EC25\r\n") || at_line(r->data, "Quectel EC25\r\n"));
 }
 
-static unsigned modem29_read_slot(unsigned session, at_reply_t *r)
+static unsigned modem29_read_slot(unsigned session, at_reply_t *r, modem27_radio_t *info)
 {
-    if (modem27_query(session,"AT+QDSIM=?\r",r,false)!=ESP_OK || !modem29_dual(r->data))
+    esp_err_t err=modem27_query(session,"AT+QDSIM=?\r",r,false);
+    if (err!=ESP_OK || !modem29_dual(r->data)) {
+        // A timeout, malformed OK or SIM-busy error does not mean that the
+        // modem is single-SIM. Never downgrade a previously verified dual.
+        bool unsupported=err==ESP_ERR_NOT_SUPPORTED &&
+            (at_line(r->data,"ERROR\r\n") || at_line(r->data,"+CME ERROR: 4\r\n") ||
+             at_line(r->data,"+CME ERROR: operation not supported\r\n"));
+        if (info) info->slot_pending=info->dual_seen || !unsupported;
         return 0;
-    return modem27_query(session,"AT+QDSIM?\r",r,false)==ESP_OK ? modem29_slot(r->data) : 0;
+    }
+    unsigned slot=modem27_query(session,"AT+QDSIM?\r",r,false)==ESP_OK ? modem29_slot(r->data) : 0;
+    if (info) {
+        info->dual_seen=true;
+        info->slot_pending=!slot;
+    }
+    return slot;
 }
 
-// Called only by the serialized PPP reader. Limit extra queries during
-// alignment and roaming checks. An unplug drops every cached capability.
+// Retry unresolved slot discovery after 5 s, independently of the 30 s
+// cache for carrier aggregation and temperature. Unplug invalidates both.
 static void modem29_read(modem27_radio_t *info, at_reply_t *r)
 {
     static unsigned checked;
-    static TickType_t when;
+    static TickType_t when, slot_at;
     unsigned session=info->session;
+    TickType_t now=xTaskGetTickCount();
     xSemaphoreTake(s_serial,portMAX_DELAY);
     bool supported=s_quectel && s_session==session;
-    if (supported && checked==session && xTaskGetTickCount()-when<pdMS_TO_TICKS(30000)) {
-        info->ca_count=s_radio.ca_count;
-        memcpy(info->ca,s_radio.ca,sizeof(info->ca));
-        info->temperature_valid=s_radio.temperature_valid;
-        info->temperature=s_radio.temperature;
-        info->slot=s_radio.slot;
-        supported=false;
+    bool refresh=checked!=session || now-when>=pdMS_TO_TICKS(30000);
+    if (supported) {
+        info->dual_seen=s_radio.dual_seen || s_radio.slot;
+        if (!refresh) {
+            info->ca_count=s_radio.ca_count;
+            memcpy(info->ca,s_radio.ca,sizeof(info->ca));
+            info->temperature_valid=s_radio.temperature_valid;
+            info->temperature=s_radio.temperature;
+            info->slot=s_radio.slot;
+            info->slot_pending=s_radio.slot_pending;
+            supported=info->slot_pending && now-slot_at>=pdMS_TO_TICKS(5000);
+        }
     }
     xSemaphoreGive(s_serial);
     if (!supported) return;
+    slot_at=now;
+    info->slot=modem29_read_slot(session,r,info);
+    if (!refresh) return;
     checked=session;
-    when=xTaskGetTickCount();
-    info->slot=modem29_read_slot(session,r);
+    when=now;
     if (modem27_query(session,"AT+QCAINFO\r",r,false)==ESP_OK) modem29_ca(r->data,info);
     if (modem27_query(session,"AT+QTEMP\r",r,false)==ESP_OK) modem29_temperature(r->data,info);
 }
@@ -218,6 +267,8 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
     modem27_radio_t info;
     if (!usb_modem_radio(&info)) return;
     unsigned session = info.session;
+    uint8_t prior_slot=info.slot, prior_spn=info.spn;
+    int prior_sim=info.sim;
     at_reply_t r;
     int rssi;
     info = (modem27_radio_t){.session=session, .registration=-1, .rssi=-999,
@@ -264,8 +315,18 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
         }
     }
     modem29_read(&info,&r);
+    if (info.sim==SIM_READY && modem30_mode(&info)==PROFILE30_AUTO) {
+        if (prior_sim==SIM_READY && prior_slot==info.slot) info.spn=prior_spn;
+        else if (modem27_query(session,"AT+CRSM=176,28486,0,0,17\r",&r,false)==ESP_OK)
+            info.spn=modem30_spn(r.data);
+    }
     xSemaphoreTake(s_serial, portMAX_DELAY);
-    if (session == s_session) s_radio = info;
+    if (session == s_session) {
+        info.apn_state=s_radio.apn_state;
+        info.apn_manual=s_radio.apn_manual;
+        info.apn_fallback=s_radio.apn_fallback;
+        s_radio=info;
+    }
     xSemaphoreGive(s_serial);
 }
 
@@ -275,48 +336,87 @@ static void modem28_dial(void)
 {
     if (!s_home_only && !s_auto_apn) return;
     xSemaphoreTake(s_serial, portMAX_DELAY);
-    modem27_radio_t info = s_radio;
-    unsigned session = s_session;
-    bool attached = s_at_port != NULL, started = s_dial_sent;
-    TickType_t age = xTaskGetTickCount() - s_attach_tick;
+    modem27_radio_t info=s_radio;
+    unsigned session=s_session, slot=modem30_index(&info);
+    bool attached=s_at_port!=NULL, started=s_dial_sent;
+    bool second=s_retry[slot].used;
+    const char *failed=s_retry[slot].failed;
+    bool configured=s_context && s_dial_slot==slot;
+    const char *context=configured ? s_context : NULL;
+    TickType_t age=xTaskGetTickCount()-s_attach_tick;
     xSemaphoreGive(s_serial);
     if (started || (s_home_only && (!attached || !usb_modem_home()))) return;
-    // Let an idle modem finish registration first. If a modem lacks
-    // extended AT reporting, APN auto alone retains the modem default.
+    if (s_auto_apn && (info.slot_pending ||
+        (!attached && s_profiles && (s_profiles[0].mode || s_profiles[1].mode)))) return;
     if (attached && info.registration>=0 && info.registration!=1 && info.registration!=5) return;
-    const char *apn = attached && s_auto_apn && usb_modem_home() ? modem28_detect(&info) : NULL;
-    // CEREG and COPS can lag the first AT response by several seconds.
-    if (attached && s_auto_apn && !apn && age<pdMS_TO_TICKS(30000)) return;
-    if (apn && !usb_modem_auto_apn()) {
-        char cmd[80];
-        at_reply_t r;
-        snprintf(cmd, sizeof(cmd), "AT+CGDCONT=1,\"IP\",\"%s\"\r", apn);
-        if (modem27_query(session, cmd, &r, false)==ESP_OK) {
-            xSemaphoreTake(s_serial, portMAX_DELAY);
-            if (session==s_session) atomic_store(&s_applied_apn, apn);
-            xSemaphoreGive(s_serial);
+    unsigned mode=modem30_mode(&info);
+    bool manual=mode==PROFILE30_MANUAL, automatic=mode==PROFILE30_AUTO;
+    const char *apn=NULL;
+    if (manual) {
+        if (!attached || info.sim!=SIM_READY || info.apn_state==APN30_REJECTED) return;
+        apn=s_profiles[slot].apn;
+        if (!modem30_valid_apn(apn)) return;
+    } else if (automatic && attached) {
+        if (usb_modem_home()) apn=modem28_detect(&info);
+        // CEREG and COPS can lag the first AT response by several seconds.
+        if (!apn && age<pdMS_TO_TICKS(30000)) return;
+        if (second && failed && apn && !strcmp(failed,apn)) {
+            const char *host=modem28_apn(info.plmn);
+            // An empty APN requests network selection. Merely skipping
+            // CGDCONT would leave the previously failed PDP context active.
+            apn=host && strcmp(host,apn) ? host : "";
         }
     }
-    xSemaphoreTake(s_serial, portMAX_DELAY);
-    if (session==s_session && (!s_home_only || usb_modem_home()) &&
-        usbh_modem_ppp_start(0)==ESP_OK) {
-        s_dial_sent = true;
-        s_fallback = attached && s_auto_apn && !usb_modem_auto_apn();
-        s_fallback_tick = xTaskGetTickCount();
+    if (configured) apn=context;
+    bool rejected=configured && info.apn_state==APN30_REJECTED;
+    if (apn && !configured) {
+        char cmd[96];
+        at_reply_t r;
+        snprintf(cmd,sizeof(cmd),"AT+CGDCONT=1,\"IP\",\"%s\"\r",apn);
+        rejected=modem27_query(session,cmd,&r,false)!=ESP_OK;
+    }
+    xSemaphoreTake(s_serial,portMAX_DELAY);
+    if (session==s_session) {
+        s_context=apn;
+        s_dial_slot=slot;
+        if (rejected) s_radio.apn_state=APN30_REJECTED;
+        if (!manual && !rejected) atomic_store(&s_applied_apn,apn);
+        if (!(manual && rejected) && (!s_home_only || usb_modem_home()) &&
+            usbh_modem_ppp_start(0)==ESP_OK) {
+            s_dial_sent=true;
+            s_fallback=attached && automatic && !rejected;
+            s_fallback_tick=xTaskGetTickCount();
+            s_radio.apn_manual=manual;
+            s_radio.apn_fallback=automatic && second;
+            if (!rejected && (manual || automatic)) s_radio.apn_state=APN30_TESTING;
+        }
     }
     xSemaphoreGive(s_serial);
 }
 
-// Once per boot, recover a default-profile dial that never obtained an
-// address and whose home APN subsequently became known. Never interrupt
-// a working session. The WAN monitor owns the actual USB restart.
-bool usb_modem_retry_apn(bool connected)
+// The WAN monitor supplies the result of both probes bound to this USB
+// netif. A PPP address alone is insufficient. Never rotate a verified APN
+// on a later outage. The independent watchdog keeps its own backoff.
+bool usb_modem_retry_apn(bool verified)
 {
     if (!s_auto_apn || !s_serial || xSemaphoreTake(s_serial,0)!=pdTRUE) return false;
-    if (connected) s_fallback=false;
-    bool retry = s_fallback && !s_retried_apn && usb_modem_home() &&
-        xTaskGetTickCount()-s_fallback_tick>=pdMS_TO_TICKS(45000) && modem28_detect(&s_radio);
-    if (retry) s_retried_apn=true;
+    bool retry=false;
+    unsigned slot=modem30_index(&s_radio);
+    if (s_dial_sent && s_at_port && !s_radio.slot_pending && slot==s_dial_slot &&
+        (s_radio.apn_state==APN30_TESTING || s_radio.apn_state==APN30_FAILED)) {
+        if (verified) {
+            s_fallback=false;
+            s_radio.apn_state=APN30_VERIFIED;
+        } else if (xTaskGetTickCount()-s_fallback_tick>=pdMS_TO_TICKS(45000)) {
+            s_radio.apn_state=APN30_FAILED;
+            if (s_fallback && !s_retry[slot].used && usb_modem_home() && modem28_detect(&s_radio)) {
+                s_retry[slot].used=true;
+                s_retry[slot].failed=usb_modem_auto_apn();
+                s_radio.apn_state=APN30_RETRY;
+                retry=true;
+            }
+        }
+    }
     xSemaphoreGive(s_serial);
     return retry;
 }
@@ -456,7 +556,7 @@ esp_err_t usb_modem_switch(unsigned session, unsigned from, unsigned to)
     modem27_radio_t info;
     esp_err_t err=ESP_ERR_NOT_SUPPORTED;
     if (usb_modem_radio(&info) && info.session==session && info.slot==from &&
-        modem29_read_slot(session,&r)==from) {
+        modem29_read_slot(session,&r,NULL)==from) {
         // Invalidate roaming permission before issuing a SIM-changing command.
         atomic_store(&s_home_tick,0);
         err=modem27_query(session,to==1 ? "AT+QDSIM=0\r" : "AT+QDSIM=1\r",&r,false);
@@ -464,13 +564,14 @@ esp_err_t usb_modem_switch(unsigned session, unsigned from, unsigned to)
         // pending replies and APN selection, never blindly retry the write.
         if (err==ESP_OK || err==ESP_ERR_TIMEOUT) {
             vTaskDelay(pdMS_TO_TICKS(1000));
-            if (err==ESP_OK && modem29_read_slot(session,&r)!=to) err=ESP_ERR_INVALID_RESPONSE;
+            if (err==ESP_OK && modem29_read_slot(session,&r,NULL)!=to) err=ESP_ERR_INVALID_RESPONSE;
             xSemaphoreTake(s_serial,portMAX_DELAY);
             bool same=session==s_session && s_at_port;
             if (same) {
                 s_radio=(modem27_radio_t){.session=++s_session,.registration=-1,.rssi=-999,
                     .rsrp=-999,.rsrq_x2=-999,.sinr_x5=-999};
                 s_fallback=s_dial_sent=false;
+                s_context=NULL;
                 atomic_store(&s_applied_apn,NULL);
             }
             xSemaphoreGive(s_serial);

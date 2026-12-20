@@ -6,7 +6,12 @@
 
 // Load before USB begins, including in Mini mode. Safe for packet hooks.
 void rb27_modem_policy_init(void);
+extern bool rb30_slot_apn; // immutable after radio initialization
 bool rb27_roaming_blocked(void);
+// The link may bootstrap SNTP while client traffic waits for a clock.
+// Explicit billing, data quota and roaming denials still apply.
+bool rb30_spend_denied(void);
+bool rb30_mobile_link_blocked(void);
 bool rb27_modem_poll_due(int64_t sec);
 void rb27_modem_link(bool up, int internet, int dns);
 bool rb27_modem_busy(void);

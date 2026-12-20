@@ -1,23 +1,36 @@
 #pragma once
 #include "rb29_portal.h"
+#include "rb27_access.h"
+#include "rb_access_family.h"
+#include "web_password.h"
 #include "router_config.h"
 #include "wifi_config.h"
 #include "mbedtls/platform_util.h"
 
 // This is a separate HTTP server for the temporary single-station WPA guest
 // network. It has no admin endpoints, session parser or static panel assets.
-static uint32_t rb29_socket_ip(int fd,bool peer)
+static uint32_t rb30_endpoint(int fd,bool peer,uint16_t *port)
 {
     struct sockaddr_in6 addr;
     socklen_t len=sizeof(addr);
     struct sockaddr *a=(struct sockaddr *)&addr;
     if ((peer ? getpeername(fd,a,&len) : getsockname(fd,a,&len))!=0) return 0;
-    if (addr.sin6_family==AF_INET) return ((struct sockaddr_in *)a)->sin_addr.s_addr;
+    if (addr.sin6_family==AF_INET) {
+        const struct sockaddr_in *v4=(struct sockaddr_in *)a;
+        if (port) *port=ntohs(v4->sin_port);
+        return v4->sin_addr.s_addr;
+    }
     static const unsigned char mapped[12]={[10]=255,[11]=255};
     if (addr.sin6_family!=AF_INET6 || memcmp(addr.sin6_addr.s6_addr,mapped,sizeof(mapped))) return 0;
+    if (port) *port=ntohs(addr.sin6_port);
     uint32_t ip;
     memcpy(&ip,addr.sin6_addr.s6_addr+12,4);
     return ip;
+}
+
+static uint32_t rb29_socket_ip(int fd,bool peer)
+{
+    return rb30_endpoint(fd,peer,NULL);
 }
 
 static esp_err_t rb29_guest_open(httpd_handle_t server,int fd)
@@ -137,4 +150,72 @@ static httpd_handle_t rb29_guest_server(void)
     }
     web_ui_port=80;
     return server;
+}
+
+// A separate home AP page. It never loads the dashboard, handles a cookie,
+// selects a profile by form data or receives the administrative request id.
+static const char *rb30_child_reason(const char *reason)
+{
+    if (!strcmp(reason,"minutes")) return "Минуты закончились · Out of minutes";
+    if (!strcmp(reason,"block")) return "Интернет заблокирован · Device blocked";
+    if (!strcmp(reason,"hours") || !strcmp(reason,"holiday") || !strcmp(reason,"groupHours"))
+        return "Сейчас время отдыха · Outside access hours";
+    if (!strcmp(reason,"data") || !strcmp(reason,"daily") || !strcmp(reason,"monthly"))
+        return "Трафик закончился · Data limit reached";
+    if (!strcmp(reason,"dataLow")) return "Трафик почти закончился · Data nearly used up";
+    if (!strcmp(reason,"clock")) return "Ждём настройки часов · Waiting for clock sync";
+    if (!strcmp(reason,"speed") || !strcmp(reason,"groupSpeed"))
+        return "Скорость ограничена · Speed limit active";
+    if (!strcmp(reason,"dns")) return "Работает фильтр сайтов · Website filter active";
+    if (!strcmp(reason,"none")) return "Доступ разрешён · Access allowed";
+    return "Доступ ограничен · Access restricted";
+}
+
+static esp_err_t rb30_child_page(httpd_req_t *req)
+{
+    int fd=httpd_req_to_sockfd(req);
+    uint16_t port=0,local=0;
+    uint32_t peer=rb30_endpoint(fd,true,&port);
+    bool tls=rb_access_tls(), post=req->method==HTTP_POST;
+    char host[32],origin[40],canonical[40];
+    const uint8_t *ip=(const uint8_t *)&my_ap_ip;
+    int n=snprintf(canonical,sizeof(canonical),"%s://%u.%u.%u.%u",tls?"https":"http",ip[0],ip[1],ip[2],ip[3]);
+    if (web_ui_port!=(tls?443:80))
+        snprintf(canonical+n,sizeof(canonical)-n,":%u",web_ui_port);
+    rb30_child_t child;
+    httpd_resp_set_hdr(req,"Cache-Control","no-store");
+    httpd_resp_set_hdr(req,"Referrer-Policy","same-origin");
+    httpd_resp_set_hdr(req,"Content-Security-Policy",
+        "default-src 'none';style-src 'unsafe-inline';form-action 'self';base-uri 'none';frame-ancestors 'none'");
+    httpd_resp_set_type(req,"text/html; charset=utf-8");
+    if (!my_ap_ip || rb30_endpoint(fd,false,&local)!=my_ap_ip || local!=web_ui_port ||
+        strcmp(req->uri,"/child") || req->content_len || (!post && req->method!=HTTP_GET) ||
+        httpd_req_get_hdr_value_str(req,"Host",host,sizeof(host))!=ESP_OK ||
+        strcmp(host,canonical+(tls?8:7)) || (post &&
+        (httpd_req_get_hdr_value_str(req,"Origin",origin,sizeof(origin))!=ESP_OK || strcmp(origin,canonical))) ||
+        !ap_passwd || strlen(ap_passwd)<8 || !is_web_password_set() ||
+        !rb30_child(peer,port,local,post,&child)) {
+        httpd_resp_set_status(req,"403 Forbidden");
+        httpd_resp_sendstr_chunk(req,"Нет доступа · Access denied");
+        httpd_resp_send_chunk(req,NULL,0);
+        return ESP_FAIL;
+    }
+    static const char *const result[]={
+        "Запрос недоступен · Request unavailable",
+        "<form method=post action=/child><button>Попросить ещё 30 минут<br>Ask for 30 more minutes</button></form>",
+        "Ждём ответа до 10 минут · Waiting up to 10 minutes for a reply",
+        "Добавлено 30 минут · 30 minutes added",
+        "Запрос отклонён · Request declined"
+    };
+    if (httpd_resp_sendstr_chunk(req,
+        "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>Моё время · My time</title><style>body{margin:12vh auto;max-width:24rem;"
+        "background:#eef5f3;color:#123933;font:17px/1.5 system-ui;text-align:center;padding:1rem}"
+        "button{background:#115549;color:white;padding:1rem;border:0;border-radius:12px;font:inherit}"
+        "a{color:#115549}</style><h1>Моё время<br>My time</h1><p>")!=ESP_OK ||
+        httpd_resp_sendstr_chunk(req,rb30_child_reason(child.reason))!=ESP_OK ||
+        httpd_resp_sendstr_chunk(req,"</p>")!=ESP_OK ||
+        httpd_resp_sendstr_chunk(req,result[child.state])!=ESP_OK ||
+        httpd_resp_sendstr_chunk(req,"<p><a href=/child>Обновить · Refresh</a>")!=ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req,NULL,0);
 }

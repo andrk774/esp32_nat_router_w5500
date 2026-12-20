@@ -154,6 +154,8 @@ static void home_test(void){
     s=report();assert(strstr(s,"\"bonus\":0"));free(s);
 }
 
+#include "family30.h"
+
 static void portal_test(void){
     assert(act("portal","{\"enabled\":true,\"logo\":\"<img>\"}")==ESP_ERR_INVALID_ARG);
     char logo[401],json[500];
@@ -243,7 +245,9 @@ static void captive_answer(void){
 int main(void){
     home_test();
     captive_answer();
+    family30();
     portal_test();
+    batch30();
     cJSON_Delete(out);
     puts("Family profiles and one-use voucher tests passed");
 }

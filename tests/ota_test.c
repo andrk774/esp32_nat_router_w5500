@@ -19,8 +19,12 @@ static const esp_partition_t slots[] = {{0x20000}, {0x420000}};
 static const esp_partition_t *boot, *next;
 static esp_ota_img_states_t images[2];
 static esp_err_t state_error, confirm_error, rollback_error, clock_error;
-static bool watchdog;
+static bool watchdog, corrupt_fallback;
 static unsigned confirms, rollbacks, waits;
+#if CONFIG_ROUTER_UNIVERSAL
+static unsigned power_waits, ready_after;
+bool rb30_ota_power_ok(void) { return power_waits >= ready_after; }
+#endif
 static jmp_buf reboot;
 static esp_netif_t lan;
 static esp_netif_dhcp_status_t dhcp;
@@ -49,11 +53,16 @@ esp_err_t esp_ota_mark_app_valid_cancel_rollback(void)
     return confirm_error;
 }
 _Noreturn void esp_restart(void) { longjmp(reboot, 1); }
+bool esp_ota_check_rollback_is_possible(void)
+{
+    return next == &slots[1] && images[1] == ESP_OTA_IMG_VALID && !corrupt_fallback;
+}
 esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void)
 {
     assert(!confirms && !rollbacks);
     ++rollbacks;
     if (rollback_error) return rollback_error;
+    if (!esp_ota_check_rollback_is_possible()) return ESP_ERR_OTA_ROLLBACK_FAILED;
     images[0] = ESP_OTA_IMG_INVALID;
     esp_restart();
 }
@@ -76,6 +85,12 @@ void wdt_hal_disable(wdt_hal_context_t *wdt) { assert(wdt->unlocked); watchdog =
 void vTaskDelay(unsigned ticks)
 {
     assert(ota_trial_pending() && watchdog && !ota_trial_update_allowed());
+#if CONFIG_ROUTER_UNIVERSAL
+    if (ticks == pdMS_TO_TICKS(1000)) {
+        assert(++power_waits <= 10);
+        return;
+    }
+#endif
     assert(ticks == pdMS_TO_TICKS(15000));
     ++waits;
 }
@@ -107,7 +122,10 @@ static void reset(esp_ota_img_states_t current)
     images[1] = ESP_OTA_IMG_VALID;
     state_error = confirm_error = rollback_error = clock_error = ESP_OK;
     confirms = rollbacks = waits = 0;
-    watchdog = ap_disabled = false;
+#if CONFIG_ROUTER_UNIVERSAL
+    power_waits = ready_after = 0;
+#endif
+    watchdog = ap_disabled = corrupt_fallback = false;
     lan.up = true;
     actual_ip = my_ap_ip = 0x0104a8c0;
     dhcp = ESP_NETIF_DHCP_STARTED;
@@ -230,11 +248,54 @@ static void test_failure(void)
     assert(!rollbacks && !confirms);
 
     reset(ESP_OTA_IMG_PENDING_VERIFY);
-    rollback_error = ESP_ERR_OTA_ROLLBACK_FAILED;
+    next = NULL;
     ota_trial_begin();
     ota_trial_ready(false);
     assert(!strcmp(ota_trial_status(), "no fallback"));
     assert(!watchdog && !confirms && !ota_trial_update_allowed());
+}
+
+static void test_trial_power_cycle(void)
+{
+    reset(ESP_OTA_IMG_PENDING_VERIFY);
+    ota_trial_begin();
+    assert(watchdog && !ota_trial_update_allowed() && !confirms);
+    // Power loss before confirmation. IDF marks the trial ABORTED, and
+    // restarts from the old valid image (running partition always slots[0]).
+    assert(images[0] == ESP_OTA_IMG_PENDING_VERIFY && images[1] == ESP_OTA_IMG_VALID);
+    reset(ESP_OTA_IMG_VALID);
+    images[1] = ESP_OTA_IMG_ABORTED;
+    ota_trial_begin();
+    ota_trial_ready(true);
+    assert(!strcmp(ota_trial_status(),"rolled back") && !watchdog && !confirms);
+    assert(ota_trial_update_allowed());
+
+#if CONFIG_ROUTER_UNIVERSAL
+    reset(ESP_OTA_IMG_PENDING_VERIFY);
+    ready_after = 20;
+    expect_restart(true);
+    assert(!confirms && !rollbacks && images[0] == ESP_OTA_IMG_PENDING_VERIFY);
+    for (int corrupt = 0; corrupt <= 1; ++corrupt) {
+        reset(ESP_OTA_IMG_PENDING_VERIFY);
+        if (corrupt) corrupt_fallback = true;
+        else next = NULL;
+        ready_after = 20;
+        if (setjmp(reboot)) assert(0 && "must keep recovery session open without a usable fallback");
+        ota_trial_begin();
+        ota_trial_ready(true);
+        assert(!strcmp(ota_trial_status(), "no fallback") && ota_trial_pending());
+        assert(!watchdog && !confirms && !rollbacks && !ota_trial_update_allowed());
+        assert(images[0] == ESP_OTA_IMG_PENDING_VERIFY);
+    }
+    reset(ESP_OTA_IMG_PENDING_VERIFY);
+    ready_after = 3;
+    ota_trial_begin();
+    ota_trial_ready(true);
+    assert(power_waits == 3 && confirms == 1 && images[0] == ESP_OTA_IMG_VALID);
+    // A reset after confirmation must not initiate another trial.
+    ota_trial_begin();
+    assert(!strcmp(ota_trial_status(),"valid") && ota_trial_update_allowed());
+#endif
 }
 #endif
 
@@ -245,6 +306,7 @@ int main(void)
     test_incompatible();
     test_confirmation();
     test_failure();
+    test_trial_power_cycle();
     puts("OTA trial tests passed");
 #else
     ota_trial_begin();

@@ -33,6 +33,7 @@ if __name__ == "__main__":
             "tests/qr_test.c", "components/http_server/wifi_qr.c",
             "components/http_server/qr/qrcodegen.c", "-o", program,
         ], check=True)
+        check_qr(program, "@router", "https://192.168.4.1:8443", False, "https://192.168.4.1:8443")
         check_qr(program, "Guest", "", False, "WIFI:T:nopass;S:Guest;;")
         check_qr(program, "Legacy", "short", True, "WIFI:T:nopass;S:Legacy;H:true;;")
         check_qr(program, "Café", "abcdefgh", False, "WIFI:T:WPA;S:Café;P:abcdefgh;;")

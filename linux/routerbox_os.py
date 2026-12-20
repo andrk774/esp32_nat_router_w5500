@@ -6,33 +6,23 @@ from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 import json
 import os
 from pathlib import Path
-import re
+import shutil
+import signal
 import stat
 import subprocess
 import sys
 import time
 import tomllib
 
+# The service uses Python -I. Load the companion module only from the installed
+# script directory and keep cwd and user site packages off the search path.
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from routerbox_features import (Options, check_capabilities, matches, number, options,
+                                radio_inventory, require, subnet, table, valid_port)
+
 WORK = Path("/run/routerbox-os")
-PRIVATE = [IPv4Network(x) for x in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
-
-
-def require(ok, error):
-    if not ok:
-        raise ValueError(error)
-
-
-def number(n, low, high):
-    return type(n) is int and low <= n <= high
-
-
-def table(data, mandatory, optional=()):
-    require(isinstance(data, dict) and set(mandatory) <= data.keys()
-            and data.keys() <= set(mandatory) | set(optional), "Missing or unknown configuration fields")
-
-
-def matches(pattern, value):
-    return isinstance(value, str) and re.fullmatch(pattern, value)
 
 
 @dataclass(frozen=True)
@@ -54,23 +44,30 @@ class Config:
     ports: tuple
     vlans: tuple
     lan: str
-    address: IPv4Interface
+    address: IPv4Interface | None
     dns: tuple
     wans: tuple
     domains: tuple
+    ethernet: str
+    extra: Options
 
 
 def parse(data):
-    table(data, ("lan", "wan"), ("route",))
+    require(isinstance(data, dict), "Expected a configuration table")
+    leaf = isinstance(data.get("mesh"), dict) and data["mesh"].get("role") == "leaf"
+    if leaf:
+        table(data, ("lan", "mesh"), ("wifi",))
+        table(data["lan"], ("port",), ("vlan",))
+    else:
+        table(data, ("lan", "wan"), ("route", "wifi", "guest", "radius", "mesh", "sqm", "ha"))
+        table(data["lan"], ("port", "address", "dns"), ("vlan",))
+        require(isinstance(data["wan"], list) and 1 <= len(data["wan"]) <= 4, "Expected 1–4 WANs")
     lan = data["lan"]
-    table(lan, ("port", "address", "dns"), ("vlan",))
-    require(isinstance(data["wan"], list) and 1 <= len(data["wan"]) <= 4, "Expected 1–4 WANs")
     ports, vlans, connections = [], [], set()
 
     def device(entry, index):
         port = entry["port"]
-        require(matches("[A-Za-z][A-Za-z0-9_-]{0,14}", port)
-                and not matches("lo|rb[vp][0-9]+|rblan|all|default", port), "Invalid port")
+        require(valid_port(port), "Invalid port")
         tag = entry.get("vlan")
         require(tag is None or number(tag, 1, 4094), "Invalid VLAN ID")
         require((port, tag) not in connections, "Duplicate port and VLAN")
@@ -84,11 +81,11 @@ def parse(data):
         return name
 
     local = device(lan, None)
-    require(isinstance(lan["address"], str), "Invalid LAN address")
-    address = IPv4Interface(lan["address"])
+    if leaf:
+        extra = options(data, ports, None, (), ())
+        return Config(tuple(ports), tuple(vlans), "rbbr", None, (), (), (), local, extra)
+    address = subnet(lan["address"])
     net = address.network
-    require(net.prefixlen in range(16, 30) and address.ip == net.network_address + 1
-            and any(net.subnet_of(block) for block in PRIVATE), "Use the first host of an RFC1918 /16–/29")
     require(isinstance(lan["dns"], list) and 1 <= len(lan["dns"]) <= 4, "Expected 1–4 DNS servers")
     for server in lan["dns"]:
         require(isinstance(server, str), "Invalid DNS server")
@@ -117,19 +114,44 @@ def parse(data):
         require(all(not ("." + host).endswith("." + d) and not ("." + d).endswith("." + host)
                     for d in domains), "Overlapping domains")
         domains[host] = wans[name].mark
-    return Config(tuple(ports), tuple(vlans), local, address, tuple(lan["dns"]),
-                  tuple(wans.values()), tuple(domains.items()))
+    dns = tuple(lan["dns"])
+    upstreams = tuple(wans.values())
+    extra = options(data, ports, address, dns, upstreams)
+    return Config(tuple(ports), tuple(vlans), "rbbr" if extra.radios else local,
+                  address, dns, upstreams, tuple(domains.items()), local, extra)
 
 
 def firewall(cfg):
+    if not cfg.address:
+        return """table inet routerbox {
+ chain input { type filter hook input priority filter; policy drop; }
+ chain forward { type filter hook forward priority filter; policy drop; }
+}
+"""
     lan, subnet = cfg.lan, cfg.address.network
+    guest, ha = cfg.extra.guest, cfg.extra.ha
     rules = ["table inet routerbox {"]
+    if guest:
+        rules += [
+            " chain guest_source {",
+            "  type filter hook prerouting priority raw; policy accept;",
+            '  iifname "rbguest" ip saddr 0.0.0.0 udp sport 68 udp dport 67 return',
+            f'  iifname "rbguest" ip saddr {guest.address.network} return',
+            '  iifname "rbguest" drop',
+            " }",
+        ]
     for i, _ in enumerate(cfg.domains):
         rules.append(f" set d{i} {{ type ipv4_addr; flags timeout; timeout 1h; size 8192; }}")
     rules += [
         " chain balance { }",
         " chain classify {",
         "  type filter hook prerouting priority mangle; policy accept;",
+    ]
+    if guest:
+        rules += ['  iifname "rbguest" udp sport 68 udp dport 67 return',
+                  '  iifname "rbguest" ct state new ct mark 0 jump balance',
+                  '  iifname "rbguest" meta mark set ct mark']
+    rules += [
         f'  iifname != "{lan}" return',
         "  meta nfproto != ipv4 return",
         f"  ip saddr != {subnet} return",
@@ -145,6 +167,15 @@ def firewall(cfg):
         " chain input {",
         "  type filter hook input priority filter; policy drop;",
         '  iifname "lo" accept',
+    ]
+    if guest:
+        rules += ['  iifname "rbguest" ip daddr { 255.255.255.255, '
+                  + str(guest.address.ip) + ' } udp sport 68 udp dport 67 accept',
+                  '  iifname "rbguest" drop']
+    if ha:
+        rules += [f'  iifname "{lan}" ip saddr {ha.peer} ip daddr {ha.local} ip ttl 255 ip protocol 112 accept',
+                  "  ip protocol 112 drop"]
+    rules += [
         "  ct state established,related accept",
         f'  iifname "{lan}" udp dport {{ 53, 67 }} accept',
         f'  iifname "{lan}" tcp dport 53 accept',
@@ -163,6 +194,20 @@ def firewall(cfg):
         "  type filter hook forward priority filter; policy drop;",
         "  ct state invalid drop",
         "  tcp flags & syn == syn tcp option maxseg size > 1452 tcp option maxseg size set 1452",
+    ]
+    if guest:
+        # A guest may never hit the main LAN return rule, even if conntrack
+        # recognizes a tuple. Limit both directions to the selected uplinks.
+        rules += [f'  iifname "{lan}" ip daddr {guest.address.network} drop',
+                  '  iifname "rbguest" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, '
+                  '127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, '
+                  '198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 } drop']
+        for wan in cfg.wans:
+            rules += [f'  iifname "rbguest" oifname "{wan.output}" ip saddr {guest.address.network} '
+                      f'ct mark {wan.mark} accept',
+                      f'  iifname "{wan.output}" oifname "rbguest" ct state established,related accept']
+        rules.append('  iifname "rbguest" drop')
+    rules += [
         f'  oifname "{lan}" ct state established,related accept',
     ]
     for wan in cfg.wans:
@@ -177,6 +222,8 @@ def firewall(cfg):
     ]
     for wan in cfg.wans:
         rules.append(f'  oifname "{wan.output}" ip saddr {subnet} masquerade')
+        if guest:
+            rules.append(f'  oifname "{wan.output}" ip saddr {guest.address.network} masquerade')
     return "\n".join(rules + [" }", "}", ""])
 
 
@@ -196,13 +243,38 @@ def quoted(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def files(cfg, keys=None):
-    out = {"rules.nft": firewall(cfg)}
+def pools(cfg):
+    net = cfg.address.network
+    first, last = net.network_address + 2, net.broadcast_address - 1
+    if cfg.extra.ha:
+        # Reserve the virtual gateway and both physical addresses. Split the
+        # remainder so an unsynchronized standby never reissues an active lease.
+        middle = net.network_address + net.num_addresses // 2
+        return [(first + 2, middle)] if cfg.extra.ha.node == 1 else [(middle + 1, last)]
+    if cfg.extra.radius:
+        server = cfg.extra.radius.server
+        return [(a, b) for a, b in ((first, server - 1), (server + 1, last)) if a <= b]
+    return [(first, last)]
+
+
+def files(cfg, keys=None, wireless=None):
+    out = {"rules.nft": firewall(cfg), **cfg.extra.wireless_files(wireless)}
+    if not cfg.address:
+        return out
     subnet = cfg.address.network
+    if cfg.extra.ha:
+        out["keepalived.conf"] = cfg.extra.ha.config(cfg.lan, cfg.address)
+    if cfg.extra.guest:
+        addr = cfg.extra.guest.address
+        net = addr.network
+        out["guest.conf"] = "\n".join([
+            "port=0", "bind-dynamic", "interface=rbguest", "pid-file=", "leasefile-ro",
+            f"dhcp-range={net.network_address + 2},{net.broadcast_address - 1},{net.netmask},1h",
+            f"dhcp-option=option:router,{addr.ip}", f"dhcp-option=option:dns-server,{','.join(cfg.dns)}", ""])
     dns = ["no-resolv", "no-hosts", "bind-dynamic", f"interface={cfg.lan}", "domain-needed",
-           "pid-file=", "leasefile-ro", "max-cache-ttl=900", "max-ttl=900",
-           f"dhcp-range={subnet.network_address + 2},{subnet.broadcast_address - 1},{subnet.netmask},12h",
-           f"dhcp-option=option:router,{cfg.address.ip}", f"dhcp-option=option:dns-server,{cfg.address.ip}"]
+           "pid-file=", "leasefile-ro", "max-cache-ttl=900", "max-ttl=900"]
+    dns += [f"dhcp-range={a},{b},{subnet.netmask},12h" for a, b in pools(cfg)]
+    dns += [f"dhcp-option=option:router,{cfg.address.ip}", f"dhcp-option=option:dns-server,{cfg.address.ip}"]
     dns += [f"server={s}" for s in cfg.dns]
     dns += [f"nftset=/{domain}/4#inet#routerbox#d{i}" for i, (domain, _) in enumerate(cfg.domains)]
     if any(w.pd for w in cfg.wans):
@@ -254,6 +326,26 @@ def guard(cfg, links, physical):
                 f"Port {port} must be an unused physical Ethernet interface, down with no addresses")
 
 
+def radios(cfg, links):
+    if not cfg.extra.radios:
+        return []
+    devices = call("iw", "dev", stdout=subprocess.PIPE)
+    phys = []
+    for radio in cfg.extra.radios:
+        name = radio.interface
+        link = next((link for link in links if link["ifname"] == name), None)
+        require(link and "UP" not in link["flags"] and not link.get("master") and not link.get("addr_info")
+                and not any(other.get("link") == name for other in links),
+                f"Use an idle Wi-Fi interface, down with no addresses for {name}")
+        phy = radio_inventory(devices, name)
+        caps = call("iw", "phy", phy, "info", stdout=subprocess.PIPE)
+        ap = radio == cfg.extra.wifi
+        check_capabilities(caps, radio, "AP" if ap else "mesh point", ap and cfg.extra.guest)
+        require(phy not in phys, "AP and mesh require separate radios")
+        phys.append(phy)
+    return phys
+
+
 def online(cfg, links, defaults):
     active = {}
     for w in cfg.wans:
@@ -262,7 +354,9 @@ def online(cfg, links, defaults):
             continue
         subnets = [IPv4Network((a["local"], a.get("prefixlen", 32)), strict=False) for a in link["addr_info"]
                    if a["family"] == "inet" and a["scope"] == "global"]
-        if not subnets or any(net.overlaps(cfg.address.network) for net in subnets):
+        if not subnets or any(net.overlaps(cfg.address.network) or
+                              (cfg.extra.guest and net.overlaps(cfg.extra.guest.address.network))
+                              for net in subnets):
             continue
         if w.mode == "pppoe":
             active[w.mark] = None
@@ -296,6 +390,28 @@ def routes(cfg, old, active):
     print("Active IPv4 uplinks", [w.name for w in cfg.wans if w.mark in active], flush=True)
 
 
+def dnsmasq(config="dnsmasq.conf"):
+    return ["dnsmasq", "--keep-in-foreground", f"--conf-file={WORK}/{config}"]
+
+
+def setup_wireless(cfg):
+    programs = []
+    call("ip", "link", "add", "name", cfg.lan, "type", "bridge")
+    call("ip", "link", "set", "dev", cfg.ethernet, "master", cfg.lan)
+    call("ip", "link", "set", "dev", cfg.lan, "up")
+    if cfg.extra.mesh:
+        name = cfg.extra.mesh.interface
+        call("iw", "dev", name, "set", "type", "mp")
+        call("ip", "link", "set", "dev", name, "master", cfg.lan)
+        call("ip", "link", "set", "dev", name, "up")
+        programs.append(["wpa_supplicant", "-Dnl80211", "-i", name, "-b", cfg.lan,
+                         "-c", str(WORK / "mesh.conf")])
+    if cfg.extra.wifi:
+        # hostapd changes the station to AP mode, then attaches only the main BSS.
+        programs.append(["hostapd", str(WORK / "hostapd.conf")])
+    return programs
+
+
 def setup(cfg, generated):
     """Run inside the fresh namespace only. The host has no router firewall or sysctls."""
     call("ip", "link", "set", "lo", "up")
@@ -304,14 +420,22 @@ def setup(cfg, generated):
     for port, tag, dev in cfg.vlans:
         call("ip", "link", "add", "link", port, "name", dev, "type", "vlan", "id", str(tag))
         call("ip", "link", "set", "dev", dev, "up")
-    call("ip", "-4", "addr", "add", str(cfg.address), "brd", "+", "dev", cfg.lan)
+    programs = setup_wireless(cfg) if cfg.extra.radios else []
+    if not cfg.address:
+        return programs
+    address = (f"{cfg.extra.ha.local}/{cfg.address.network.prefixlen}"
+               if cfg.extra.ha else str(cfg.address))
+    call("ip", "-4", "addr", "add", address, "brd", "+", "dev", cfg.lan)
     for w in cfg.wans:
         # A domain pinned to a missing WAN cannot fall through to another gateway.
         for offset, target in enumerate((("lookup", str(w.mark)), ("unreachable",))):
             call("ip", "-4", "rule", "add", "priority", str(2 * w.mark + offset),
                  "fwmark", str(w.mark), *target)
     params = ["net.ipv4.ip_forward=1", "net.ipv6.conf.all.forwarding=1"]
-    for dev in ["all", "default", *cfg.ports, *(name for _, _, name in cfg.vlans)]:
+    devices = ["all", "default", *cfg.ports, *(name for _, _, name in cfg.vlans)]
+    if cfg.extra.radios:
+        devices.append(cfg.lan)
+    for dev in devices:
         params += [f"net.ipv4.conf.{dev}.rp_filter=0", f"net.ipv4.conf.{dev}.send_redirects=0",
                    f"net.ipv6.conf.{dev}.accept_ra=0"]
     for w in cfg.wans:
@@ -319,7 +443,8 @@ def setup(cfg, generated):
             params.append(f"net.ipv6.conf.{w.device}.accept_ra=2")
     call("sysctl", "-q", "-w", *params)
 
-    programs = [["dnsmasq", "--keep-in-foreground", f"--conf-file={WORK}/dnsmasq.conf"]]
+    if not cfg.extra.ha:
+        programs.append(dnsmasq())
     if "dhcpcd.conf" in generated:
         devices = [w.device for w in cfg.wans if w.mode == "dhcp"]
         programs.append(["dhcpcd", "-B", "-c", "/bin/true", "-f", str(WORK / "dhcpcd.conf"),
@@ -330,22 +455,83 @@ def setup(cfg, generated):
     return programs
 
 
-def supervise(cfg, programs):
-    children = []
+def start(args):
+    # Daemon parse errors can echo lines from private configuration files.
+    quiet = args[0] in ("pppd", "hostapd", "wpa_supplicant")
+    return subprocess.Popen(args, stdout=subprocess.DEVNULL if quiet else None,
+                            stderr=subprocess.DEVNULL if quiet else None)
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
     try:
-        for args in programs:
-            # pppd option errors may echo lines from its private options file.
-            quiet = args[0] == "pppd"
-            children.append(subprocess.Popen(args, stdout=subprocess.DEVNULL if quiet else None,
-                                              stderr=subprocess.DEVNULL if quiet else None))
-        old, indexes = {}, {}
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+def prepare_guest(guest, ap):
+    for _ in range(100):
+        require(ap.poll() is None, "hostapd exited during setup")
+        link = next((d for d in snapshot("link") if d["ifname"] == "rbguest"), None)
+        if link:
+            require(not link.get("master"), "Guest interface must be isolated")
+            call("sysctl", "-q", "-w", "net.ipv6.conf.rbguest.disable_ipv6=1",
+                 "net.ipv4.conf.rbguest.arp_ignore=1")
+            call("ip", "-4", "addr", "add", str(guest.address), "brd", "+", "dev", "rbguest")
+            return
+        time.sleep(0.1)
+    raise ValueError("Guest BSS did not appear")
+
+
+def failover(cfg, children, links, active):
+    lan = next((link for link in links if link["ifname"] == cfg.lan), {})
+    ready = bool(active) and "LOWER_UP" in lan.get("flags", [])
+    owner = ready and any(a["local"] == str(cfg.address.ip) for a in lan.get("addr_info", []))
+    if "dns" in children and not owner:
+        stop(children.pop("dns"))
+        print("HA standby", flush=True)
+    if "vrrp" in children and not ready:
+        stop(children.pop("vrrp"))
+    elif ready and "vrrp" not in children:
+        children["vrrp"] = start(["keepalived", "-n", "-P", "-f", str(WORK / "keepalived.conf")])
+    elif owner and "dns" not in children:
+        children["dns"] = start(dnsmasq())
+        print("HA gateway active", flush=True)
+
+
+def supervise(cfg, programs):
+    children = {}
+    try:
+        for index, args in enumerate(programs):
+            children[index] = start(args)
+            if args[0] == "hostapd" and cfg.extra.guest:
+                prepare_guest(cfg.extra.guest, children[index])
+                children["guest"] = start(dnsmasq("guest.conf"))
+        old, indexes, shaped = {}, {}, {}
         while True:
-            for proc in children:
+            for proc in children.values():
                 require(proc.poll() is None, f"{proc.args[0]} exited")
-            links = snapshot("-4", "address")
+            if not cfg.address:
+                time.sleep(3)
+                continue
+            links = snapshot("address")
+            if cfg.extra.guest:
+                guest = next((link for link in links if link["ifname"] == "rbguest"), None)
+                require(guest and not guest.get("master") and any(
+                    addr["local"] == str(cfg.extra.guest.address.ip) for addr in guest["addr_info"]),
+                    "Guest interface lost its address or isolation")
             active = online(cfg, links, snapshot("-4", "route", "show", "default"))
             # A fast PPP reconnect may recreate the same device name between two polls.
             fresh = {link["ifname"]: link["ifindex"] for link in links}
+            for profile in cfg.extra.sqm:
+                name = profile.output
+                if name in fresh and fresh[name] != shaped.get(name):
+                    for command in profile.commands(create=name not in shaped):
+                        call(*command)
+                    shaped[name] = fresh[name]
             for w in cfg.wans:
                 if w.mark in active and fresh.get(w.output) != indexes.get(w.output):
                     old.pop(w.mark, None)
@@ -353,53 +539,80 @@ def supervise(cfg, programs):
                 routes(cfg, old, active)
                 old = active
             indexes = fresh
-            time.sleep(3)
+            if cfg.extra.ha:
+                failover(cfg, children, links, active)
+            time.sleep(1 if cfg.extra.ha else 3)
     finally:
-        for proc in children:
-            if proc.poll() is None:
-                proc.terminate()
-        for proc in children:
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        for proc in reversed(children.values()):
+            stop(proc)
 
 
-def run(cfg, secrets):
+def credentials(path):
+    require(path is not None, "Missing credentials file")
+    with path.open("rb") as source:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+                "Use a root-owned private credentials file")
+        return tomllib.load(source)
+
+
+def run(cfg, secrets, wireless=None):
     require(os.geteuid() == 0 and hasattr(os, "unshare"), "Service requires root and Python 3.12+")
     require(os.environ.get("INVOCATION_ID"), "Start with routerbox-os.service")
     os.umask(0o077)
-    keys = {}
-    if any(w.mode == "pppoe" for w in cfg.wans):
-        require(secrets is not None, "Missing PPP credentials file")
-        with secrets.open("rb") as source:
-            info = os.fstat(source.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
-                    "Use a root-owned private PPP credentials file")
-            keys = tomllib.load(source)
-    generated = files(cfg, keys)
+    keys = credentials(secrets) if any(w.mode == "pppoe" for w in cfg.wans) else {}
+    wifi_keys = credentials(wireless) if cfg.extra.radios else {}
+    generated = files(cfg, keys, wifi_keys)
     WORK.mkdir(mode=0o700)
     write_files(WORK, generated)
+
+    for enabled, program in ((cfg.extra.wifi, "hostapd"), (cfg.extra.mesh, "wpa_supplicant"),
+                             (cfg.extra.sqm, "tc"), (cfg.extra.ha, "keepalived")):
+        if enabled:
+            require(shutil.which(program), f"Missing {program}")
 
     def physical(port):
         dev = Path("/sys/class/net") / port
         return ((dev / "device").exists() and (dev / "type").read_text().strip() == "1"
                 and not (dev / "wireless").exists() and not (dev / "phy80211").exists())
 
-    guard(cfg, snapshot("address"), physical)
-    # The sole command run in the original namespace after unshare is the move
-    # of each explicitly listed port. On last process exit physical ports return.
+    links = snapshot("address")
+    guard(cfg, links, physical)
+    phys = radios(cfg, links)
+    # The only changes to the initial namespace are moves of dedicated devices.
     with open("/proc/self/ns/net", "rb") as original:
         fd = original.fileno()
         os.unshare(os.CLONE_NEWNET)
         call("nft", "-f", str(WORK / "rules.nft"))
-        call("nft", "-c", "-f", "-", input=balance(cfg, {w.mark for w in cfg.wans}))
-        call("dnsmasq", "--test", f"--conf-file={WORK}/dnsmasq.conf")
+        if cfg.address:
+            call("nft", "-c", "-f", "-", input=balance(cfg, {w.mark for w in cfg.wans}))
+            call("dnsmasq", "--test", f"--conf-file={WORK}/dnsmasq.conf")
+            if cfg.extra.guest:
+                call("dnsmasq", "--test", f"--conf-file={WORK}/guest.conf")
+        for phy in phys:
+            call("nsenter", f"--net=/proc/self/fd/{fd}", "iw", "phy", phy, "set",
+                 "netns", str(os.getpid()), pass_fds=(fd,))
         for port in cfg.ports:
             call("nsenter", f"--net=/proc/self/fd/{fd}", "ip", "link", "set", "dev", port,
                  "netns", str(os.getpid()), pass_fds=(fd,))
-    supervise(cfg, setup(cfg, generated))
+    try:
+        supervise(cfg, setup(cfg, generated))
+    finally:
+        if cfg.extra.guest:
+            # A crashed hostapd may leave its virtual interface on the radio.
+            try:
+                if any(link["ifname"] == "rbguest" for link in snapshot("link")):
+                    call("iw", "dev", "rbguest", "del")
+            except (OSError, subprocess.CalledProcessError, ValueError):
+                print("Check guest interface after stop", file=sys.stderr)
+        for radio in cfg.extra.radios:
+            for cmd in (["ip", "link", "set", "dev", radio.interface, "down"],
+                        ["ip", "link", "set", "dev", radio.interface, "nomaster"],
+                        ["iw", "dev", radio.interface, "set", "type", "managed"]):
+                try:
+                    call(*cmd)
+                except (OSError, subprocess.CalledProcessError):
+                    print(f"Check {radio.interface} after stop", file=sys.stderr)
 
 
 def main(argv=None):
@@ -407,23 +620,37 @@ def main(argv=None):
     parser.add_argument("action", choices=("check", "preview", "run"))
     parser.add_argument("config", type=Path)
     parser.add_argument("--credentials", type=Path)
+    parser.add_argument("--wireless-credentials", type=Path)
     parser.add_argument("--move-ports", action="store_true")
     args = parser.parse_args(argv)
     with args.config.open("rb") as source:
         cfg = parse(tomllib.load(source))
     if args.action == "run":
         require(args.move_ports, "Missing --move-ports")
-        run(cfg, args.credentials)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        run(cfg, args.credentials, args.wireless_credentials)
         return
     print("Dedicated ports", ", ".join(cfg.ports))
     print("VLANs", cfg.vlans)
-    print("LAN", cfg.lan, cfg.address)
+    print("LAN", cfg.lan, cfg.address or "mesh leaf")
+    if cfg.extra.radios:
+        print("Dedicated radios", [(r.interface, r.name, r.channel) for r in cfg.extra.radios])
+        print("Required wireless keys", cfg.extra.credentials)
+    if cfg.extra.ha:
+        print("HA", cfg.extra.ha)
+    if cfg.extra.sqm:
+        print("SQM", cfg.extra.sqm)
     print("WANs", [(w.name, w.output, w.mark) for w in cfg.wans])
     if args.action == "preview":
         for name, content in files(cfg).items():
             print(f"\n--- {name} ---\n{content}")
-        print("--- balance when all WANs are up ---")
-        print(balance(cfg, {w.mark for w in cfg.wans}))
+        if cfg.wans:
+            print("--- balance when all WANs are up ---")
+            print(balance(cfg, {w.mark for w in cfg.wans}))
+        for profile in cfg.extra.sqm:
+            print(f"--- SQM {profile.output} ---")
+            for command in profile.commands():
+                print(" ".join(command))
 
 
 if __name__ == "__main__":

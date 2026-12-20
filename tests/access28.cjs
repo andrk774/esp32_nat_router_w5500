@@ -117,6 +117,8 @@ async function run(browser,width,locale){
   await button('fleet').waitFor();
   await confirm('fleet');
   assert.equal(posts.at(-1).enabled,true);
+  await confirm('family');
+  assert.equal(posts.at(-1).enabled,true);
   await confirm('revoke');
   await button('output').waitFor({state:'hidden'});
   assert(!await page.evaluate(()=>JSON.stringify(localStorage).includes('test-token')));
@@ -132,7 +134,7 @@ async function run(browser,width,locale){
   await input('admin').fill('test-only-admin');
   await button('logout-all').click();
   await page.waitForURL('http://router.test/?auth_required=1');
-  assert.deepEqual(posts.map(p=>p.op),['begin','totp','recovery','security','staff','staffOff','observer','token','fleet','revoke','tls','logoutAll']);
+  assert.deepEqual(posts.map(p=>p.op),['begin','totp','recovery','security','staff','staffOff','observer','token','fleet','family','revoke','tls','logoutAll']);
   assert(posts.every(p=>p.module==='access' && p.admin==='test-only-admin'));
   assert.deepEqual(errors,[]);
   await page.close();

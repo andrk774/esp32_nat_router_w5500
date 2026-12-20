@@ -15,6 +15,8 @@ static int begins,rollbacks,probes;
 static char home_name[33];
 
 bool rb27_roaming_blocked(void){return false;}
+bool rb30_spend_blocked(void){return false;}
+void rb30_resources_status(cJSON *root) { (void)root; }
 void rb27_dashboard(cJSON *root){ (void)root; }
 bool rb27_restart_pending(void){return false;}
 bool rb27_update_busy(void){return false;}

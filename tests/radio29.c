@@ -26,7 +26,14 @@ int64_t esp_timer_get_time(void) { return uptime*1000000; }
 uint32_t esp_random(void) { return 40; }
 bool rb_trial_pending(void) { return trial; }
 bool rb27_safe_mode(void) { return false; }
-bool rb27_mobile_blocked(void) { return !home; }
+bool rb27_mini(void) { return false; }
+bool rb27_mobile_blocked(void) { return !home || rb30_spend_blocked(); }
+bool rb30_mobile_link_blocked(void) { return !home || rb30_spend_denied(); }
+rb28_settings_t rb28_settings;
+static const modem30_profile_t *slot_profiles;
+static unsigned fallback;
+void usb_modem_profiles(const modem30_profile_t *profiles, unsigned slot)
+{ slot_profiles=profiles; fallback=slot; }
 bool rb27_restart_pending(void) { return false; }
 bool rb28_mutation_paused(void) { return false; }
 unsigned rb28_billing_day(void) { return 1; }
@@ -34,7 +41,8 @@ bool rb27_modem_power_available(void) { return false; }
 int rb27_modem_power(bool on) { (void)on; return ESP_OK; }
 void usb_modem_power_hook(int (*power)(bool)) { (void)power; }
 void usb_modem_policy(bool a, bool b) { (void)a; (void)b; }
-bool usb_modem_retry_apn(bool connected) { (void)connected; return false; }
+static bool retry_apn;
+bool usb_modem_retry_apn(bool connected) { return !connected && retry_apn; }
 bool usb_modem_home(void) { return home; }
 const char *usb_modem_auto_apn(void) { return NULL; }
 bool usb_modem_radio(modem27_radio_t *out) { *out=mock; return true; }
@@ -276,7 +284,7 @@ static void cold_start(void)
 }
 static void corrupt_stats(void)
 {
-    accounts_t record={.version=1};
+    accounts_t record={.version=2};
     record.sim[0].used[0]=1500*MIB; // exceeds recorded lifetime total
     memcpy(stats_bytes,&record,stats_len=sizeof(record));
     rb27_radio_init();
@@ -289,9 +297,102 @@ static void corrupt_stats(void)
     rb29_radio_checkpoint();
     assert(!memcmp(stats_bytes,&record,sizeof(record)));
 }
+#define COMMON30 "\"slot\":2,\"start\":23,\"end\":7,\"rollover\":false,\"autoSim\":false,\"alerts\":false,\"confirm\":true"
+#define SET30(budget,apn,percent) "{" COMMON30 ",\"budget\":" budget ",\"plans\":[{\"day\":1024,\"night\":128,\"rate\":10000,\"reserve\":" percent ",\"apnMode\":1,\"apn\":\"" apn "\"},{\"day\":512,\"night\":0,\"rate\":5000,\"reserve\":0,\"apnMode\":2,\"apn\":\"\"}]}"
+static void policies30(void)
+{
+    stats_len=0; storage_full=false; epoch=1735732800;
+    // 2.9 records keep both rates and no new opt-in settings.
+    assert(action("save","{\"confirm\":true," PLANS "}")==ESP_OK);
+    config_len=48; config_bytes[0]=1;
+    rb27_radio_init(); report();
+    assert(!ITEM("budget")->valueint && !PLAN(1,"apnMode") && PLAN(0,"rate")==7550);
+    assert(action("save",SET30("0","test","25"))!=ESP_OK); // list empty
+    rb28_settings.mac_count=1;
+    assert(action("save",SET30("10000","x\\rAT","25"))!=ESP_OK);
+    assert(action("save",SET30("10000","a..b","25"))!=ESP_OK);
+    assert(action("save",SET30("-1","test","25"))!=ESP_OK);
+    assert(action("save",SET30("10.5","test","25"))!=ESP_OK);
+    assert(action("save",SET30("10000","test","257"))!=ESP_OK);
+    assert(action("save",SET30("10000","slot-one.apn","25"))==ESP_OK);
+    rb27_radio_init(); report();
+    assert(fallback==2 && slot_profiles[0].mode==1 && slot_profiles[1].mode==2);
+    assert(!strcmp(slot_profiles[0].apn,"slot-one.apn") && PLAN(0,"reserve")==25);
+    assert(ITEM("budget")->valueint==10000 && rb30_reserve_enabled());
+    assert(rb27_mobile_blocked() && !rb30_mobile_link_blocked());
+    retry_apn=true;
+    rb27_modem_link(false,-1,-1);
+    assert(rb27_modem_restart_due(50,false,false,false)); // pre-SNTP APN retry
+    assert(!rb27_modem_restart_due(51,false,false,true)); // no manual bypass
+    home=false;
+    assert(!rb27_modem_restart_due(52,false,false,false));
+    home=true;
+    retry_apn=false;
+    // Initial capability timeout must not debit the fallback SIM.
+    mock.slot=0; mock.slot_pending=true;
+    tick(MIB,false); report();
+    assert(!PLAN(0,"total") && !PLAN(1,"total"));
+    assert(rb27_mobile_blocked() && !rb30_mobile_link_blocked());
+    mock.slot_pending=false; mock.slot=1; tick(767*MIB-1,false);
+    report();
+    assert(PLAN(0,"total")==768*MIB-1 && !PLAN(1,"total"));
+    assert(!atomic_load(&rb30_reserving) && !rb30_spend_blocked());
+    tick(1,false);
+    assert(atomic_load(&rb30_reserving) && !rb30_spend_blocked());
+    mock.slot=2; tick(512*MIB-1,false);
+    assert(!atomic_load(&rb30_reserving) && !rb30_spend_blocked());
+    tick(1,false);
+    assert(rb30_spend_blocked() && rb30_spend_denied());
+    assert(action("credit","{\"slot\":1,\"kopecks\":1000}")==ESP_OK && rb30_spend_blocked());
+    rb27_radio_init();
+    assert(rb30_spend_blocked() && rb30_mobile_link_blocked()); // previous cutoff survives cold start
+    retry_apn=true;
+    assert(!rb27_modem_restart_due(53,false,false,false));
+    retry_apn=false;
+    epoch=1735732800-86400; tick(0,false);
+    assert(rb30_spend_blocked());
+    epoch=1738411200; tick(0,false);
+    assert(!rb30_spend_blocked() && !atomic_load(&rb30_reserving));
+    epoch=0; tick(0,false);
+    assert(rb30_spend_blocked() && rb30_spend_denied()); // clock lost after sync
+    rb29_radio_checkpoint();
+    rb27_radio_init();
+    assert(rb30_spend_blocked() && !rb30_spend_denied()); // pure cold-start clock wait
+    invalid_record=true; tick(0,false);
+    assert(rb30_mobile_link_blocked());
+    invalid_record=false;
+    assert(action("save",SET30("10000","","25"))==ESP_OK);
+    rb27_radio_init();
+    assert(!strcmp(slot_profiles[0].apn,"slot-one.apn"));
+    report();
+    char *json=cJSON_PrintUnformatted(out);
+    assert(!strstr(json,"slot-one.apn"));
+    free(json);
+    // An unknown slot is provisionally priced at the higher rate. Crossing
+    // the cap is durable even when the slot never resolves before a reboot.
+    stats_len=0; epoch=1735732800;
+    rb27_radio_init();
+    mock.slot=0; mock.slot_pending=true;
+    tick(1024*MIB,false);
+    assert(rb30_mobile_link_blocked());
+    rb27_radio_init();
+    assert(rb30_mobile_link_blocked() && accounts.unassigned==1024*MIB);
+    mock.slot_pending=false; mock.slot=1;
+    tick(0,false);
+    rb27_radio_init();
+    assert(rb30_mobile_link_blocked() && !accounts.unassigned);
+    assert(accounts.sim[0].total==1024*MIB);
+    // A genuine 2.9 statistics blob is upgraded without resetting usage.
+    stats_len=offsetof(accounts_t,unassigned);
+    ((uint8_t *)stats_bytes)[0]=1;
+    rb27_radio_init();
+    assert(!invalid_record && accounts.sim[0].total==1024*MIB);
+    config_len=stats_len=0;
+}
 int main(void)
 {
     rb27_modem_init(); rb27_radio_init();
+    policies30(); mock.slot=1; epoch=1735732800; rb27_radio_init();
     parser(); history(); billing(); alerts(); cold_start(); corrupt_stats();
     // An unused standby plan must still remember its first billing cycle.
     stats_len=0;storage_full=false;epoch=1735732800;

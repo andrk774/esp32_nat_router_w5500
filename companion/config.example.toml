@@ -13,6 +13,7 @@ ca_file = "/etc/routerbox/home-ca.pem"
 timezone = "Europe/Moscow"
 # backup_pass_env = "RB_HOME_BACKUP"
 # daily_at = "08:00"
+# weekly_at = "08:00"  # Monday, router timezone
 # events = true
 # sim_expires = "2027-04-30"
 # sim_days = 3
@@ -24,6 +25,7 @@ timezone = "Europe/Moscow"
 
 # [telegram]
 # token_env = "RB_TELEGRAM"
+# parents = { home = [] }  # private IDs for +30 minute requests only
 # users = []
 # notify = []
 # backups = []
@@ -31,6 +33,7 @@ timezone = "Europe/Moscow"
 # [vk]
 # group_id = 0
 # token_env = "RB_VK"
+# parents = { home = [] }  # private VK IDs, independent of Telegram
 # users = []
 # notify = []
 # backups = []

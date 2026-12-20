@@ -46,6 +46,23 @@ static inline bool hw_parse_settings(const cJSON *in, hw_config_t *next)
         next->sag_mv = sag->valueint;
         next->capacity_wh = wh->valueint;
     }
+    // 2.8/2.9 panels omit the whole extension. A partial edit is invalid.
+    const cJSON *limit = cJSON_GetObjectItemCaseSensitive(in, "co2Limit");
+    const struct { const char *name; uint8_t *dest; } extra[] = {
+        {"eink",&next->eink}, {"co2",&next->co2}, {"pwm",&next->pwm},
+        {"shed",&next->shed}, {"otaGuard",&next->ota_guard}
+    };
+    for (size_t i = 0; i < sizeof(extra)/sizeof(*extra); ++i) {
+        const cJSON *j = cJSON_GetObjectItemCaseSensitive(in,extra[i].name);
+        if (!j && !limit) continue;
+        if (!limit || !cJSON_IsBool(j)) return false;
+        *extra[i].dest = cJSON_IsTrue(j);
+    }
+    if (limit) {
+        if (!cJSON_IsNumber(limit) || limit->valueint != limit->valuedouble ||
+            limit->valueint < 600 || limit->valueint > 5000) return false;
+        next->co2_limit = limit->valueint;
+    }
     return hw_valid(next);
 }
 

@@ -6,7 +6,6 @@ import android.content.*;
 import android.widget.RemoteViews;
 import java.text.DateFormat;
 import java.util.*;
-import org.json.JSONObject;
 
 /** All instances follow the current router. Never access the admin vault. */
 public final class StatusWidget extends AppWidgetProvider {
@@ -20,23 +19,25 @@ public final class StatusWidget extends AppWidgetProvider {
         new Thread(() -> {
             try {
                 String origin = Net.selected(ctx);
-                JSONObject data = null;
-                try { data = Net.summary(ctx,origin); } catch (Exception ignored) { }
+                Snapshot data = null;
+                try { data = Net.refresh(ctx,origin); } catch (Exception ignored) { }
                 display(ctx,origin,data);
             } finally { result.finish(); }
         }).start();
     }
 
-    static void display(Context ctx, String origin, JSONObject data) {
+    static void display(Context ctx, String origin, Snapshot data) {
         AppWidgetManager manager = AppWidgetManager.getInstance(ctx);
         ComponentName component = new ComponentName(ctx,StatusWidget.class);
         if (manager == null || manager.getAppWidgetIds(component).length == 0 || !origin.equals(Net.selected(ctx))) return;
         boolean ru = Locale.getDefault().getLanguage().equals("ru");
-        Display state = Display.state(data != null,data == null ? null : data.opt("internet"));
-        String detail = DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date());
-        if (data != null) {
-            detail = Display.mode(data.optString("mode"),ru) + (ru ? " · Устройств " : " · Devices ") +
-                data.optInt("clients") + " · " + detail;
+        Display state = Display.state(data != null,data == null ? null : data.internet);
+        Snapshot last = data == null ? Net.cached(ctx,origin) : data;
+        String detail = DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT)
+            .format(last == null ? new Date() : new Date(last.at));
+        if (last != null) {
+            detail = (data == null ? (ru ? "Снимок · " : "Saved · ") : "") + Display.mode(last.mode,ru) +
+                (ru ? " · Устройств " : " · Devices ") + last.clients + " · " + detail;
         }
         RemoteViews views = new RemoteViews(ctx.getPackageName(),R.layout.status);
         views.setTextViewText(R.id.header,origin.substring(origin.indexOf("//")+2));

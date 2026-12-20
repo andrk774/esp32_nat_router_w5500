@@ -4,6 +4,14 @@ import java.net.URI;
 
 /** A single local origin. No credentials, paths, untrusted redirects or public hosts. */
 final class Address {
+    /** A QR must explicitly specify the transport. Reject hidden text before URI normalization. */
+    static String qr(String payload) {
+        if (payload == null || payload.length() > 40 ||
+            !payload.matches("https?://[0-9.]+(:[0-9]{1,5})?/?"))
+            throw new IllegalArgumentException();
+        return origin(payload);
+    }
+
     static String discovered(boolean tls, String ipv4, int port) {
         if (port < 1 || port > 65535 || !ipv4.matches("[0-9.]+")) throw new IllegalArgumentException();
         String suffix = port == (tls ? 443 : 80) ? "" : ":" + port;

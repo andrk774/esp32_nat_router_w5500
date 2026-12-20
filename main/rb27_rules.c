@@ -55,7 +55,12 @@ static bool valid_settings(const rb28_settings_t *s)
 void rb27_rules_init(void)
 {
     rb28_settings_t s;
-    if (rb27_load_record(RULES_KEY,&s,sizeof(s)) && valid_settings(&s)) rb28_settings=s;
+    if (!rb27_load_record(RULES_KEY,&s,sizeof(s)) || !valid_settings(&s)) return;
+    if (rb27_mini()) {
+        // Mini still enforces mobile budgets, without enabling optional rules.
+        rb28_settings.mac_count=s.mac_count;
+        memcpy(rb28_settings.mac,s.mac,sizeof(s.mac));
+    } else rb28_settings=s;
 }
 
 static bool number(const cJSON *in,const char *name,unsigned max,uint32_t *v)
@@ -313,7 +318,7 @@ esp_err_t rb27_rules_action(const char *op,const cJSON *in,cJSON *out)
         !number(in,"guestUp",POLICY_MAX_RATE,&s.guest_up) ||
         !number(in,"background",POLICY_MAX_RATE,&s.background)) return ESP_ERR_INVALID_ARG;
     s.start=start; s.end=end; s.days=days; s.fallback=fallback;
-    if (!parse_lists(in,&s)) return ESP_ERR_INVALID_ARG;
+    if (!parse_lists(in,&s) || (!s.mac_count && rb30_reserve_enabled())) return ESP_ERR_INVALID_ARG;
     return rb27_save_record(RULES_KEY,&s,sizeof(s));
 }
 
@@ -322,6 +327,7 @@ void rb27_rules_status(cJSON *out)
     const rb28_settings_t *s=&rb28_settings;
     cJSON_AddBoolToObject(out,"block",atomic_load(&rb28_paused));
     cJSON_AddBoolToObject(out,"backupOnly",s->backup_only);
+    cJSON_AddBoolToObject(out,"reserveEnabled",rb30_reserve_enabled());
     cJSON_AddBoolToObject(out,"autoChannel",s->auto_channel);
     cJSON_AddBoolToObject(out,"channelLocked",router_wifi_primary() || ap_channel);
     cJSON_AddNumberToObject(out,"channelChanges",atomic_load(&channel_changes));

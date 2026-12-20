@@ -13,6 +13,7 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     <strong data-id="at"></strong>
     <div class="tile stack">
       <strong data-id="network" style="overflow-wrap:anywhere"></strong>
+      <small data-id="mvno"></small>
       <div data-id="cell"></div>
       <div data-id="signal"></div>
       <small data-id="diagnosis" role="status"></small>
@@ -31,9 +32,12 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     <small>${tr('Сверьте APN с тарифом перед сохранением. В настройках сети можно включить автоматический перезапуск при сбоях.',
       'Check the APN for your plan before saving. Enable automatic restart on failure in Network settings.')}</small>
     <small data-id="detected"></small>
+    <small data-id="validation" role="status"></small>
     <label><input type="checkbox" name="autoApn">${tr('Настраивать APN автоматически','Configure APN automatically')}</label>
     <small>${tr('Только для PPP с отдельным портом AT в домашней сети. Оставьте APN в настройках сети пустым. Введённое вручную значение имеет приоритет. Автонастройка меняет профиль модема.',
       'PPP with a dedicated AT port on the home network only. Leave the network APN blank. A manual APN takes priority. Automatic setup changes the modem profile.')}</small>
+    <small>${tr('Роутер проверяет интернет и DNS через модем. При сбое возможна одна повторная попытка с перезапуском USB на слот за загрузку. Настроить разные APN можно в «LTE и тарифы SIM».',
+      'The router tests internet and DNS via the modem. A failure can trigger one USB restart per slot per boot. Set separate APNs in LTE and SIM plans.')}</small>
     <label><input type="checkbox" name="homeOnly">${tr('Запретить мобильный интернет в роуминге','Block mobile data while roaming')}</label>
     <small>${tr('Без подтверждения домашней сети мобильный интернет блокируется, в том числе через RNDIS и ECM. Проверка каждые 5 с. При смене сети возможны расходы. Для полной защиты подключите запрет у оператора.',
       'Without verified home registration, mobile data is blocked, including RNDIS and ECM. Checks run every 5 s. Charges are possible during handover. Ask your carrier to block roaming for full protection.')}</small>
@@ -125,6 +129,8 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     unregistered:tr('Нет регистрации LTE. Проверьте покрытие и SIM.','LTE registration unavailable. Check coverage and SIM.'),
     roaming:tr('Роуминг. Мобильный интернет заблокирован.','Roaming. Mobile data blocked.'),
     unverified:tr('Домашняя сеть не подтверждена. Мобильный интернет заблокирован. Нужен ответ AT+CEREG от PPP-модема.','Home registration unverified. Mobile data blocked. A PPP modem must report AT+CEREG.'),
+    spend:tr('Мобильная связь приостановлена. Проверьте предел расходов в «LTE и тарифы SIM», часы и статистику.',
+      'Mobile data paused. Check the spending cap in LTE and SIM plans, clock and statistics.'),
     quota:tr('Исчерпан лимит мобильного трафика. Проверьте счётчик месяца.','Mobile data quota reached. Check monthly usage.'),
     usb:tr('Нет IP. Проверьте режим USB, кабель передачи данных и питание модема.','No IP. Check USB mode, data cable and modem power.'),
     ppp:tr('PPP не получил IP. Сверьте APN с тарифом, проверьте баланс и услугу передачи данных.','PPP has no IP. Check plan APN, balance and data service.'),
@@ -307,10 +313,21 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     const match=d.suggested && carriers.find(([,value])=>value===d.suggested);
     if(!picked) carrier.value=match?match[1]:'';
     el('detected').textContent=d.manualApn?tr('Приоритет у APN из настроек сети.','Network APN takes priority.'):
+      d.slotManual?tr('Ручной APN выбранной SIM.','Manual APN for this SIM.'):
+      d.apnFallback&&!d.applied?tr('APN выбирает сеть.','Network-selected APN.'):
       d.applied?tr('Применён APN ','Applied APN ')+d.applied:
       d.suggested?tr('Рекомендован APN ','Suggested APN ')+d.suggested:
       tr('Не удалось подобрать APN. Уточните его у оператора.','No APN match. Check with your carrier.');
-    const operator=match && /^[0-9]{5,6}$/.test(d.carrier)
+    const validations=['',tr('Проверяем интернет и DNS…','Checking internet and DNS…'),
+      tr('При подключении интернет и DNS работали.','Internet and DNS passed at connection time.'),
+      tr('Проверка не прошла. Повторное подключение USB…','Check failed. Reconnecting USB…'),
+      tr('Доступ через APN не подтверждён.','APN connectivity unverified.'),
+      tr('Модем не подтвердил запись APN.','Modem did not acknowledge the APN.')];
+    el('validation').textContent=(d.apnFallback?tr('Вторая попытка · ','Second attempt · '):'')+(validations[d.apnState]||'');
+    el('mvno').textContent=d.mvno?tr('Возможный виртуальный оператор · ','Possible MVNO · ')+d.mvno+
+      (d.mvnoSource==='sim'?tr(' · имя на SIM, средняя уверенность',' · SIM name, moderate confidence'):tr(' · только имя сети, низкая уверенность',' · network name only, low confidence')):
+      tr('Виртуальный оператор неизвестен. Одного кода сети недостаточно.','MVNO unknown. A network code alone is inconclusive.');
+    const operator=!d.mvno && match && /^[0-9]{5,6}$/.test(d.carrier)
       ? match[0]+' ('+d.carrier+')' : d.carrier||tr('Оператор неизвестен','Unknown carrier');
     el('network').textContent=operator+' · '+
       (d.registration===1 && !d.roamingBlocked?tr('Домашняя сеть','Home network'):d.registration===5?tr('Роуминг','Roaming'):
@@ -342,4 +359,4 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     controls();
     if(pending?.ticket && !reading && d.busy===false) void collect();
   };
-},{at:true,ec25:true,carrier:'25002',suggested:'internet',registration:1,cellId:1480721,pci:123,earfcn:1350,diagnosis:'ok',rssi:-71,rsrp:-91,rsrq:-11,sinr:12.2,used:2,slots:50,preset:1,bands:'0x7FFFFFFFFFFFFFFF',busy:false});
+},{at:true,ec25:true,carrier:'25020',mvno:'Т-Мобайл',mvnoSource:'sim',autoApn:true,apnState:2,suggested:'m.tinkoff',applied:'m.tinkoff',registration:1,cellId:1480721,pci:123,earfcn:1350,diagnosis:'ok',rssi:-71,rsrp:-91,rsrq:-11,sinr:12.2,used:2,slots:50,preset:1,bands:'0x7FFFFFFFFFFFFFFF',busy:false});

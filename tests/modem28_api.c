@@ -13,7 +13,7 @@ static void (*worker)(void *);
 #include "rb27_modem.c"
 
 static int64_t now=1000000;
-static bool home=true, attached=true, trial, saved;
+static bool home=true, attached=true, trial, saved, spend;
 static unsigned sends;
 static bool unreadable;
 bool rb28_record_absent(const char *key)
@@ -30,12 +30,15 @@ int64_t esp_timer_get_time(void) { return now; }
 uint32_t esp_random(void) { return 321; }
 bool rb_trial_pending(void) { return trial; }
 bool rb27_safe_mode(void) { return false; }
-bool rb27_mobile_blocked(void) { return rb27_roaming_blocked(); }
+bool rb30_spend_blocked(void) { return spend; }
+bool rb30_mobile_link_blocked(void) { return rb27_roaming_blocked() || spend; }
+bool rb27_mobile_blocked(void) { return rb27_roaming_blocked() || spend; }
 bool rb27_modem_power_available(void) { return false; }
 esp_err_t rb27_modem_power(bool on) { (void)on; return ESP_OK; }
 void usb_modem_power_hook(esp_err_t (*power)(bool)) { (void)power; }
 void usb_modem_policy(bool guard, bool automatic) { assert(guard==(saved||unreadable) && automatic==saved); }
-bool usb_modem_retry_apn(bool connected) { (void)connected; return false; }
+static int validation=-1;
+bool usb_modem_retry_apn(bool connected) { validation=connected; return false; }
 bool usb_modem_home(void) { return attached && home; }
 const char *usb_modem_auto_apn(void) { return NULL; }
 bool usb_modem_radio(modem27_radio_t *out) { if(attached) *out=mock; return attached; }
@@ -116,6 +119,11 @@ static void check_standby(void)
     assert(writes==2);
     home=true;
     assert(n.output_ip6(&n,NULL,NULL)==0 && writes==3);
+    spend=true;
+    assert(n.output(&n,NULL,NULL)==ERR_RTE && n.output_ip6(&n,NULL,NULL)==ERR_RTE);
+    assert(writes==3);
+    status("spend");
+    spend=false;
     router_profile.mode=WAN_PPP;
     router_profile.backup=WAN_NONE;
 }
@@ -153,6 +161,17 @@ int main(void)
     rb27_modem_policy_init();
     assert(!rb27_roaming_blocked());
     check_standby();
+    rb27_modem_link(true,-1,-1);
+    assert(!rb27_modem_restart_due(1,true,false,false) && validation==-1);
+    assert(!rb27_modem_restart_due(91,true,false,false) && validation==0);
+    validation=-1;
+    rb27_modem_link(true,1,0);
+    trial=true;
+    assert(!rb27_modem_restart_due(92,true,false,false) && validation==-1);
+    trial=false;
+    assert(!rb27_modem_restart_due(93,true,false,false) && validation==0);
+    rb27_modem_link(true,1,1);
+    assert(!rb27_modem_restart_due(94,true,false,false) && validation==1);
     home=false;
     mock.registration=5;
     assert(rb27_roaming_blocked());

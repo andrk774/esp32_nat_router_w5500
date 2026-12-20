@@ -20,7 +20,7 @@
 #define SENSOR_KEY "x27_sensors"
 
 static sensor_cfg_t cfg;
-static bool invalid, conflict, esp_ready, gps_ready, contact_ready, rtu_ready;
+static bool invalid, conflict, esp_ready, gps_ready, contact_ready, rtu_ready, leak_ready;
 static atomic_bool ble_ready;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -30,10 +30,10 @@ typedef struct {
 } radio_t;
 
 typedef struct {
-    int64_t fix_ms, rtu_ms, case_ms;
+    int64_t fix_ms, rtu_ms, case_ms, leak_ms;
     double lat, lon, speed;
     int reg;
-    bool open;
+    bool open, wet;
 } wired_t;
 
 static radio_t esp, ble;
@@ -179,7 +179,7 @@ static void poll_rtu(wired_t *v, int64_t ms)
 static void poll_sensors(void *arg)
 {
     wired_t v = {0};
-    sensor_contact_t contact = {0};
+    sensor_contact_t contact = {0}, leak = {0};
     for (;;) {
         int64_t now = millis();
         if (contact_ready) {
@@ -187,6 +187,12 @@ static void poll_sensors(void *arg)
                 rb_notice(contact.open ? "Корпус открыт" : "Корпус закрыт");
             v.open = contact.open;
             v.case_ms = contact.stable ? now : 0;
+        }
+        if (leak_ready) {
+            if (sensor_debounce(&leak, !gpio_get_level(LEAK_PIN), now))
+                rb_notice(leak.open ? "Обнаружена протечка воды" : "Датчик протечки сухой");
+            v.wet = leak.open;
+            v.leak_ms = leak.stable ? now : 0;
         }
         if (gps_ready) poll_gps(&v, now);
         if (rtu_ready) poll_rtu(&v, now);
@@ -224,16 +230,18 @@ void rb27_sensors_init(void)
     }
 #endif
     if (!sensor_pins(&cfg)) return;
-    const gpio_config_t contact = {.pin_bit_mask = SENSOR_CASE, .mode = GPIO_MODE_INPUT,
-                                   .pull_up_en = GPIO_PULLUP_ENABLE};
+    gpio_config_t contact = {.pin_bit_mask = SENSOR_CASE, .mode = GPIO_MODE_INPUT,
+                             .pull_up_en = GPIO_PULLUP_ENABLE};
     contact_ready = cfg.contact && gpio_config(&contact) == ESP_OK;
+    contact.pin_bit_mask = SENSOR_LEAK;
+    leak_ready = cfg.leak && gpio_config(&contact) == ESP_OK;
     gps_ready = cfg.gps && serial_start(UART_NUM_1);
     rtu_ready = cfg.rtu && serial_start(UART_NUM_2);
-    if ((contact_ready || gps_ready || rtu_ready) &&
+    if ((contact_ready || leak_ready || gps_ready || rtu_ready) &&
         xTaskCreate(poll_sensors, "sensors", 4096, NULL, 1, NULL) != pdPASS) {
         if (gps_ready) uart_driver_delete(UART_NUM_1);
         if (rtu_ready) uart_driver_delete(UART_NUM_2);
-        contact_ready = gps_ready = rtu_ready = false;
+        leak_ready = contact_ready = gps_ready = rtu_ready = false;
     }
 }
 
@@ -275,6 +283,7 @@ void rb27_sensors_status(cJSON *out)
     cJSON_AddBoolToObject(out,"gpsBusy",rb29_accessory_busy(SENSOR_GPS));
     cJSON_AddBoolToObject(out,"rtuBusy",rb29_accessory_busy(SENSOR_RTU));
     cJSON_AddBoolToObject(out,"contactBusy",rb29_accessory_busy(SENSOR_CASE));
+    cJSON_AddBoolToObject(out,"leakBusy",rb29_accessory_busy(SENSOR_LEAK));
     cJSON_AddBoolToObject(out,"gps",cfg.gps);
     cJSON_AddBoolToObject(out,"gpsReady",gps_ready);
     cJSON_AddBoolToObject(out,"shareGps",cfg.share_gps);
@@ -286,6 +295,9 @@ void rb27_sensors_status(cJSON *out)
     cJSON_AddBoolToObject(out,"contact",cfg.contact);
     cJSON_AddBoolToObject(out,"contactReady",contact_ready);
     if (sensor_fresh(v.case_ms,now,500)) cJSON_AddBoolToObject(out,"caseOpen",v.open);
+    cJSON_AddBoolToObject(out,"leak",cfg.leak);
+    cJSON_AddBoolToObject(out,"leakReady",leak_ready);
+    if (sensor_fresh(v.leak_ms,now,500)) cJSON_AddBoolToObject(out,"wet",v.wet);
     cJSON_AddBoolToObject(out,"rtu",cfg.rtu);
     cJSON_AddBoolToObject(out,"rtuReady",rtu_ready);
     cJSON_AddNumberToObject(out,"slave",cfg.slave);
@@ -301,6 +313,7 @@ esp_err_t rb27_sensors_action(const char *op, const cJSON *in, cJSON *out)
 {
     sensor_cfg_t next;
     if (strcmp(op,"save") || !sensor_parse(in, &next)) return ESP_ERR_INVALID_ARG;
+    if (!cJSON_GetObjectItemCaseSensitive(in,"leak")) next.leak = cfg.leak;
     if (sensor_mac_set(next.ble) && !ble_supported()) return ESP_ERR_NOT_SUPPORTED;
     if (rb29_accessory_busy(sensor_pins(&next))) {
         cJSON_AddStringToObject(out, "error", "GPIO conflict");

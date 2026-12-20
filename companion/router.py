@@ -90,6 +90,24 @@ def label(value):
     return value if isinstance(value, str) and re.fullmatch("[a-zA-Z0-9._-]{1,32}", value) else "—"
 
 
+MOBILE = ("ppp", "rndis", "ecm")
+
+
+def wan(value):
+    return value if value in ("off", "eth", "wifi", *MOBILE) else "—"
+
+
+def internet(state):
+    """A failed physical link has no probe result. Unknown probes alone are inconclusive."""
+    result = state.get("internet")
+    if type(result) is bool:
+        return result
+    quality = state.get("quality", [])
+    if quality and all(q.get("up") is False for q in quality):
+        return False
+    return None
+
+
 def usage(value):
     return {key: numeric(value.get(key)) for key in ("rx", "tx")}
 
@@ -110,10 +128,10 @@ def project(s, extra):
     return {
         "ota": s.get("ota") if s.get("ota") in ("valid","pending","confirmed","rolled back","rolling back") else None,
         "quality": [{**{k:numeric(item.get(k)) for k in ("latency","failedChecks","loss","stability")},
-                     "mode": label(item.get("mode")), "up": item.get("up") if type(item.get("up")) is bool else None}
+                     "mode": wan(item.get("mode")), "up": item.get("up") if type(item.get("up")) is bool else None}
                     for item in s.get("quality", [])[:2]],
         "at": int(time.time()), "online": True, "version": label(s.get("version")),
-        "uptime": s["uptime"], "mode": label(s.get("mode")),
+        "uptime": s["uptime"], "mode": wan(s.get("mode")),
         "internet": internet if type(internet) is bool else None,
         "mains": mains if type(mains) is bool else None,
         "charge": numeric(hw.get("chargePct")), "rssi": numeric(s.get("rssi")),
@@ -121,16 +139,17 @@ def project(s, extra):
         "warning": traffic.get("mobileWarning") is True,
         "modem": {k: numeric(modem.get(k)) for k in ("rsrp", "rsrq", "sinr")},
         "clients": clients, "count": len(s.get("clients", [])),
-        "primary": label(cfg.get("mode")), "backup": label(cfg.get("backup")),
+        "primary": wan(cfg.get("mode")), "backup": wan(cfg.get("backup")),
         "settings": {k: cfg.get(k) is True for k in ("adblock", "watchdog", "smart")},
         "limit": numeric(cfg.get("mobileLimit")), "blocked": s.get("mobileBlocked") is True,
         "day": usage(traffic.get("day", {})), "month": usage(traffic.get("month", {})),
         "roamingBlocked": s.get("roamingBlocked") is True,
         "mobile": numeric(traffic.get("cycleMobile", traffic.get("mobileBytes"))),
-        "daily": [{"date": d["date"], **usage(d)} for d in traffic.get("daily", [])[-7:]
+        "daily": [{"date": d["date"], **usage(d)} for d in traffic.get("daily", [])[-8:]
                   if type(d.get("date")) is int and 20000101 <= d["date"] <= 20991231],
         "outages": [{"start": numeric(o["start"]), "seconds": numeric(o["seconds"]),
-                     "reason": label(o["reason"])} for o in s.get("outages", [])[:10]]
+                     "active": o.get("active") is True,
+                     "reason": label(o["reason"])} for o in s.get("outages", [])[:12]]
     }
 
 
@@ -153,6 +172,28 @@ ACTIONS = {
 }
 
 
+def family_requests(extra, started):
+    """Fail closed on malformed, missing or ambiguous requests."""
+    family = extra.get("family")
+    rows = family.get("requests") if isinstance(family, dict) else None
+    if not isinstance(rows, list) or len(rows) > 8:
+        return None
+    requests = {}
+    profiles = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        key, profile, left = row.get("id"), row.get("profile"), row.get("left")
+        if not (isinstance(key, str) and re.fullmatch("[0-9a-f]{16}", key) and key not in requests
+                and type(profile) is int and 1 <= profile <= 8 and profile not in profiles
+                and type(row.get("minutes")) is int and row["minutes"] == 30
+                and type(left) is int and 1 <= left <= 600):
+            return None
+        requests[key] = (profile, started + left)
+        profiles.add(profile)
+    return requests
+
+
 class Router:
     def __init__(self, name, config):
         self.name = name
@@ -168,8 +209,11 @@ class Router:
                 "Choose a separate backup password of 32-127 ASCII characters")
         self.zone = ZoneInfo(config.get("timezone", "UTC"))
         self.daily = config.get("daily_at")
-        require(self.daily is None or re.fullmatch("([01][0-9]|2[0-3]):[0-5][0-9]", self.daily),
-                "Invalid daily_at")
+        self.weekly = config.get("weekly_at")
+        for key in ("daily_at", "weekly_at"):
+            if key in config:
+                require(isinstance(config[key], str) and
+                        re.fullmatch("([01][0-9]|2[0-3]):[0-5][0-9]", config[key]), "Invalid " + key)
         expiry = config.get("sim_expires")
         self.expiry = dt.date.fromisoformat(expiry) if expiry else None
         self.lead = config.get("sim_days", 3)
@@ -178,6 +222,8 @@ class Router:
                 "Invalid sim_days or events")
         self.state = {"online": False}
         self.extra = {}
+        self.family = None
+        self.answered = {}
         self.lock = threading.Lock()
 
     def api(self, path, data=None):
@@ -186,14 +232,41 @@ class Router:
     def poll(self):
         with self.lock:
             try:
-                state, extra = self.api("/router/status"), self.api("/router/extra")
+                state = self.api("/router/status")
+                started = time.monotonic()
+                extra = self.api("/router/extra")
                 self.state = project(state, extra)
-                self.extra = extra
+                self.extra = {k: v for k, v in extra.items() if k != "family"}
+                self.answered = {k: end for k, end in self.answered.items() if end > started}
+                requests = family_requests(extra, started)
+                self.family = None if requests is None else {
+                    k: v for k, v in requests.items() if k not in self.answered}
             except Exception:
                 self.extra = {}
+                self.family = None
                 self.state = {"online": False}
                 raise
             return self.state
+
+    def answer(self, key, profile, deadline, approve):
+        # Both bot transports share this lock. Revalidate the device grant,
+        # ID, profile and remaining time immediately before a single submission.
+        with self.lock:
+            started = time.monotonic()
+            require(type(approve) is bool and started < deadline and self.family and key in self.family)
+            current, expires = self.family[key]
+            require(profile == current and started < expires)
+            self.family = None
+            fresh = family_requests(self.api("/router/extra"), started)
+            if fresh is not None:
+                self.family = {k: v for k, v in fresh.items() if k not in self.answered}
+            require(fresh and key in fresh and fresh[key][0] == profile and
+                    time.monotonic() < min(deadline, expires, fresh[key][1]))
+            # A missing HTTP reply is ambiguous. Never replay an attempted answer.
+            self.answered[key] = started + 600
+            self.family = {k: v for k, v in self.family.items() if k != key}
+            result = self.api("/router/extra", dict(module="family", op="answer", id=key, approve=approve))
+            require(result.get("ok") is True)
 
     def execute(self, cmd, address=None):
         with self.lock:
@@ -254,9 +327,96 @@ def report(s, yesterday=None):
     return "\n".join(lines)
 
 
+def weak_signal(state):
+    rsrp = state["modem"]["rsrp"]
+    return rsrp is not None and -160 <= rsrp <= -110
+
+
+def diagnosis(s, scope="why"):
+    if not s["online"]:
+        return ("Роутер не отвечает. Проверьте питание, связь сервера с локальной сетью "
+                "и доступ Companion по HTTPS. Состояние интернета неизвестно.")
+    mode = s["mode"]
+    link = next((q for q in s["quality"] if q["mode"] == mode), {})
+    mobile = mode in MOBILE or (mode == "off" and s["primary"] in MOBILE)
+    lines = [f"WAN {mode} · интернет {flag(s['internet'])}"]
+    if s["mains"] is False:
+        lines.append("Нет основного питания. Проверьте ИБП и питание оборудования провайдера.")
+    if mobile and s["roamingBlocked"]:
+        lines.append("Запрещён роуминг. Проверьте регистрацию SIM в домашней сети и условия тарифа.")
+    elif mobile and s["blocked"]:
+        lines.append("Исчерпан мобильный лимит. Сверьте расход и дату обновления пакета SIM.")
+    elif link.get("up") is False or mode == "off":
+        lines.append("Нет подключения WAN. " + ("Проверьте модем и SIM." if mobile else
+                     "Проверьте сеть Wi-Fi провайдера." if "wifi" in (mode, s["primary"]) else
+                     "Проверьте кабель Ethernet и питание терминала провайдера."))
+    elif any(e.get("active") and e["reason"] == "dns" for e in s["outages"]):
+        lines.append("В журнале активен сбой DNS. Сверьте адреса DNS и повторите проверку связи.")
+    elif s["internet"] is False:
+        lines.append("Внешняя проверка не прошла. Проверьте оплату услуг и сообщения об аварии у провайдера.")
+    elif s["internet"] is None:
+        lines.append("Нет результата проверки. Запустите проверку связи и дождитесь следующего опроса.")
+    else:
+        lines.append("Роутер видит интернет. Проверьте доступ к нескольким сайтам.")
+    if mobile and weak_signal(s):
+        lines.append("Слабый сигнал LTE. Проверьте антенну и расположение модема.")
+    if scope == "why":
+        lines.append("На каких устройствах пропала связь?")
+    elif scope == "mine":
+        lines.append("Переподключите Wi-Fi. Проверьте адрес DHCP, блокировки, квоту и расписание этого устройства.")
+    else:
+        lines.append("Проверьте доступ к панели по Wi-Fi. Если панель открывается, сравните WAN и DNS в диагностике.")
+    return "\n".join(lines)
+
+
+def weekly_report(s, day, zone):
+    """Seven complete local dates. The router log is finite, so do not infer availability."""
+    if not s["online"]:
+        return "Роутер недоступен."
+    start = day - dt.timedelta(days=7)
+    lower, upper = (dt.datetime.combine(d, dt.time.min, zone).timestamp() for d in (start, day))
+    dates = {int((start + dt.timedelta(days=i)).strftime("%Y%m%d")) for i in range(7)}
+    rows = {r["date"]: r for r in s["daily"] if r["date"] in dates and
+            all(r[k] is not None and r[k] >= 0 for k in ("rx", "tx"))}
+    traffic = totals({k: sum(r[k] for r in rows.values()) for k in ("rx", "tx")}) if rows else "Нет данных"
+    failures = []
+    switches = 0
+    for event in s["outages"]:
+        at, seconds = event["start"], event["seconds"]
+        if not at or at >= upper:
+            continue
+        if event["reason"] == "switch":
+            switches += int(at >= lower)
+        elif seconds is not None and seconds >= 0 and at + seconds >= lower:
+            overlap = max(0, min(upper, at + seconds) - max(lower, at))
+            if overlap or at >= lower:
+                failures.append((event["reason"], int(overlap)))
+    duration = sum(seconds for _, seconds in failures)
+    lines = [f"Отчёт за неделю · {start:%d.%m}–{day - dt.timedelta(days=1):%d.%m.%Y}",
+             f"Трафик · дней с данными {len(rows)}/7 · {traffic}",
+             f"Последние записи журнала · сбоев {len(failures)} ({duration} с), смен WAN {switches}",
+             "Рекомендации"]
+    tips = []
+    if len(rows) < 7:
+        tips.append("Проверьте часы и часовой пояс роутера. История трафика неполная.")
+    if any(reason == "dns" for reason, _ in failures):
+        tips.append("В журнале есть сбой DNS. Проверьте доступность настроенных DNS-серверов.")
+    if failures or switches:
+        tips.append("Проверьте резервный канал." if s["backup"] not in ("off", "—") else
+                    "Проверьте линию с провайдером и возможность резервного подключения.")
+    if weak_signal(s):
+        tips.append("Сейчас слабый сигнал LTE. Проверьте антенну и размещение модема.")
+    if s["warning"] or s["blocked"]:
+        tips.append("Сверьте расход SIM с лимитом тарифа до начала следующего периода.")
+    if s["lowBattery"] or s["mains"] is False:
+        tips.append("Проверьте питание и заряд ИБП.")
+    return "\n".join(lines + ["• " + tip for tip in (tips or ["Проверьте актуальность резервной копии."])])
+
+
 def chart(rows):
     """Render the router's last seven recorded days at a shared scale."""
     require(rows)
+    rows = rows[-7:]
     image = Image.new("RGB", (840, 440), "#101e31")
     draw = ImageDraw.Draw(image)
     title = ImageFont.load_default(size=28)

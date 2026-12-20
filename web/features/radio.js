@@ -8,15 +8,28 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
   const slotForm=i=>`<div class="tile stack">
     <strong>SIM ${i}</strong>
     <div data-radio="usage${i}" class="stack"></div>
+    <label>APN · SIM ${i}
+      <select data-radio="apnMode${i}">
+        <option value="0">${tr('Общие настройки','Use global settings')}</option>
+        <option value="1">${tr('Вручную','Manual')}</option>
+        <option value="2">${tr('Подобрать и проверить','Detect and verify')}</option>
+      </select>
+    </label>
+    <label data-radio="apnField${i}" hidden>APN
+      <input data-radio="apn${i}" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" disabled>
+      <small data-radio="apnHint${i}"></small>
+    </label>
     <div class="pair">
       ${number('day'+i,tr('День, МиБ','Day, MiB'),10000000)}
       ${number('night'+i,tr('Ночь, МиБ','Night, MiB'),10000000)}
     </div>
     ${number('rate'+i,tr('Цена за ГиБ, ₽','Rate per GiB, ₽'),1000000,.01)}
+    ${number('reserve'+i,tr('Резерв для важных устройств, %','Reserve for important devices, %'),100)}
   </div>`;
   box.innerHTML=`
     <strong data-radio="live"></strong>
     <small data-radio="status" role="status"></small>
+    <strong data-radio="limited" role="status"></strong>
     ${button('select','')}
     <small>${tr('Смена SIM доступна на модемах Quectel с QDSIM и двумя подключёнными слотами. Проверьте APN и PIN обеих карт.',
       'Switching requires a Quectel modem with QDSIM and two wired slots. Check the APN and PIN for both cards.')}</small>
@@ -29,8 +42,17 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
       <small data-radio="clock"></small>
       <small>${tr('В расчётной стоимости каждый ГиБ учитывается по заданной цене. Нулевой пакет отключает автопереход. Общий лимит роутера сохраняется.',
         'Estimated cost uses your rate for every GiB. A zero allowance disables automatic switching. The router’s global cap still applies.')}</small>
+      <strong data-radio="combined"></strong>
+      ${number('budget',tr('Предел расходов обеих SIM за месяц, ₽','Monthly spending cap for both SIMs, ₽'),1000000,.01)}
+      <small>${tr('0 отключает предел. Укажите обе цены. При достижении суммы роутер блокирует мобильный канал до следующего периода. Это оценка по трафику без абонплаты, SMS и округления оператора.',
+        '0 disables the cap. Set both rates. The router blocks mobile data at the cap until the next cycle. This traffic estimate excludes fixed fees, SMS and carrier rounding.')}</small>
+      <small data-radio="important"></small>
+      <small>${tr('Задайте список MAC в «Доступ в интернет и Wi-Fi». Последняя доля каждого ненулевого пакета останется устройствам из списка на любом мобильном канале. 0 отключает резерв.',
+        'Set the MAC list in Internet access and Wi-Fi. On any mobile uplink only listed devices can use the last share of each nonzero allowance. 0 disables the reserve.')}</small>
+      <small>${tr('Для отдельных APN оставьте APN в настройках сети пустым. Нужен PPP с отдельным портом AT. Профиль выбирает QDSIM, иначе укажите слот ниже.',
+        'For separate APNs, leave the Network APN blank. PPP with a dedicated AT port is required. QDSIM selects the slot, otherwise choose it below.')}</small>
       ${slotForm(1)}${slotForm(2)}
-      <label>${tr('Профиль учёта без QDSIM','Accounting profile without QDSIM')}${select('slot')}</label>
+      <label>${tr('Профиль SIM без QDSIM','SIM profile without QDSIM')}${select('slot')}</label>
       <div class="pair">
         ${number('start',tr('Ночь с, ч','Night from, h'),23)}
         ${number('end',tr('До, ч','Until, h'),23)}
@@ -65,13 +87,21 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     </div>`;
   const reasons={
     usb:tr('Нет порта AT','AT port unavailable'),sim:tr('SIM отсутствует','SIM absent'),pin:'PIN',puk:'PUK',
-    quota:tr('Лимит','Quota'),roaming:tr('Роуминг','Roaming'),weak:tr('Слабый сигнал','Weak signal'),dns:'DNS',
+    spend:tr('Предел расходов или ожидание часов','Spending cap or clock pending'),quota:tr('Лимит','Quota'),roaming:tr('Роуминг','Roaming'),weak:tr('Слабый сигнал','Weak signal'),dns:'DNS',
     unverified:tr('Нет подтверждения сети','Unverified network'),ppp:tr('Нет адреса PPP','No PPP address'),
     unregistered:tr('Нет регистрации','Unregistered'),searching:tr('Поиск сети','Searching'),
     denied:tr('Сеть отказала','Registration denied'),upstream:tr('Нет доступа в интернет','Upstream failure')
   };
   const jobs=['',tr('Смена SIM','SIM change'),tr('Автосмена SIM','Automatic SIM change'),tr('Диапазон LTE','LTE band'),'SMS'];
-  let state={},loaded=false;
+  let state={},loaded=false,important=0;
+  for(const i of [1,2]){
+    const mode=el('apnMode'+i),input=el('apn'+i);
+    mode.onchange=()=>{
+      el('apnField'+i).hidden=input.disabled=mode.value!=='1';
+      input.setCustomValidity('');
+    };
+    input.oninput=()=>input.setCustomValidity('');
+  }
   const mib=bytes=>Number((bytes/1048576).toFixed(2))+' '+tr('МиБ','MiB');
   const money=v=>(v/100).toFixed(2)+' ₽';
   const stamp=v=>v?new Date(v*1000).toLocaleString(tr('ru-RU','en-GB')):'—';
@@ -112,14 +142,25 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     el('load').textContent=tr('Обновить показатели','Refresh readings');
     el('clock').textContent=report.synced?'':tr('Ожидается синхронизация часов.','Waiting for clock synchronization.');
     el('credit').disabled=!report.synced;
+    important=report.important||0;
+    el('important').textContent=tr('Важных устройств в списке · ','Important devices listed · ')+important;
+    el('combined').textContent=tr('Расход обеих SIM · ','Combined cost · ')+
+      money(report.plans.reduce((sum,p)=>sum+p.cost,0))+(report.budget?' / '+money(report.budget):'');
     if(!loaded){
       loaded=true;
+      el('budget').value=(report.budget||0)/100;
       for(const id of ['slot','start','end']) el(id).value=report[id];
       for(const id of ['rollover','autoSim','alerts']) el(id).checked=!!report[id];
       el('phone').required=!report.alerts;
       el('phoneHint').textContent=report.alerts?tr('Оставьте пустым, чтобы сохранить прежний номер.','Leave blank to keep the saved number.'):'';
       el('alerts').onchange();
       report.plans.forEach((p,i)=>{
+        const n=i+1;
+        el('reserve'+n).value=p.reserve||0;
+        el('apnMode'+n).value=p.apnMode||0;
+        el('apn'+n).required=p.apnMode!==1;
+        el('apnHint'+n).textContent=p.apnMode===1?tr('Пустое поле сохранит прежний APN.','Leave blank to keep the saved APN.'):'';
+        el('apnMode'+n).onchange();
         for(const id of ['day','night','rate']) el(id+(i+1)).value=id==='rate'?p.rate/100:p[id];
       });
     }
@@ -171,18 +212,39 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     for(const input of el('details').querySelectorAll('input')){
       if(input!==el('amount') && !input.reportValidity()) return;
     }
-    const opts={confirm:true};
+    const opts={confirm:true,budget:Math.round(el('budget').value*100)};
     for(const key of ['slot','start','end']) opts[key]=Number(el(key).value);
     for(const key of ['rollover','autoSim','alerts']) opts[key]=el(key).checked;
     opts.phone=el('phone').value;
     opts.plans=[1,2].map(i=>({day:+el('day'+i).value,night:+el('night'+i).value,
-      rate:Math.round(el('rate'+i).value*100)}));
+      rate:Math.round(el('rate'+i).value*100),reserve:+el('reserve'+i).value,
+      apnMode:+el('apnMode'+i).value,apn:el('apn'+i).disabled?'':el('apn'+i).value}));
+    for(const [index,p] of opts.plans.entries()){
+      if(p.apn&&!/^[a-z0-9]+(?:-+[a-z0-9]+|[.][a-z0-9]+)*$/i.test(p.apn)){
+        const input=el('apn'+(index+1));
+        input.setCustomValidity(tr('Проверьте APN. Используйте латинские буквы, цифры, точки и дефисы.',
+          'Check the APN. Use Latin letters, digits, dots and hyphens.'));
+        input.reportValidity();
+        return;
+      }
+      if(opts.budget&&!p.rate){
+        alert(tr('Для предела расходов укажите обе цены за ГиБ.','Set both rates per GiB for the spending cap.'));
+        return;
+      }
+      if(p.reserve&&(!important||!(p.day||(p.night&&opts.start!==opts.end)))){
+        alert(tr('Для резерва нужны ненулевой пакет и список MAC в разделе «Доступ в интернет и Wi-Fi».',
+          'The reserve requires an allowance and a MAC list in Internet access and Wi-Fi.'));
+        return;
+      }
+    }
     if(opts.autoSim && opts.plans.some(p=>!p.day)){
       alert(tr('Для автосмены задайте дневные пакеты обеих SIM.','Set both day allowances to enable automatic switching.'));
       return;
     }
     let message=tr('Сохранить тарифы и перезагрузить роутер? После запуска подтвердите настройки.',
       'Save plans and reboot? Confirm settings after restart.');
+    if(opts.plans.some(p=>p.apnMode)) message+=tr('\nНастройка APN меняет профиль модема. При автоподборе возможен один повтор с перезапуском USB на слот за загрузку.',
+      '\nAPN setup changes the modem profile. Automatic selection can restart USB once per slot per boot.');
     if(opts.autoSim) message+=tr('\nСмена SIM прервёт PPP и может привести к расходам.','\nSIM changes interrupt PPP and can incur charges.');
     if(opts.alerts) message+=tr('\nРазрешить платные SMS на ','\nAllow billable SMS to ')+(opts.phone||tr('прежний номер','the existing number'))+'?';
     if(confirm(message) && (await send('save',opts))?.ok) el('phone').value='';
@@ -195,7 +257,8 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
   };
   return data=>{
     state=data;
-    el('live').textContent=['SIM '+state.slot+(state.dual?' · QDSIM':tr(' · профиль учёта',' · accounting profile')),
+    el('live').textContent=[state.slotPending?tr('QDSIM · ждём номер слота','QDSIM · waiting for slot'):
+      'SIM '+state.slot+(state.dual?' · QDSIM':tr(' · профиль SIM',' · SIM profile')),
       state.band?'B'+state.band:'',
       state.ca?.length>1?'LTE-A · '+state.ca.map(b=>'B'+b).join(' + '):
         state.ca?.length?tr('Без агрегации','No aggregation'):tr('CA нет данных','CA unknown'),
@@ -203,6 +266,10 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     el('status').textContent=state.storageError?tr('Ошибка памяти. Проверьте тарифы и статистику.','Storage error. Check plans and stats.'):
       state.job?jobs[state.job]+' · '+(state.busy?tr('выполняется','pending'):state.success?tr('модем подтвердил','modem confirmed'):
       tr('нет подтверждения, возможны расходы','unconfirmed, charges possible')):'';
+    el('limited').textContent=state.spendBlocked?tr('Мобильный канал заблокирован. Проверьте предел расходов, часы и статистику.',
+      'Mobile data blocked. Check the spending cap, clock and statistics.'):state.reserving?
+      tr('Резерв активен. Мобильный интернет доступен только важным устройствам.',
+        'Reserve active. Only important devices can use mobile data.'):'';
     el('pick').disabled=demo||!!state.busy||!state.pick;
     el('select').disabled=demo||!!state.busy||!state.dual;
     el('select').textContent=state.dual?tr('Перейти на SIM ','Switch to SIM ')+(3-state.slot):
@@ -212,9 +279,9 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     if(demo && data.report) show(data.report);
   };
 },{slot:1,dual:true,band:3,pick:3,ca:[3,7],temperature:45,report:{
-  slot:1,start:23,end:7,rollover:true,synced:true,
+  slot:1,start:23,end:7,rollover:true,synced:true,budget:75000,important:1,
   plans:[1,2].map(i=>({day:10240,night:4096,dayUsed:i*1850000000,nightUsed:45000000,
-    dayCarry:520000000,nightCarry:0,rate:5500,cost:9707*i,total:32000000000*i,credit:30000})),
+    apnMode:i===1?2:1,reserve:10*i,dayCarry:520000000,nightCarry:0,rate:5500,cost:9707*i,total:32000000000*i,credit:30000})),
   carriers:[{name:'25001',samples:68,good:65,rsrp:-92,spread:9},{name:'25002',samples:24,good:20,rsrp:-105,spread:16}],
   bands:[{name:'25001',band:3,samples:47,good:46,rsrp:-90,spread:7},{name:'25001',band:7,samples:21,good:19,rsrp:-96,spread:9}],
   credits:[{slot:1,at:1735819400,kopecks:30000}],cells:[{at:1735819500,id:1480721,plmn:'25001',hour:15,band:3}],

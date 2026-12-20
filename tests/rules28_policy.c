@@ -32,7 +32,7 @@ static const void *pbuf_get_contiguous(const struct pbuf *p,void *copy,size_t ca
 }
 #include "client_policy.c"
 rb28_settings_t rb28_settings;
-atomic_bool rb28_paused;
+atomic_bool rb28_paused, rb30_reserving;
 router_profile_t router_profile={.backup=WAN_PPP};
 bool ap_connect=true;
 uint32_t my_ap_ip;
@@ -70,6 +70,21 @@ int main(void)
     router_profile.backup=WAN_NONE;
     f[11]=9;
     assert(client_policy_allow(&p,false)); // primary cellular uplink
+    rb28_settings.backup_only=0;
+    atomic_store(&rb30_reserving,true);
+    assert(!client_policy_allow(&p,false) && client_policy_allow(&p,true));
+    f[5]=9;
+    assert(!client_policy_allow(&p,true));
+    mobile=false;
+    assert(client_policy_allow(&p,false) && client_policy_allow(&p,true));
+    mobile=true;
+    memcpy(f+30,ap,4);
+    f[37]=53;
+    assert(!client_policy_allow(&p,false));
+    f[37]=67;
+    assert(client_policy_allow(&p,false));
+    atomic_store(&rb30_reserving,false);
+    rb28_settings.backup_only=1;
     router_profile.backup=WAN_PPP;
     memcpy(f+30,ap,4);
     f[37]=53;

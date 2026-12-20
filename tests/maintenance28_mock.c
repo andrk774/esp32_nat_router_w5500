@@ -101,6 +101,8 @@ bool router_guest_active(void) {return false;}
 bool rb27_outbound_allowed(void) {return true;}
 bool rb_internet_ready(void) {return online;}
 bool is_web_password_set(void) {return true;}
+static bool power_good;
+bool rb30_ota_power_ok(void) {return power_good;}
 bool rb28_update_permitted(bool plain) {return plain && trial_supported;}
 bool rb27_load_record(const char *key,void *data,size_t n) {return false;}
 int rb27_save_record(const char *key,const void *data,size_t n) {return ESP_FAIL;}
@@ -216,6 +218,9 @@ int main(void) {
     pump();
     assert(!attempts && pending && stored);
     fail_erase=false;
+    pump();
+    assert(!attempts && pending && stored);
+    power_good=true;
     pump();
     assert(attempts==1 && !pending && !stored && !strcmp(last,"failed"));
     rb27_maintenance_init();

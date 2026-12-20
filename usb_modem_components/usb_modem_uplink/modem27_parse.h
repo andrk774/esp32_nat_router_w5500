@@ -309,36 +309,109 @@ static inline bool modem28_qeng(const char *reply, modem27_radio_t *r)
     return true;
 }
 
-// Only literal APNs may enter an automatic PDP command. Match complete
-// PLMNs or known labels. Do not infer an MVNO from its host's name.
+// APNs can reach a quoted PDP command. Check each label at storage
+// boundaries as well as at the point of use.
+static inline bool modem30_valid_apn(const char apn[64])
+{
+    if (!apn || !memchr(apn,0,64) || !*apn) return false;
+    bool first=true;
+    for (const char *p=apn; *p; p++) {
+        if (*p=='.') {
+            if (first || p[-1]=='-') return false;
+        } else if (*p=='-') {
+            if (first) return false;
+        } else if (!((*p>='0' && *p<='9') || (*p>='a' && *p<='z') ||
+                     (*p>='A' && *p<='Z'))) return false;
+        first=*p=='.';
+    }
+    return !first && apn[strlen(apn)-1]!='-';
+}
+
+static inline bool modem30_label(const char *s,const char *name)
+{
+    while (*s && *name) {
+        char c=*s++;
+        if (c>='A' && c<='Z') c+='a'-'A';
+        if (c!=*name++) return false;
+    }
+    return !*s && !*name;
+}
+
+// Match a complete service-provider label only. A shared host PLMN
+// (including 25020) says nothing about which retail plan was purchased.
+typedef struct { const char *name,*apn; } modem30_brand_t;
+static const modem30_brand_t modem30_brands[]={
+    {NULL,NULL}, {"Т-Мобайл","m.tinkoff"}, {"Ростелеком","internet.rtk.ru"},
+    {"СберМобайл","internet"}
+};
+
+static inline uint8_t modem30_brand(const char *name)
+{
+    static const struct { const char *alias; uint8_t id; } names[]={
+        {"tinkoff",1},{"tinkoff mobile",1},{"Т-Мобайл",1},{"Тинькофф",1},
+        {"rostelecom",2},{"Ростелеком",2},{"sbermobile",3},{"СберМобайл",3}
+    };
+    for (unsigned i=0;i<sizeof(names)/sizeof(*names);i++)
+        if (modem30_label(name,names[i].alias)) return names[i].id;
+    return 0;
+}
+
+// Read-only EF_SPN (3GPP TS 31.102). Retain only a recognized brand ID.
+// Reject ambiguous replies, unsupported encodings and malformed padding.
+static inline uint8_t modem30_spn(const char *text)
+{
+    const char *p=strstr(text,"+CRSM:");
+    if (!p || (p!=text && p[-1]!='\n') || strstr(p+1,"+CRSM:")) return 0;
+    int offset=0;
+    sscanf(p,"+CRSM: 144 , 0 , \"%n",&offset);
+    if (!offset) return 0;
+    p+=offset;
+    uint8_t bytes[17];
+    if (strcspn(p,"\"\r\n")!=34 || strncmp(p+34,"\"\r\n",3) ||
+        !modem27_unhex(p,34,bytes,sizeof(bytes))) return 0;
+    unsigned end=sizeof(bytes);
+    while (end>1 && bytes[end-1]==255) --end;
+    if (end<=1) return 0;
+    char name[48]={0};
+    if (bytes[1]==0x80) {
+        if (!modem27_ucs2(name,sizeof(name),bytes+2,end-2)) return 0;
+    } else {
+        for (unsigned i=1;i<end;i++) {
+            if (bytes[i]<32 || bytes[i]>126) return 0;
+            name[i-1]=bytes[i];
+        }
+    }
+    return modem30_brand(name);
+}
+
+static inline const modem30_brand_t *modem30_mvno(const modem27_radio_t *r)
+{
+    unsigned id=r->spn ? r->spn : r->registration==1 ? modem30_brand(r->carrier) : 0;
+    return id && id<sizeof(modem30_brands)/sizeof(*modem30_brands) ? &modem30_brands[id] : NULL;
+}
+
+// Only literal APNs may enter an automatic PDP command.
 static inline const char *modem28_apn(const char *carrier)
 {
-    static const struct { const char *name, *apn; } table[] = {
+    static const modem30_brand_t table[] = {
         {"25001","internet.mts.ru"}, {"mts","internet.mts.ru"}, {"mts rus","internet.mts.ru"},
         {"МТС","internet.mts.ru"}, {"25002","internet"}, {"megafon","internet"},
         {"megafon rus","internet"}, {"МегаФон","internet"}, {"25099","internet.beeline.ru"},
         {"beeline","internet.beeline.ru"}, {"beeline rus","internet.beeline.ru"},
         {"25020","internet.tele2.ru"}, {"tele2","internet.tele2.ru"}, {"t2","internet.tele2.ru"},
-        {"25011","internet.yota"}, {"yota","internet.yota"}, {"rostelecom","internet.rtk.ru"},
-        {"tinkoff","m.tinkoff"}
+        {"25011","internet.yota"}, {"yota","internet.yota"}
     };
     if (!carrier) return NULL;
-    for (size_t i=0; i<sizeof(table)/sizeof(*table); ++i) {
-        const char *s = carrier, *name = table[i].name;
-        while (*s && *name) {
-            char c = *s;
-            if (c >= 'A' && c <= 'Z') c += 'a'-'A';
-            if (c != *name) break;
-            ++s; ++name;
-        }
-        if (!*s && !*name) return table[i].apn;
-    }
-    return NULL;
+    for (size_t i=0; i<sizeof(table)/sizeof(*table); ++i)
+        if (modem30_label(carrier,table[i].name)) return table[i].apn;
+    return modem30_brands[modem30_brand(carrier)].apn;
 }
 
 static inline const char *modem28_detect(const modem27_radio_t *r)
 {
     if (r->registration != 1) return NULL;
+    const modem30_brand_t *mvno=modem30_mvno(r);
+    if (mvno) return mvno->apn;
     const char *apn = modem28_apn(r->carrier);
     return apn ? apn : modem28_apn(r->plmn);
 }

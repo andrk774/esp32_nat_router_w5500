@@ -225,7 +225,11 @@ class RouterTest(unittest.TestCase):
             config.write_text("# custom")
             stage()
             self.assertEqual(config.read_text(), "# custom")
-            self.assertTrue((Path(folder) / "etc/systemd/system/routerbox-os.service").exists())
+            unit = Path(folder) / "etc/systemd/system/routerbox-os.service"
+            self.assertIn("--wireless-credentials /etc/routerbox-os/wireless.toml", unit.read_text())
+            program = Path(folder) / "opt/routerbox-os"
+            subprocess.run([sys.executable, "-I", "-B", program / "routerbox_os.py",
+                            "check", program / "advanced.example.toml"], check=True, stdout=subprocess.PIPE)
 
     @unittest.skipUnless(find_spec("PIL"), "Install Companion requirements to exercise --check")
     def test_cloud_offline_config(self):

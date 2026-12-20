@@ -23,23 +23,28 @@ static int registered;
 static uint32_t transport_local,transport_peer;
 static bool mapped;
 uint16_t web_ui_port;
+static uint16_t peer_port=4321;
+static bool is_tls;
+bool rb_access_tls(void){return is_tls;}
+bool is_web_password_set(void){return true;}
+char *ap_passwd="test-wpa";
 static char response[32768];
-static int mock_address(struct sockaddr *addr,uint32_t ip)
+static int mock_address(struct sockaddr *addr,uint32_t ip,uint16_t port)
 {
     if (!mapped) {
         struct sockaddr_in *a=(struct sockaddr_in *)addr;
-        a->sin_family=AF_INET;a->sin_addr.s_addr=ip;
+        a->sin_port=htons(port);a->sin_family=AF_INET;a->sin_addr.s_addr=ip;
     } else {
         struct sockaddr_in6 *a=(struct sockaddr_in6 *)addr;
         memset(a,0,sizeof(*a));
-        a->sin6_family=AF_INET6;
+        a->sin6_port=htons(port);a->sin6_family=AF_INET6;
         a->sin6_addr.s6_addr[10]=a->sin6_addr.s6_addr[11]=255;
         memcpy(a->sin6_addr.s6_addr+12,&ip,4);
     }
     return 0;
 }
-#define getpeername(fd,addr,size) ((void)(size),mock_address(addr,transport_peer))
-#define getsockname(fd,addr,size) ((void)(size),mock_address(addr,transport_local))
+#define getpeername(fd,addr,size) ((void)(size),mock_address(addr,transport_peer,peer_port))
+#define getsockname(fd,addr,size) ((void)(size),mock_address(addr,transport_local,web_ui_port))
 static int httpd_req_to_sockfd(httpd_req_t *r){return 3;}
 static int httpd_start(httpd_handle_t *s,httpd_config_t *cfg){
     assert(cfg->server_port==80 && cfg->open_fn);
@@ -63,7 +68,7 @@ static int httpd_resp_send_chunk(httpd_req_t *r,const char *s,size_t n){
 }
 static int httpd_resp_sendstr_chunk(httpd_req_t *r,const char *s){return httpd_resp_send_chunk(r,s,strlen(s));}
 static int httpd_resp_send(httpd_req_t *r,const char *s,size_t n){return httpd_resp_send_chunk(r,s,n);}
-static int httpd_resp_set_status(httpd_req_t *r,const char *s){assert(!strcmp(s,"303 See Other"));return ESP_OK;}
+static int httpd_resp_set_status(httpd_req_t *r,const char *s){assert(!strcmp(s,"303 See Other") || !strcmp(s,"403 Forbidden"));return ESP_OK;}
 static int httpd_resp_set_type(httpd_req_t *r,const char *s){return ESP_OK;}
 static int httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *s){
     if(!strcmp(key,"Location"))assert(!strcmp(s,"http://192.168.4.1/"));

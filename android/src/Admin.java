@@ -14,6 +14,8 @@ import org.json.*;
 
 /** Explicit HTTPS admin login. Credentials and sessions never travel in intents. */
 public final class Admin extends Page {
+    static final String DIAGNOSE = "diagnose";
+    private boolean diagnose;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private String origin;
     private RouterApi api;
@@ -28,6 +30,7 @@ public final class Admin extends Page {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         origin = Net.selected(this);
+        diagnose = getIntent().getBooleanExtra(DIAGNOSE,false);
         if (!origin.startsWith("https://")) { finish(); return; }
         signIn();
     }
@@ -122,7 +125,7 @@ public final class Admin extends Page {
         EditText password = input(tr("Пароль","Password"),true);
         EditText otp = input(tr("Код при необходимости","Code if required"),true);
         boolean saved = Vault.saved(this,origin);
-        CheckBox keep = Build.VERSION.SDK_INT >= 28 && !saved ?
+        CheckBox keep = Build.VERSION.SDK_INT >= 28 && !saved && !diagnose ?
             option(tr("Сохранить пароль для входа по биометрии","Save password for biometric sign-in")) : null;
         button(tr("Войти","Sign in"),true,v -> {
             String value = password.getText().toString(), code = otp.getText().toString().trim();
@@ -214,9 +217,16 @@ public final class Admin extends Page {
         entry(cfg,"rebootTime",tr("Перезапуск ЧЧ:ММ или пусто","Restart HH:MM or leave blank"));
         endPanel();
         button(tr("Проверить изменения","Review changes"),true,v -> review(cfg));
-        button(tr("Проверить соединение","Run diagnostics"),false,v ->
-            submit(() -> accepted(api.action("{\"action\":\"diagnose\"}")),
-                result -> toast(tr("Диагностика запущена","Diagnostics started"))));
+        button(tr("Проверить соединение","Run diagnostics"),false,v -> runDiagnostics());
+        if (diagnose) {
+            diagnose = false;
+            confirm(tr("Запустить диагностику?","Run diagnostics?"),origin,this::runDiagnostics);
+        }
+    }
+
+    private void runDiagnostics() {
+        submit(() -> accepted(api.action("{\"action\":\"diagnose\"}")),
+            result -> toast(tr("Диагностика запущена","Diagnostics started")));
     }
 
     private Spinner choice(String name, String current, String... values) {

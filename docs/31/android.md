@@ -1,8 +1,8 @@
-# RouterBox S3 для Android · 3.1.0-rc1
+# RouterBox S3 для Android · 3.1.0-rc2
 
 [Исходный код](../../android/) · [Вход и уведомления ntfy](../29/android.md) · [Архив, карта, плитка и подпись APK](../30/android.md)
 
-Для Android 8 и новее сверяйте SHA-256 файла `routerbox-3.1.0-rc1-test.apk` с `SHA256SUMS` того же выпуска. Установите **RouterBox S3 Test**. Каждая тестовая сборка получает временную подпись. Если Android потребует удалить старую сборку, её локальные данные будут потеряны. Для обновления с сохранением данных нужна прежняя подпись.
+Для Android 8 и новее сверяйте SHA-256 файла `routerbox-3.1.0-rc2-test.apk` с `SHA256SUMS` того же выпуска. Установите **RouterBox S3 Test**. Каждая тестовая сборка получает временную подпись. Если Android потребует удалить старую сборку, её локальные данные будут потеряны. Для обновления с сохранением данных нужна прежняя подпись.
 
 Подключитесь к Wi-Fi роутера. Коснитесь адреса на главном экране, чтобы добавить или выбрать роутер. Приложение проверяет публичную сводку по Wi-Fi. Для входа администратора нужен HTTPS с доверенным сертификатом для IP роутера. HTTP допускает чтение и подмену данных. Камера, NFC, автовыбор и история доступны по отдельности.
 
@@ -48,14 +48,14 @@
 На Linux нужны JDK 17 или новее, `sha256sum`, Android SDK Platform 35 и Build Tools 35.0.0. Задайте `ANDROID_HOME` и добавьте инструменты JDK в `PATH`. Для тестов и сборки `curl` загружает [ZXing Core 3.5.4](https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.4/core-3.5.4.jar) с Maven Central. Для автономной сборки задайте `ZXING_JAR` с абсолютным путём к этому файлу. В обоих случаях [скрипт](../../android/zxing.sh) проверяет SHA-256 до использования. [Лицензия Apache 2.0](../../android/assets/zxing.txt) входит в APK.
 
 - `sh android/test.sh` проверяет адреса NFC, распознавание повёрнутого QR в искусственном кадре NV21, привязки сетей, ограничения и очистку текста истории, группировку виджетов и прежние сценарии с имитацией ответов и локальным HTTPS.
-- `sh android/build.sh` собирает и проверяет `android/out/routerbox-3.1.0-rc1-test.apk` с временной подписью. Значение `versionCode` равно `30101`. Для отдельного пакета владельца действуют [правила постоянной подписи](../30/android.md#135--постоянная-подпись-владельца) с новым именем файла `routerbox-3.1.0-rc1-release.apk`.
+- `sh android/build.sh` собирает и проверяет `android/out/routerbox-3.1.0-rc2-test.apk` с временной подписью. Значение `versionCode` равно `30102`. Для отдельного пакета владельца действуют [правила постоянной подписи](../30/android.md#135--постоянная-подпись-владельца) с новым именем файла `routerbox-3.1.0-rc2-release.apk`.
 - `sh android/test/signing.sh` проверяет отказ при неверном хеше JAR, при отсутствии ключа или неверном отпечатке сертификата, а также повторную подпись временным тестовым ключом в отдельном каталоге.
 
 На телефоне ещё предстоит проверить чтение и запись пустой метки, отказ на занятой метке, смену двух сетей и отказ в геолокации, фокус камеры и отмену сканирования, получение ntfy и очистку после перезапуска, нажатия и обновление двух виджетов после смены сети и удаления адреса.
 
 ## English
 
-Install the verified `routerbox-3.1.0-rc1-test.apk` on Android 8+. Check its digest against the same release’s `SHA256SUMS`. The test certificate changes between builds. Uninstalling the previous app deletes local data. Connect to the router’s Wi-Fi. Admin login requires trusted HTTPS for the router IP. HTTP summaries can be read or modified on the network.
+Install the verified `routerbox-3.1.0-rc2-test.apk` on Android 8+. Check its digest against the same release’s `SHA256SUMS`. The test certificate changes between builds. Uninstalling the previous app deletes local data. Connect to the router’s Wi-Fi. Admin login requires trusted HTTPS for the router IP. HTTP summaries can be read or modified on the network.
 
 - **181 · NFC tag** shows the panel URI. Choose **Write** with an empty writable NDEF tag and wait for readback verification. A failed verification may still leave data on the tag. Anyone can read or replace the link. Use **Read** for a single NDEF URI containing a private base URL or the exact `/router` path. Check the address before choosing **Add**. Android handles tags outside this mode.
 - **182 · Select by Wi-Fi network** lets you **Link current network** to the selected router. Enable Location and grant precise location access while using the app so Android can reveal the SSID. The app stores a hash of the name locally. Common names may be guessed. Each network name and address has one link. Linking replaces existing matches. With the dashboard visible, a recognized network change selects the router and refreshes public status. The app also checks on resume and regular refresh. It never joins Wi-Fi, starts the panel in the background or signs in automatically. Hidden or unsupported names require manual selection. Names can be duplicated or spoofed. Tap a linked address to remove it. Removing all links disables matching.

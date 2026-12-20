@@ -31,8 +31,9 @@ static const esp_partition_t app={4194304,131072};
 #define esp_ota_get_running_partition() (&app)
 esp_err_t esp_image_get_metadata(const esp_partition_pos_t *p,esp_image_metadata_t *m)
 { assert(p->offset==app.address && p->size==app.size);m->image_len=2500000;return ESP_OK; }
+static unsigned disk_reads;
 esp_err_t esp_vfs_fat_info(const char *base,uint64_t *total,uint64_t *available)
-{ assert(!strcmp(base,"/data"));*total=8000000;*available=7900000;return ESP_OK; }
+{ disk_reads++; assert(!strcmp(base,"/data"));*total=8000000;*available=7900000;return ESP_OK; }
 unsigned heap_caps_get_free_size(unsigned flags){return flags==MALLOC_CAP_SPIRAM?7000000:free_ram;}
 unsigned heap_caps_get_minimum_free_size(unsigned flags){return 83000;}
 unsigned heap_caps_get_largest_free_block(unsigned flags){return 50000;}
@@ -57,7 +58,7 @@ void rb27_record_notice(const char *s){notices++;}
 unsigned rb29_dns_restarts(void){return restarted;}
 bool rb29_reopen_dns(void){restarted++;return true;}
 bool rb28_record_absent(const char *key){return true;}
-void rb29_wan_status(cJSON *root){}
+void rb29_wan_status(cJSON *root, bool service){}
 esp_err_t rb29_speed(unsigned i){return ESP_OK;}
 static unsigned action,slot;
 esp_err_t rb30_wan_test(unsigned i,unsigned test){slot=i; action=test;return ESP_OK;}
@@ -105,6 +106,15 @@ int main(void){
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(out,"appBytes"))==2500000);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(out,"diskFree"))==7900000);
     assert(cJSON_GetNumberValue(cJSON_GetObjectItem(out,"psramFree"))==7000000);
+    cJSON_Delete(out);
+    unsigned reads=disk_reads;
+    out=cJSON_CreateObject();
+    rb31_health_status(out,true);
+    assert(disk_reads==reads && !cJSON_GetObjectItem(out,"diskFree"));
+    assert(!cJSON_GetObjectItem(out,"nvsSize"));
+    assert(cJSON_GetObjectItem(out,"heapFree") && cJSON_GetObjectItem(out,"integrity"));
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(out,"crashes"))==1);
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(out,"boots"))==2);
     cJSON_Delete(out);
     cJSON_Delete(a);
     fail_write=true;

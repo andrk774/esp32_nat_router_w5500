@@ -12,6 +12,6 @@ bool router_ppp_active(void);
 bool router_wifi_primary(void);
 const char *router_active_label(void);
 const char *router_guest_password(void);
-cJSON *router_status(void);
+cJSON *router_status(bool service);
 esp_err_t router_action(const cJSON *body, bool *reboot);
 #endif

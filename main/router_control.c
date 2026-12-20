@@ -282,13 +282,14 @@ esp_err_t router_action(const cJSON *body, bool *reboot)
     return err;
 }
 
-static void add_clients(cJSON *root)
+static void add_clients(cJSON *root, bool service)
 {
     connected_client_t list[AP_MAX_CONNECTIONS] = {0};
     client_stats_entry_t stats[CLIENT_STATS_MAX];
     int count = get_connected_clients(list,AP_MAX_CONNECTIONS);
     int nstats = client_stats_get_all(stats,CLIENT_STATS_MAX);
     cJSON *items = cJSON_AddArrayToObject(root,"clients");
+    if (!items) return;
     for (int i=0;i<count;i++) {
         cJSON *cl = cJSON_CreateObject();
         if (!cl) break;
@@ -296,10 +297,12 @@ static void add_clients(cJSON *root)
         const uint8_t *m = list[i].mac;
         char mac[18], ip[16] = "";
         snprintf(mac,sizeof(mac),"%02X:%02X:%02X:%02X:%02X:%02X",m[0],m[1],m[2],m[3],m[4],m[5]);
-        if (list[i].has_ip) inet_ntop(AF_INET,&list[i].ip,ip,sizeof(ip));
-        cJSON_AddStringToObject(cl,"name",list[i].name);
+        if (!service) {
+            if (list[i].has_ip) inet_ntop(AF_INET,&list[i].ip,ip,sizeof(ip));
+            cJSON_AddStringToObject(cl,"name",list[i].name);
+            cJSON_AddStringToObject(cl,"ip",ip);
+        }
         cJSON_AddStringToObject(cl,"mac",mac);
-        cJSON_AddStringToObject(cl,"ip",ip);
         uint64_t rx=0,tx=0;
         for (int j=0;j<nstats;j++) if (!memcmp(m,stats[j].mac,6)) {
             rx=stats[j].bytes_sent;
@@ -311,62 +314,68 @@ static void add_clients(cJSON *root)
     }
 }
 
-cJSON *router_status(void)
+cJSON *router_status(bool service)
 {
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
-    char ip[16];
-    inet_ntop(AF_INET,&my_ap_ip,ip,sizeof(ip));
-    cJSON_AddStringToObject(root,"apIp",ip);
-    cJSON_AddStringToObject(root,"ssid",router_guest_active()?router_profile.guest_ssid:ap_ssid);
     cJSON_AddStringToObject(root,"version",esp_app_get_description()->version);
     cJSON_AddStringToObject(root,"ota",ota_trial_status());
     cJSON_AddNumberToObject(root,"uptime",esp_timer_get_time()/1000000);
-    cJSON_AddNumberToObject(root,"blockedDns",dns_filter_blocked());
-    cJSON_AddBoolToObject(root,"clock",time(NULL) >= 1704067200);
     const router_profile_t *p = &router_profile;
     cJSON *cfg = cJSON_AddObjectToObject(root,"settings");
+    if (!cfg) { cJSON_Delete(root); return NULL; }
     cJSON_AddStringToObject(cfg,"mode",wan_name(p->mode));
     cJSON_AddStringToObject(cfg,"backup",wan_name(p->backup));
-    cJSON_AddStringToObject(cfg,"apn",p->apn);
     cJSON_AddBoolToObject(cfg,"watchdog",p->watchdog);
-    cJSON_AddStringToObject(cfg,"wifiSsid",p->wifi_ssid);
-    cJSON_AddBoolToObject(cfg,"wifiOpen",p->wifi_open);
-    cJSON_AddStringToObject(cfg,"guestSsid",p->guest_ssid);
-    cJSON_AddBoolToObject(cfg,"guest",p->guest);
-    cJSON_AddNumberToObject(cfg,"guestMinutes",p->guest_minutes);
     cJSON_AddBoolToObject(cfg,"adblock",p->adblock);
-    cJSON_AddStringToObject(cfg,"domains",p->domains);
-    cJSON_AddStringToObject(cfg,"tz",p->tz);
-    char at[6] = "";
-    if (options.reboot_minute >= 0) {
-        unsigned hour = (unsigned)options.reboot_minute/60u % 24u;
-        snprintf(at,sizeof(at),"%02u:%02u",hour,(unsigned)options.reboot_minute%60u);
-    }
-    bool admin = is_web_password_set();
-    cJSON_AddBoolToObject(root,"adminSet",admin);
-    cJSON_AddBoolToObject(root,"wizard",!admin && !rb_trial_pending());
     cJSON_AddBoolToObject(cfg,"smart",options.smart);
-    cJSON_AddStringToObject(cfg,"rebootTime",at);
     cJSON_AddNumberToObject(cfg,"mobileLimit",options.mobile_limit);
-    cJSON_AddBoolToObject(cfg,"telegramEnabled",admin && options.telegram);
-    cJSON_AddBoolToObject(cfg,"telegramConfigured",admin && options.token[0] && options.chat[0]);
-    cJSON_AddBoolToObject(root,"temporaryWifi",rb28_temporary_wifi());
-    cJSON_AddBoolToObject(root,"safeMode",rb27_safe_mode());
     cJSON_AddBoolToObject(root,"roamingBlocked",rb27_roaming_blocked());
     cJSON_AddBoolToObject(root,"mobileBlocked",rb27_mobile_blocked());
-    cJSON_AddBoolToObject(root,"spendBlocked",rb30_spend_blocked());
-    cJSON_AddBoolToObject(root,"updating",rb27_update_busy());
-    recovery_status(root);
-    rb_monitor_status(root);
-    rb_online_status(root);
-    add_clients(root);
-    if (admin) {
-        rb30_resources_status(root);
-        rb27_dashboard(root);
+    // Companion polls frequently. Avoid building dashboard-only trees, but
+    // always retain the independent allowlist in rb_access_limit_status().
+    if (!service) {
+        char ip[16];
+        inet_ntop(AF_INET,&my_ap_ip,ip,sizeof(ip));
+        cJSON_AddStringToObject(root,"apIp",ip);
+        cJSON_AddStringToObject(root,"ssid",router_guest_active()?router_profile.guest_ssid:ap_ssid);
+        cJSON_AddNumberToObject(root,"blockedDns",dns_filter_blocked());
+        cJSON_AddBoolToObject(root,"clock",time(NULL) >= 1704067200);
+        cJSON_AddStringToObject(cfg,"apn",p->apn);
+        cJSON_AddStringToObject(cfg,"wifiSsid",p->wifi_ssid);
+        cJSON_AddBoolToObject(cfg,"wifiOpen",p->wifi_open);
+        cJSON_AddStringToObject(cfg,"guestSsid",p->guest_ssid);
+        cJSON_AddBoolToObject(cfg,"guest",p->guest);
+        cJSON_AddNumberToObject(cfg,"guestMinutes",p->guest_minutes);
+        cJSON_AddStringToObject(cfg,"domains",p->domains);
+        cJSON_AddStringToObject(cfg,"tz",p->tz);
+        char at[6] = "";
+        if (options.reboot_minute >= 0) {
+            unsigned hour = (unsigned)options.reboot_minute/60u % 24u;
+            snprintf(at,sizeof(at),"%02u:%02u",hour,(unsigned)options.reboot_minute%60u);
+        }
+        bool admin = is_web_password_set();
+        cJSON_AddBoolToObject(root,"adminSet",admin);
+        cJSON_AddBoolToObject(root,"wizard",!admin && !rb_trial_pending());
+        cJSON_AddStringToObject(cfg,"rebootTime",at);
+        cJSON_AddBoolToObject(cfg,"telegramEnabled",admin && options.telegram);
+        cJSON_AddBoolToObject(cfg,"telegramConfigured",admin && options.token[0] && options.chat[0]);
+        cJSON_AddBoolToObject(root,"temporaryWifi",rb28_temporary_wifi());
+        cJSON_AddBoolToObject(root,"safeMode",rb27_safe_mode());
+        cJSON_AddBoolToObject(root,"spendBlocked",rb30_spend_blocked());
+        cJSON_AddBoolToObject(root,"updating",rb27_update_busy());
+        recovery_status(root);
+        rb_online_status(root);
+        if (admin) {
+            rb30_resources_status(root);
+            rb27_dashboard(root);
+        }
     }
-    cJSON_AddItemToObject(root,"policies",client_policy_list());
-    router_wan_status(root);
+    rb_monitor_status(root);
+    add_clients(root,service);
+    cJSON *policies=client_policy_list();
+    if (!cJSON_AddItemToObject(root,"policies",policies)) cJSON_Delete(policies);
+    router_wan_status(root,service);
     return root;
 }
 #endif

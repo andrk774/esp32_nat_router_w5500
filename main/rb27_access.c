@@ -598,7 +598,7 @@ void rb_access_limit_status(bool extra, cJSON *root)
         if (update) cJSON_AddBoolToObject(update,"fleet",cfg.fleet);
         restrict_fields(cJSON_GetObjectItemCaseSensitive(root,"health"),
             (const char *[]){"heapMin","heapFree","heapTrend","natUsed","natCapacity","jitter",
-                "voltage","crashes","resets","uptime","flap","integrity","loadMs","baselineMs",NULL});
+                "voltage","crashes","boots","resets","uptime","flap","integrity","loadMs","baselineMs",NULL});
         cJSON *sensors=cJSON_GetObjectItemCaseSensitive(root,"sensors");
         bool gps=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sensors,"shareGps"));
         restrict_fields(sensors,(const char *[]){"caseOpen","espC","espHumidityPct","espBatteryPct",
@@ -611,7 +611,7 @@ void rb_access_limit_status(bool extra, cJSON *root)
             (const char *[]){"rsrp","rsrq","sinr",NULL});
         return;
     }
-    restrict_fields(root,(const char *[]){"quality","ota","internet","clients","policies","uptime","mode",
+    restrict_fields(root,(const char *[]){"quality","ota","internet","wanVerified","clients","policies","uptime","mode",
         "traffic","mobileBlocked","roamingBlocked","rssi","outages","settings","version",NULL});
     restrict_fields(cJSON_GetObjectItemCaseSensitive(root,"settings"),
         (const char *[]){"mode","backup","watchdog","adblock","smart","mobileLimit",NULL});

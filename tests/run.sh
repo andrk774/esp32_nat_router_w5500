@@ -23,6 +23,8 @@ compile_and_run tests/wan_test.c
 compile_and_run tests/maintenance28_test.c
 compile_and_run tests/resources30.c
 compile_and_run tests/watch31.c
+compile_and_run -DOLED_WIDTH=128 -DOLED_HEIGHT=64 tests/oled31.c
+compile_and_run -DOLED_WIDTH=72 -DOLED_HEIGHT=40 tests/oled31.c
 compile_and_run -Wno-unused-parameter tests/local30.c
 compile_and_run tests/health29.c
 compile_and_run tests/modem28_test.c

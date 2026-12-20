@@ -92,6 +92,7 @@ typedef struct {
     bool active;
 } probe_job_t;
 static probe_job_t jobs[2];
+static route_proof_t proof; // owned by the WAN monitor
 static atomic_int selected_mode;
 static TaskHandle_t monitor, worker;
 static bool usb_ready;
@@ -112,6 +113,8 @@ typedef struct {
     bool busy, error, crowded;
 } scan_t;
 typedef struct {
+    route_proof_t proof;
+    unsigned epoch, lease;
     point_t history[POINTS];
     unsigned pos,count;
     uint32_t free, ip, gateway, dns;
@@ -556,7 +559,7 @@ esp_err_t rb30_wan_test(unsigned slot,unsigned test)
 
 esp_err_t rb29_speed(unsigned slot) { return rb30_wan_test(slot,RB30_DOWNLOAD); }
 
-void rb29_wan_status(cJSON *out)
+void rb29_wan_status(cJSON *out, bool service)
 {
     uint32_t a=atomic_load(&links[0].subnet),b=atomic_load(&links[1].subnet);
     uint32_t ma=atomic_load(&links[0].mask),mb=atomic_load(&links[1].mask);
@@ -571,6 +574,7 @@ void rb29_wan_status(cJSON *out)
     cJSON_AddNumberToObject(out,"jitter",jitter[slot]);
     cJSON_AddNumberToObject(out,"baselineMs",idle_ms[slot]);
     cJSON_AddNumberToObject(out,"loadMs",load_ms[slot]);
+    if (service) return;
     cJSON *rows=cJSON_AddArrayToObject(out,"links");
     for (unsigned i=0;i<2;i++) {
         int mode=i?router_profile.backup:router_profile.mode;
@@ -661,7 +665,7 @@ static bool accept_probes(int selected,unsigned epoch,int64_t now)
         link_t *l=&links[i];
         const probe_job_t *job=&jobs[i];
         if (!job->netif || l->generation!=job->generation) continue;
-        bool active=job->active && l->netif==ethNetif;
+        bool active=i==selected && job->active && job->route_epoch==epoch && l->netif==ethNetif;
         bool fallback=active && job->dns_ok>=0 && rb28_rules_dns(l->dns,job->tested_dns);
         l->dns_ok=fallback ? 1 : job->dns_ok;
         l->internet=job->internet;
@@ -669,7 +673,10 @@ static bool accept_probes(int selected,unsigned epoch,int64_t now)
         quality_probe(&l->history,l->internet,l->dns_ok,job->latency);
         bool ok=l->internet==1 && l->dns_ok==1;
         if (!i && job->route_epoch==epoch) stable_sample(&stability,now,ok);
-        if (i==selected && job->active && job->route_epoch==epoch) verified=ok;
+        if (active) {
+            verified=ok;
+            route_result(&proof,epoch,l->generation,now,ok);
+        }
         int alert=quality_warning(&l->history);
         if (alert && !warnings[i] && now>=warn_after[i]) {
             warn_after[i]=now+300000000;
@@ -721,7 +728,7 @@ static void sample_chart(int64_t now)
     tx=t;
 }
 
-static void publish_status(int index, const link_quality_t quality[2], bool tick)
+static void publish_status(int index, unsigned epoch, const link_quality_t quality[2], bool tick)
 {
     link_t *l=index>=0 ? &links[index] : NULL;
     uint64_t rx=get_sta_bytes_received(),tx=get_sta_bytes_sent();
@@ -729,6 +736,9 @@ static void publish_status(int index, const link_quality_t quality[2], bool tick
     uint32_t resolver=l ? rb28_dns_effective(l->dns) : 0;
     portENTER_CRITICAL(&stats_lock);
     snapshot.mode=mode;
+    snapshot.epoch=epoch;
+    snapshot.lease=l ? l->generation : 0;
+    snapshot.proof=proof;
     memcpy(snapshot.quality,quality,sizeof(snapshot.quality));
     for (int i=0;i<2;i++)
         if (links[i].up && links[i].ping_generation==links[i].generation)
@@ -963,7 +973,7 @@ static void monitor_task(void *arg)
             previous_ip=ap_connect ? ip : 0;
             previous_dns=dns;
         }
-        publish_status(active,quality,tick || active!=old_active);
+        publish_status(active,route_epoch,quality,tick || active!=old_active);
         if (!probing && ((commands&DIAGNOSE) || sec>=probe_at)) {
             for (int i=0;i<2;i++) {
                 link_t *link=&links[i];
@@ -1128,26 +1138,29 @@ void router_wan_public(cJSON *root, bool observer)
     }
 }
 
-void router_wan_status(cJSON *root)
+void router_wan_status(cJSON *root, bool service)
 {
     snapshot_t s;
     portENTER_CRITICAL(&stats_lock);
     s=snapshot;
     portEXIT_CRITICAL(&stats_lock);
+    cJSON_AddStringToObject(root,"mode",wan_name(s.mode));
+    result(root,"internet",s.internet);
+    cJSON_AddBoolToObject(root,"wanVerified",s.ip && s.internet==1 && s.dns_ok==1 &&
+        route_fresh(&s.proof,s.epoch,s.lease,esp_timer_get_time()));
+    quality_status(root,s.quality);
+    if (s.rssi==-999) cJSON_AddNullToObject(root,"rssi");
+    else cJSON_AddNumberToObject(root,"rssi",s.rssi);
+    if (service) return;
     address(root,"ip",s.ip);
     address(root,"gateway",s.gateway);
     address(root,"dns",s.dns);
     cJSON_AddBoolToObject(root,"connected",s.ip!=0);
-    cJSON_AddStringToObject(root,"mode",wan_name(s.mode));
     result(root,"gatewayOk",s.gateway_ok);
     result(root,"dnsOk",s.dns_ok);
-    result(root,"internet",s.internet);
-    quality_status(root,s.quality);
     scan_status(root,&s.scan);
     cJSON_AddStringToObject(root,"operator",s.operator_name);
     cJSON_AddStringToObject(root,"network",s.network);
-    if (s.rssi==-999) cJSON_AddNullToObject(root,"rssi");
-    else cJSON_AddNumberToObject(root,"rssi",s.rssi);
     cJSON_AddNumberToObject(root,"rx",s.rx);
     cJSON_AddNumberToObject(root,"tx",s.tx);
     cJSON_AddNumberToObject(root,"free",s.free);
@@ -1155,6 +1168,7 @@ void router_wan_status(cJSON *root)
     cJSON_AddNumberToObject(root,"cpu",latest.cpu);
     cJSON_AddNumberToObject(root,"ram",latest.ram);
     cJSON *points=cJSON_AddArrayToObject(root,"history");
+    if (!points) return;
     if (rb30_light() && s.count>3) s.count=3;
     for (unsigned i=0;i<s.count;i++) {
         point_t p=s.history[(s.pos+POINTS-s.count+i)%POINTS];

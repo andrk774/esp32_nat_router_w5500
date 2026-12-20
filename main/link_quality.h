@@ -75,6 +75,20 @@ static inline int quality_warning(const link_history_t *h)
     return 3*lowest>=baseline+150 && 2*lowest>=baseline ? QUALITY_DELAY : 0;
 }
 
+// Standby probes may select the next link but cannot verify its active
+// route. Bind the most recent active TCP + DNS result to both generations.
+typedef struct { unsigned epoch, lease; int64_t checked; } route_proof_t;
+static inline void route_result(route_proof_t *p, unsigned epoch, unsigned lease,
+                                int64_t now, bool success)
+{
+    *p=(route_proof_t){epoch,lease,success ? now : 0};
+}
+static inline bool route_fresh(const route_proof_t *p, unsigned epoch, unsigned lease, int64_t now)
+{
+    return p->checked>0 && p->epoch==epoch && p->lease==lease &&
+           now>=p->checked && now-p->checked<=90000000;
+}
+
 // Only successful, fresh TCP + DNS observations count towards failback.
 // The standby is normally probed every 15 s. A missed interval invalidates
 // the streak, even when an older successful sample remains in the snapshot.

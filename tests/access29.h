@@ -218,10 +218,17 @@ static void service29(void)
     epoch=0;
     assert(!cert_warning());
     epoch=before;
-    cJSON *state=cJSON_Parse("{\"quality\":[{\"mode\":\"eth\",\"latency\":20,\"forbidden\":1}],\"ota\":\"valid\"}");
+    cJSON *state=cJSON_Parse("{\"quality\":[{\"mode\":\"eth\",\"latency\":20,\"forbidden\":1}],\"ota\":\"valid\",\"wanVerified\":true}");
     rb_access_limit_status(false,state);
     s=cJSON_PrintUnformatted(state);
     assert(strstr(s,"latency") && strstr(s,"ota") && !strstr(s,"forbidden"));
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(state,"wanVerified")));
+    cJSON_Delete(state);
+    state=cJSON_Parse("{\"health\":{\"boots\":13,\"forbidden\":42}}");
+    rb_access_limit_status(true,state);
+    cJSON *telemetry=cJSON_GetObjectItem(state,"health");
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(telemetry,"boots"))==13);
+    assert(!cJSON_GetObjectItem(telemetry,"forbidden"));
     cJSON_free(s);
     cJSON_Delete(state);
     puts("Signed-only opt-in service scope, telemetry redaction and certificate warning passed");

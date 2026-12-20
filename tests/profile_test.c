@@ -68,10 +68,53 @@ int router_request(bool reset){return ESP_OK;}
 cJSON *client_policy_list(void){return cJSON_CreateArray();}
 int client_policy_set(const cJSON *p){return ESP_OK;}
 void client_policy_init(void){}
-int get_connected_clients(connected_client_t *c,int n){return 0;}
+int get_connected_clients(connected_client_t *c,int n){return n>0;}
 int client_stats_get_all(client_stats_entry_t *o,int n){return 0;}
 uint32_t dns_filter_blocked(void){return 7;}
-void router_wan_status(cJSON *s){}
+void router_wan_status(cJSON *s, bool service){cJSON_AddBoolToObject(s,"internet",true);}
+// Fail each cJSON allocation independently, including array creation and key copies.
+static size_t calls, fail_at, outstanding;
+static void *allocate(size_t bytes)
+{
+    if (++calls == fail_at) return NULL;
+    void *p=malloc(bytes);
+    if (p) ++outstanding;
+    return p;
+}
+static void release(void *p)
+{
+    if (p) --outstanding;
+    free(p);
+}
+
+static size_t check_allocations(bool service)
+{
+    cJSON_Hooks hooks={allocate,release};
+    cJSON_InitHooks(&hooks);
+    size_t total=0;
+    for (fail_at=0; fail_at<=total; ++fail_at) {
+        calls=0;
+        cJSON *root=router_status(service);
+        if (!fail_at) {
+            total=calls;
+            assert(cJSON_IsTrue(cJSON_GetObjectItem(root,"internet")));
+            assert(cJSON_GetObjectItem(root,"uptime") && cJSON_GetObjectItem(root,"policies"));
+            cJSON *settings=cJSON_GetObjectItem(root,"settings");
+            assert(cJSON_GetObjectItem(settings,"backup") && cJSON_GetObjectItem(settings,"mobileLimit"));
+            assert(!!cJSON_GetObjectItem(settings,"wifiSsid") == !service);
+            assert(!!cJSON_GetObjectItem(root,"ssid") == !service);
+            cJSON *client=cJSON_GetArrayItem(cJSON_GetObjectItem(root,"clients"),0);
+            assert(cJSON_GetObjectItem(client,"mac") && cJSON_GetObjectItem(client,"rx"));
+            assert(!!cJSON_GetObjectItem(client,"name") == !service);
+        }
+        cJSON_Delete(root);
+        if (outstanding) fprintf(stderr,"Allocation %zu/%zu leaked %zu blocks\n",fail_at,total,outstanding);
+        assert(!outstanding);
+    }
+    cJSON_InitHooks(NULL);
+    return total;
+}
+
 static int run(const char *s){
     cJSON *o=cJSON_Parse(s);
     assert(o);
@@ -114,7 +157,7 @@ int main(void) {
     assert(!router_guest_active() && router_wifi_primary());
     assert(!SAVE("\"wifiPassword\":\"\",\"guestPassword\":\"\""));
     assert(!strcmp(persisted.wifi_password,"%Header+123456") && !strcmp(persisted.guest_password,"PrivateTestGuest"));
-    cJSON *root=router_status();char *text=cJSON_PrintUnformatted(root);
+    cJSON *root=router_status(false);char *text=cJSON_PrintUnformatted(root);
     assert(strstr(text,"Testing") && !strstr(text,"Header") && !strstr(text,"PrivateTestGuest"));
     assert(strstr(text,"ads.example.org") && strstr(text,"MSK-3"));
     cJSON_Delete(root); free(text);
@@ -131,7 +174,7 @@ int main(void) {
     router_load();
     assert(rb_smart_enabled() && rb_mobile_limit_mib()==5120 && rb_reboot_minute()==260);
     assert(SAVE("\"telegramChat\":\"-abc\"")==ESP_ERR_INVALID_ARG);
-    root=router_status();text=cJSON_PrintUnformatted(root);
+    root=router_status(false);text=cJSON_PrintUnformatted(root);
     assert(strstr(text,"04:20") && strstr(text,"\"telegramConfigured\":true"));
     assert(!strstr(text,"simulated") && !strstr(text,"1023456789") && !strstr(text,"example-"));
     cJSON_Delete(root);free(text);
@@ -141,5 +184,8 @@ int main(void) {
     assert(!run("{\"action\":\"confirm\"}") && !trial);
     assert(!run("{\"action\":\"updates\"}"));
     assert(!run("{\"action\":\"scan\"}") && probes==2);
+    size_t full=check_allocations(false), compact=check_allocations(true);
+    printf("Status fixture cJSON allocations: %zu dashboard, %zu service\n",full,compact);
+    assert(compact<full);
     puts("Router profile integration: PASS");
 }

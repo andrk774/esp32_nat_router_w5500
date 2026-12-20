@@ -11,7 +11,6 @@
 #include <string.h>
 #include <stdio.h>
 #include "oled_display.h"
-#include "font5x7.h"
 #include "esp_log.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -87,8 +86,7 @@ static const char *TAG = "oled";
 #define BIG_MAX_ROWS (OLED_HEIGHT / BIG_CHAR_H)
 #endif
 
-/* Static framebuffer */
-static uint8_t framebuffer[FB_SIZE];
+#include "oled_frame.h"
 
 /* I2C handle */
 static i2c_master_bus_handle_t i2c_bus = NULL;
@@ -135,33 +133,6 @@ static void release_oled_bus(void)
 }
 
 /* ---- Framebuffer operations ---- */
-
-static void fb_clear(void)
-{
-    memset(framebuffer, 0, FB_SIZE);
-}
-
-static void fb_set_pixel(int x, int y)
-{
-    if (x < 0 || x >= OLED_WIDTH || y < 0 || y >= OLED_HEIGHT)
-        return;
-
-    int page = y / 8;
-    int bit  = y % 8;
-    framebuffer[page * OLED_WIDTH + x] |= (1 << bit);
-}
-
-static void fb_draw_char(int col, int page, char c)
-{
-    if (col < 0 || col >= OLED_WIDTH - 4 || page < 0 || page >= OLED_PAGES)
-        return;
-    if (c < 0x20 || c > 0x7E)
-        c = '?';
-    const uint8_t *glyph = &font5x7[(c - 0x20) * 5];
-    for (int i = 0; i < 5; i++) {
-        framebuffer[page * OLED_WIDTH + col + i] = glyph[i];
-    }
-}
 
 static void fb_draw_string(int page, const char *str)
 {
@@ -281,11 +252,7 @@ static esp_err_t oled_flush(void)
     err = oled_cmd(0);     if (err != ESP_OK) return err;
     err = oled_cmd(OLED_PAGES - 1);  if (err != ESP_OK) return err;
 
-    /* Send framebuffer data (prefix with 0x40 = data) */
-    static uint8_t tx_buf[1 + FB_SIZE];
-    tx_buf[0] = 0x40;
-    memcpy(&tx_buf[1], framebuffer, FB_SIZE);
-    return i2c_master_transmit(i2c_dev, tx_buf, sizeof(tx_buf), 200);
+    return i2c_master_transmit(i2c_dev, fb_packet(), 1 + FB_SIZE, 200);
 }
 
 /* format pages */

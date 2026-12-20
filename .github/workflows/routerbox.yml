@@ -32,8 +32,7 @@ jobs:
           npm ci --prefix web/installer --ignore-scripts --no-audit --no-fund
       - name: Build the universal profile with ESP-IDF 5.5.3
         run: |
-          sed 's/^platform = espressif32@.*/platform = espressif32@6.13.0/' platformio.ini > ci.ini
-          pio run --project-conf ci.ini --environment esp32-s3-router
+          pio run --environment esp32-s3-router
       - name: Run host and QR tests
         run: |
           CJSON_DIR="$HOME/.platformio/packages/framework-espidf/components/json/cJSON" sh tests/run.sh
@@ -68,6 +67,11 @@ jobs:
           fi
           python tools/distribution/package.py --android --output release --site site "${args[@]}"
           (cd release && sha256sum --check SHA256SUMS)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python tests/candidate31.py release "$GITHUB_REF_NAME"
+          else
+            python tests/candidate31.py release
+          fi
       - name: Exercise dashboard, demo and installer in Chromium
         env:
           NODE_PATH: ${{ github.workspace }}/web/installer/node_modules

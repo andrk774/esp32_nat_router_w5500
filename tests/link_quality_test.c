@@ -221,6 +221,16 @@ static void channel_advice(void)
 
 int main(void)
 {
+    // A standby probe is not evidence that forwarding works on the new route.
+    route_proof_t proof={0};
+    assert(!route_fresh(&proof,4,1,1000000));
+    route_result(&proof,4,1,1000000,true);
+    assert(route_fresh(&proof,4,1,1000001));
+    assert(!route_fresh(&proof,5,1,1000001)); // switched and returned
+    assert(!route_fresh(&proof,4,2,1000001)); // new lease
+    assert(!route_fresh(&proof,4,1,91000001)); // no fresh data
+    route_result(&proof,4,1,1200000,false);
+    assert(!route_fresh(&proof,4,1,1200000));
     ping_window_t window = {0};
     assert(packet_loss(&window) == -1);
     record_ping(&window, false);

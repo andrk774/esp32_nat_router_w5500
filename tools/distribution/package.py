@@ -183,10 +183,16 @@ def package(output, site, tag, android=False):
     qr = (ROOT / "components/http_server/qr/qrcodegen.c").read_bytes()
     files = {**images, "QR-LICENSE.txt": qr.split(b"*/", 1)[0] + b"*/\n"}
     major, minor, _ = version.split(".")
-    source = f"https://github.com/andrk774/esp32_nat_router_w5500"
+    source = "https://github.com/andrk774/esp32_nat_router_w5500"
+    # Branch artifacts precede a release tag. Use the immutable source
+    # revision when available, even when repackaging a previous checkout.
+    ref = tag or "master"
+    if not tag and (ROOT / ".git").exists():
+        ref = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"],
+                                      text=True, cwd=ROOT).strip()
     def link_guides(contents):
         # Resolve links separately for each archive. Keep local references to
-        # bundled files and direct source-only references to the matching tag.
+        # bundled files and direct source-only references to the matching revision.
         def guide_link(match):
             rel, anchor = match.groups()
             target = posixpath.normpath(posixpath.join(posixpath.dirname(name), rel))
@@ -196,7 +202,7 @@ def package(output, site, tag, android=False):
             if target in contents or (directory and any(p.startswith(target + "/") for p in contents)):
                 return match.group()
             kind = "tree" if directory else "blob"
-            return f"]({source}/{kind}/v{version}/{target}{anchor or ''})"
+            return f"]({source}/{kind}/{ref}/{target}{anchor or ''})"
 
         for name in contents:
             if name.endswith(".md"):
@@ -209,7 +215,7 @@ def package(output, site, tag, android=False):
                                  "radio","sensors","settings","variants")),
                           ("30",("android","companion","family","hardware","interface",
                                  "linux","radio","update","wan")),
-                          ("31",("android","bench","companion","family","hardware","health",
+                          ("31",("acceptance","android","bench","companion","family","hardware","health",
                                  "interface","linux","radio"))):
         for name in names:
             rel = f"docs/{folder}/{name}.md"
@@ -246,6 +252,7 @@ def package(output, site, tag, android=False):
     # Include the full set of allowlisted module guides so cross-links work offline.
     service.update({k:v for k,v in files.items() if k.startswith("docs/") and k.endswith(".md")})
     service["docs/wiring.svg"] = files["docs/wiring.svg"]
+    service["tools/distribution/sign.py"] = (ROOT / "tools/distribution/sign.py").read_bytes()
     for p in ("bench.py", "test_bench.py", "kea_pair.py"):
         service["tools/bench/" + p] = (ROOT / "tools/bench" / p).read_bytes()
     for p in ("routerbox_monitor.py","routerbox_dashboard.py","branches.example.toml","monitor.example.toml",

@@ -131,16 +131,23 @@ static bool available(const char *name)
     return !strcmp(name,"health") || !strcmp(name,"access") || !strcmp(name,"maintenance") || !strcmp(name,"system") || !strcmp(name,"update") || (!safe && !rb27_mini());
 }
 
-cJSON *rb27_status(void)
+cJSON *rb27_status(bool service)
 {
     cJSON *root=cJSON_CreateObject();
     if (!root) return NULL;
     for (size_t i=0;i<sizeof(modules)/sizeof(*modules);i++) {
         const module_t *m=&modules[i];
         if (!available(m->name)) continue;
+        // Keep family, sensors and radio even on restricted polls: all three
+        // contribute to rb30_integrity before access filtering.
+        if (service && strcmp(m->name,"hardware") && strcmp(m->name,"modem") &&
+            strcmp(m->name,"health") && strcmp(m->name,"update") &&
+            strcmp(m->name,"family") && strcmp(m->name,"sensors") && strcmp(m->name,"radio")) continue;
         if (rb30_light() && !rb30_keep_panel(m->name)) continue;
         cJSON *obj=cJSON_AddObjectToObject(root,m->name);
-        if (obj) m->status(obj);
+        if (!obj) continue;
+        if (service && m->status==rb27_health_status) rb31_health_status(obj,true);
+        else m->status(obj);
     }
     rb30_integrity(root);
     return root;

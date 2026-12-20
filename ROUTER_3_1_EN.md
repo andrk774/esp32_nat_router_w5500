@@ -1,4 +1,6 @@
-# RouterBox S3 · 3.1.0-rc1
+# RouterBox S3 · 3.1.0-rc2
+
+[RC2 changes and hardware validation](docs/31/acceptance.md) · [Lab commands](docs/31/bench.md)
 
 [Русский](ROUTER_3_1_RU.md) · [Install](#site) · [Items 151–200](#tools) · [Hardware checklist](#check) · [101–150](ROUTER_3_0_EN.md#tools) · [1–100](ROUTER_2_9_EN.md#tools)
 
@@ -11,7 +13,7 @@ This trial build targets Waveshare ESP32-S3-ETH and ESP32-S3-POE-ETH(-M) with W5
 
 1. Keep the working image, an [encrypted backup](ROUTER_2_9_EN.md#backup) and its passphrase. Older builds might not read profiles changed in 3.1. Restore a matching backup when reverting.
 2. Check the board and the bundle with `sha256sum -c SHA256SUMS`. Provide stable power and disconnect the modem and actuators. See the [wiring diagram](docs/wiring.svg).
-3. Verify the version in the [online installer](https://andrk774.github.io/esp32_nat_router_w5500/install/). It may still host an older build. To use the local kit, unzip `routerbox-site-3.1.0-rc1.zip` and run `python3 -m http.server 8000 --bind 127.0.0.1` inside it. Open the [demo](http://127.0.0.1:8000/) or [installer](http://127.0.0.1:8000/install/) in desktop Chrome or Edge.
+3. Verify the version in the [online installer](https://andrk774.github.io/esp32_nat_router_w5500/install/). It may still host an older build. To use the local kit, unzip `routerbox-site-3.1.0-rc2.zip` and run `python3 -m http.server 8000 --bind 127.0.0.1` inside it. Open the [demo](http://127.0.0.1:8000/) or [installer](http://127.0.0.1:8000/install/) in desktop Chrome or Edge.
 4. Use the full S3 ZIP for a first install. Erasing flash removes saved settings. The standalone BIN is for compatible OTA only. This RC ships without a production `.signed.bin`. Devices enforcing signatures require an owner-signed image.
 5. On a clean board join `ESP32_NAT_Router`, open the [dashboard](http://192.168.4.1/router), set passwords and choose an uplink. Reconnect and confirm trial settings within 180 seconds after restarting. Check [power restrictions and OTA recovery](docs/30/update.md) before updating.
 

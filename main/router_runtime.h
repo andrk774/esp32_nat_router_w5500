@@ -21,5 +21,5 @@ void router_load(void);
 void router_wifi_configure(void);
 void router_start(esp_netif_t *primary);
 void router_link_change(esp_netif_t *next, uint32_t ip, uint32_t dns);
-void router_wan_status(cJSON *root);
+void router_wan_status(cJSON *root, bool service);
 esp_err_t router_request(bool restart_modem);

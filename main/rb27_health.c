@@ -162,7 +162,7 @@ void rb29_health_tick(void)
     if (leak) rb27_record_notice("Sustained internal RAM decline");
 }
 
-void rb27_health_status(cJSON *out)
+void rb31_health_status(cJSON *out, bool service)
 {
     portENTER_CRITICAL(&lock);
     log_t h=history;
@@ -171,11 +171,19 @@ void rb27_health_status(cJSON *out)
     bool leak=suspected;
     portEXIT_CRITICAL(&lock);
     cJSON_AddBoolToObject(out,"integrity",integrity);
-    cJSON_AddBoolToObject(out,"historyError",history_error);
-    cJSON_AddBoolToObject(out,"suspected",leak);
     cJSON_AddNumberToObject(out,"heapTrend",slope);
     cJSON_AddNumberToObject(out,"heapFree",available);
     cJSON_AddNumberToObject(out,"heapMin",low);
+    cJSON_AddNumberToObject(out,"natUsed",nat);
+    cJSON_AddNumberToObject(out,"natCapacity",IP_NAPT_MAX);
+    cJSON_AddNumberToObject(out,"crashes",h.crashes);
+    cJSON_AddNumberToObject(out,"boots",h.boots);
+    cJSON *reasons=cJSON_AddArrayToObject(out,"resets");
+    for (unsigned i=0;reasons && i<8 && i<h.boots;i++) cJSON_AddItemToArray(reasons,cJSON_CreateNumber(h.reset[i]));
+    rb29_wan_status(out,service);
+    if (service) return;
+    cJSON_AddBoolToObject(out,"historyError",history_error);
+    cJSON_AddBoolToObject(out,"suspected",leak);
     cJSON_AddNumberToObject(out,"largest",heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     cJSON_AddNumberToObject(out,"psramFree",heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(out,"psramSize",esp_psram_get_size());
@@ -193,13 +201,7 @@ void rb27_health_status(cJSON *out)
         cJSON_AddNumberToObject(out,"nvsFree",nvs.free_entries);
         cJSON_AddNumberToObject(out,"nvsSize",nvs.total_entries);
     }
-    cJSON_AddNumberToObject(out,"natUsed",nat);
-    cJSON_AddNumberToObject(out,"natCapacity",IP_NAPT_MAX);
     cJSON_AddNumberToObject(out,"dnsRestarts",rb29_dns_restarts());
-    cJSON_AddNumberToObject(out,"crashes",h.crashes);
-    cJSON_AddNumberToObject(out,"boots",h.boots);
-    cJSON *reasons=cJSON_AddArrayToObject(out,"resets");
-    for (unsigned i=0;i<8 && i<h.boots;i++) cJSON_AddItemToArray(reasons,cJSON_CreateNumber(h.reset[i]));
     cJSON_AddNumberToObject(out,"test",h.run);
     cJSON_AddNumberToObject(out,"duration",h.duration);
     cJSON_AddNumberToObject(out,"elapsed",h.elapsed);
@@ -209,9 +211,10 @@ void rb27_health_status(cJSON *out)
     cJSON_AddStringToObject(out,"primary",probes.ip[0]);
     cJSON_AddStringToObject(out,"secondary",probes.ip[1]);
     cJSON_AddNumberToObject(out,"failbackMinutes",rb30_failback_minutes());
-    rb29_wan_status(out);
     rb31_diagnostics(out);
 }
+
+void rb27_health_status(cJSON *out) { rb31_health_status(out,false); }
 
 esp_err_t rb27_health_action(const char *op,const cJSON *in,cJSON *out)
 {

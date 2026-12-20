@@ -13,6 +13,7 @@ RB27_MODULES(RB27_DECLARE)
 #undef RB27_DECLARE
 
 void rb_access_flush_notice(void);
+void rb31_health_status(cJSON *out, bool service);
 void rb30_resources_tick(void);
 void rb30_resources_status(cJSON *root);
 bool rb30_light(void);
@@ -34,7 +35,7 @@ void rb27_tick(int rssi);
 bool rb28_record_absent(const char *key);
 bool rb27_load_record(const char *key, void *data, size_t size);
 esp_err_t rb27_save_record(const char *key, const void *data, size_t size);
-cJSON *rb27_status(void);
+cJSON *rb27_status(bool service);
 esp_err_t rb27_action(const cJSON *in, cJSON *out, bool *reboot);
 void rb27_client_event(const uint8_t mac[6], bool joined);
 bool rb27_mobile_only(void);

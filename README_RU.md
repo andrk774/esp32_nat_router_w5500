@@ -12,7 +12,9 @@
 Плата: **Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M)** (ESP32-S3R8, 8 МБ PSRAM, 16 МБ flash,
 WIZnet W5500).
 
-## Универсальная сборка 3.1.0-rc1
+**3.1.0-rc2 — кандидат для испытаний.** [Комплект из GitHub Actions](https://github.com/andrk774/esp32_nat_router_w5500/actions/workflows/routerbox.yml) доступен в артефакте `routerbox-s3` успешной сборки ветки `master`. В Releases и онлайн-установщике может оставаться предыдущая версия. [Изменения и протокол](docs/31/acceptance.md) · [Подготовка стенда](docs/31/bench.md).
+
+## Универсальная сборка 3.1.0-rc2
 
 [Новые пункты 151–200](ROUTER_3_1_RU.md#tools) · [Карта покрытия](docs/screenshots/desktop-coverage-31.png) · [Панель 3.1](docs/screenshots/desktop-overview-31.png)
 

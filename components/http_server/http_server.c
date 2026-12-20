@@ -4466,7 +4466,7 @@ static esp_err_t router_handler(httpd_req_t *req)
             return wifi_qr_send(req,ap_ssid,ap_passwd,ap_ssid_hidden);
         }
         if (!service) rb_access_expiry_notice();
-        cJSON *status=tools ? rb27_status() : router_status();
+        cJSON *status=tools ? rb27_status(service) : router_status(service);
         if (service && status) rb_access_limit_status(tools,status);
         char *payload=status ? cJSON_PrintUnformatted(status) : NULL;
         cJSON_Delete(status);

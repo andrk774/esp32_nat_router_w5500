@@ -11,7 +11,9 @@ RouterBox S3 раздаёт интернет по Wi-Fi 2,4 ГГц. В пане�
 Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем в режиме PPP, RNDIS
 или CDC-ECM. Для Ethernet можно включить резерв через модем.
 
-**3.1.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
+**3.1.0-rc2 — кандидат для испытаний.** [Комплект из GitHub Actions](https://github.com/andrk774/esp32_nat_router_w5500/actions/workflows/routerbox.yml) доступен в артефакте `routerbox-s3` успешной сборки ветки `master`. В Releases и онлайн-установщике может оставаться предыдущая версия. [Изменения и протокол](docs/31/acceptance.md) · [Подготовка стенда](docs/31/bench.md).
+
+**3.1.0-rc2** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
 с ESP32-S3R8, **16 МБ flash, 8 МБ octal PSRAM и W5500**.
 Это кандидат в релиз. Проверка на плате, телефоне и с реальными сервисами ещё предстоит.
 
@@ -460,7 +462,7 @@ PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_
 
 ## What this adds
 
-- **Universal 3.1.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
+- **Universal 3.1.0-rc2 firmware** (`pio run -e esp32-s3-router`). Open
   [the bilingual dashboard](http://192.168.4.1/router) to choose the uplink,
   configure Ethernet to 4G failover, check connectivity and manage client limits.
   Guest mode temporarily replaces the home AP for one device. This candidate

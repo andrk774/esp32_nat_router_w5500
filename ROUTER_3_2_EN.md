@@ -2,7 +2,7 @@
 
 [Русский](ROUTER_3_2_RU.md) · [Changes](#tools) · [Acceptance procedure](docs/32/acceptance.md) · [3.1 guide](ROUTER_3_1_EN.md)
 
-This candidate targets a spare Waveshare ESP32-S3-ETH or ESP32-S3-POE-ETH(-M) board with W5500, 16 MB flash and 8 MB octal PSRAM. The development branch is `routerbox-3.2`. The 3.1 RC2 baseline remains on `master`. Physical acceptance is pending.
+This candidate targets a spare Waveshare ESP32-S3-ETH or ESP32-S3-POE-ETH(-M) board with W5500, 16 MB flash and 8 MB octal PSRAM. Use the [3.1 RC2 revision](https://github.com/andrk774/esp32_nat_router_w5500/tree/cde2d659645681c74bf3dcc322d1a1e6d691efc2) or its [build](https://github.com/andrk774/esp32_nat_router_w5500/actions/runs/50595771709) for upgrade testing. Physical acceptance is pending.
 
 [Network map](docs/screenshots/desktop-map-32.png) · [Mobile layout](docs/screenshots/mobile-map-32.png) · [Favourites](docs/screenshots/mobile-favourites-32.png) · [Change preview](docs/screenshots/mobile-preview-32.png)
 

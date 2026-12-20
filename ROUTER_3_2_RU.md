@@ -2,7 +2,7 @@
 
 [English](ROUTER_3_2_EN.md) · [Обзор функций](#tools) · [Порядок испытаний](docs/32/acceptance.md) · [Версия 3.1](ROUTER_3_1_RU.md)
 
-Кандидат для отдельного стенда. Поддерживаемая конфигурация — Waveshare ESP32-S3-ETH или ESP32-S3-POE-ETH(-M) с W5500, 16 МБ flash и 8 МБ octal PSRAM. Проверка с физическими модемами, обновлениями и нагрузкой на протяжении семи суток ещё предстоит. Ветка разработки `routerbox-3.2` отделена от `master` с 3.1 RC2.
+Кандидат для отдельного стенда. Поддерживаемая конфигурация — Waveshare ESP32-S3-ETH или ESP32-S3-POE-ETH(-M) с W5500, 16 МБ flash и 8 МБ octal PSRAM. Проверка с физическими модемами, обновлениями и нагрузкой на протяжении семи суток ещё предстоит. Для проверки обновления с 3.1 RC2 сохранены [исходники](https://github.com/andrk774/esp32_nat_router_w5500/tree/cde2d659645681c74bf3dcc322d1a1e6d691efc2) и [сборка](https://github.com/andrk774/esp32_nat_router_w5500/actions/runs/50595771709).
 
 [Карта сети](docs/screenshots/desktop-map-32.png) · [На телефоне](docs/screenshots/mobile-map-32.png) · [Избранное](docs/screenshots/mobile-favourites-32.png) · [Перед сохранением](docs/screenshots/mobile-preview-32.png)
 

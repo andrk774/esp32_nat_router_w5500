@@ -1,17 +1,18 @@
 # RouterBox S3 для Waveshare ESP32-S3 с W5500
-## 3.2.0-rc1 · Ветка для испытаний
+## 3.2.0-rc1 · Кандидат для испытаний
 
 **[Руководство 3.2](ROUTER_3_2_RU.md)** · [English guide](ROUTER_3_2_EN.md) · [Пункты 201–230](ROUTER_3_2_RU.md#tools) · [Проверка готовности](docs/32/acceptance.md)
 
-Ветка `routerbox-3.2` содержит новый кандидат. В `master` сохранена версия 3.1 RC2. Физические испытания и семь суток непрерывной работы ожидают отдельного стенда. Ссылки на Pages и Releases могут открывать более ранние версии.
+Для испытаний откройте [сборки ветки `master`](https://github.com/andrk774/esp32_nat_router_w5500/actions/workflows/routerbox.yml?query=branch%3Amaster). В успешной сборке 3.2 RC1 скачайте артефакт `routerbox-s3`. В него входят прошивка, локальный USB-установщик, Companion и тестовый APK. Сверьте версию и контрольные суммы из `SHA256SUMS` перед установкой.
+
+Испытания на плате с модемами и семь суток непрерывной работы ещё предстоят. На сайте и в Releases может быть более ранняя версия.
 
 [![Интерактивная карта 3.2 с тестовыми данными](docs/screenshots/desktop-map-32.png)](docs/32/panel.md)
 
 [Качество сети](docs/32/quality.md) · [Режимы панели](docs/32/panel.md) · [Аналитика SIM](docs/32/radio.md) · [Память и модем](docs/32/health.md) · [Android](docs/32/android.md) · [Companion](docs/32/companion.md)
 
-## Базовая версия 3.1
+## Установка на ESP32-S3
 
-[Инструкция 3.1](ROUTER_3_1_RU.md) · [English guide](ROUTER_3_1_EN.md) ·
 [Релизы](https://github.com/andrk774/esp32_nat_router_w5500/releases) ·
 [Схема подключения](docs/wiring.svg) · [Таблица модемов](ROUTER_2_9_RU.md#usb)
 
@@ -23,25 +24,25 @@
 Плата: **Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M)** (ESP32-S3R8, 8 МБ PSRAM, 16 МБ flash,
 WIZnet W5500).
 
-**Линия 3.1.0-rc2 для испытаний на оборудовании.** [Комплект из GitHub Actions](https://github.com/andrk774/esp32_nat_router_w5500/actions/workflows/routerbox.yml) доступен в артефакте `routerbox-s3` успешной сборки ветки `master`. В Releases и онлайн-установщике может оставаться предыдущая версия. [Изменения и протокол](docs/31/acceptance.md) · [Подготовка стенда](docs/31/bench.md).
+Для проверки перехода с 3.1 RC2 доступны [исходники](https://github.com/andrk774/esp32_nat_router_w5500/tree/cde2d659645681c74bf3dcc322d1a1e6d691efc2), [сборка](https://github.com/andrk774/esp32_nat_router_w5500/actions/runs/50595771709) и [инструкция по испытаниям OTA](docs/32/acceptance.md).
 
-## Универсальная сборка 3.1.0-rc2
+## Универсальная сборка 3.2.0-rc1
 
-[Новые пункты 151–200](ROUTER_3_1_RU.md#tools) · [Карта покрытия](docs/screenshots/desktop-coverage-31.png) · [Панель 3.1](docs/screenshots/desktop-overview-31.png)
+[Пункты 151–200 в 3.1](ROUTER_3_1_RU.md#tools) · [Карта покрытия](docs/screenshots/desktop-coverage-31.png) · [Панель 3.1](docs/screenshots/desktop-overview-31.png)
 
-Проверяйте номер версии на сайте перед установкой. При обновлении с 2.9 или 3.0 сохраните старую зашифрованную копию и базу SQLite остановленного Companion.
+Проверяйте номер версии на сайте перед установкой. При обновлении с 2.9, 3.0 или 3.1 сохраните старую зашифрованную копию и базу SQLite остановленного Companion.
 
 На чистой плате подключитесь к `ESP32_NAT_Router` и откройте
 [панель](http://192.168.4.1/router). Мастер поможет защитить точку доступа,
 задать пароль администратора и выбрать источник интернета. После перезапуска
 подключитесь к новой сети и **подтвердите настройки за 180 секунд**.
 
-Это кандидат в релиз. [Проверка на плате, телефоне и с внешними сервисами](ROUTER_3_1_RU.md#check)
-ещё предстоит. До установки [сохраните зашифрованную копию настроек](ROUTER_3_1_RU.md#backup).
+Это кандидат в релиз. [Проверка на плате, телефоне и с внешними сервисами](ROUTER_3_2_RU.md#check)
+ещё предстоит. До установки [сохраните зашифрованную копию настроек](ROUTER_3_2_RU.md#backup).
 
 [Демо](https://andrk774.github.io/esp32_nat_router_w5500/) ·
 [Установщик](https://andrk774.github.io/esp32_nat_router_w5500/install/) ·
-[Локальный запуск](ROUTER_3_1_RU.md#site) · [Сборка из исходников](ROUTER_3_1_RU.md#build)
+[Локальный запуск](ROUTER_3_2_RU.md#site) · [Сборка из исходников](ROUTER_3_2_RU.md#build)
 
 Сверьте версию установщика. На сайте может быть предыдущая сборка.
 

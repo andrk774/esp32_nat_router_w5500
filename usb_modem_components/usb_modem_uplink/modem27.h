@@ -19,6 +19,7 @@ typedef struct modem27_radio {
     bool cell, sector;
     unsigned cell_id, pci, earfcn;
     char plmn[7], carrier[64];
+    uint64_t card; // salted comparison tag, kept off all public interfaces
     unsigned sample;
     uint8_t band, ca_count, ca[5], slot; // zero slot means unverified
     bool temperature_valid;

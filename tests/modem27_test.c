@@ -70,6 +70,16 @@ static esp_err_t usbh_modem_ppp_start(unsigned timeout)
     ++dial_count;
     return ESP_OK;
 }
+// Mock the IDF digest API and check its complete input for the CDC fixture.
+static const uint32_t salt31[4]={21,34,55,89};
+static int mbedtls_sha256(const uint8_t *input,size_t size,uint8_t digest[32],int short_digest)
+{
+    assert(!short_digest && size==35 && !memcmp(input,salt31,16));
+    assert(!memcmp(input+16,"8900000000000000001",19));
+    memset(digest,77,32);
+    return 0;
+}
+static void mbedtls_platform_zeroize(void *p,size_t n) { memset(p,0,n); }
 #include "../usb_modem_components/usb_modem_uplink/modem27_at.h"
 static unsigned resets;
 static esp_err_t restart_port(bool cycle_supply)
@@ -344,6 +354,31 @@ static void test_profiles(void)
         }
     }
 }
+static void test_card(void)
+{
+    static const transfer_t replies[]={
+        {"AT+QCCID\r","+QCCID: 8900000000000000001\r\nOK\r\n"},
+        {"AT+QCCID\r","+QCCID: 89\r\nOK\r\n"},
+        {"AT+QCCID\r","unplug"},
+        {NULL,NULL}
+    };
+    at_reply_t reply;
+    script=replies;
+    assert(!modem31_card(&s_radio,&reply,0) && script==replies);
+    usb_modem_watch(salt31);
+    s_radio.slot_pending=true;
+    assert(!modem31_card(&s_radio,&reply,0) && script==replies);
+    s_radio.slot_pending=false;
+    uint64_t card=modem31_card(&s_radio,&reply,0);
+    assert(card && !reply.data[0] && !reply.len);
+    assert(modem31_card(&s_radio,&reply,card)==card && script==replies+1);
+    ticks+=60000;
+    assert(!modem31_card(&s_radio,&reply,card) && !reply.data[0]);
+    ticks+=60000;
+    assert(!modem31_card(&s_radio,&reply,0) && !script->cmd && !s_at_port);
+    usb_modem_watch(NULL);
+}
+
 static void test_decode(void)
 {
     char result[64];
@@ -402,6 +437,7 @@ int main(void)
 {
     test_io();
     test_profiles();
+    test_card();
     test_decode();
     test_recovery();
     puts("Modem 2.7 mocked CDC, parser and recovery tests passed");

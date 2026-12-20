@@ -7,7 +7,7 @@
 
 В **Settings → Pages → Source** выберите **GitHub Actions**. Оставьте
 развёртывание в окружении `github-pages` за веткой `master`. Отправьте тег,
-соответствующий `PROJECT_VER`, например `v3.0.0-rc1`. Сборка создаст релиз.
+соответствующий `PROJECT_VER`, например `v3.1.0-rc1`. Сборка создаст релиз.
 Метка `-rcN` означает предварительный релиз.
 
 После успешной сборки тега [RouterBox Pages](../../.github/workflows/pages.yml)
@@ -35,12 +35,15 @@ out=$(mktemp -d)
 pio run -e esp32-s3-router
 npm ci --prefix web/installer --ignore-scripts
 node tools/demo.cjs "$out/site"
-python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v3.0.0-rc1
+python3 tools/distribution/package.py --output "$out/release" --site "$out/site" --tag v3.1.0-rc1
 (cd "$out/release" && sha256sum -c SHA256SUMS)
 export NODE_PATH="$PWD/web/installer/node_modules"
 export QR_PYTHON=python3
 node tests/dashboard.cjs
 node tests/overview30.cjs
+node tests/studio31.cjs
+python3 -B -m unittest discover -s tools/bench
+python3 -B tools/bench/bench.py all
 node tests/wan30.cjs
 node tests/tools27.cjs
 for name in access hardware insight maintenance modem rules; do node "tests/${name}28.cjs"; done
@@ -57,7 +60,7 @@ python3 -m http.server --bind 127.0.0.1 --directory "$out/site" 8000
 
 Для каждой сборки используйте новый каталог. Без `--site` скрипт создаст
 ZIP прошивки, файл OTA, архив Companion и контрольные суммы. Для включения
-[тестового APK](../../docs/30/android.md) сначала выполните `sh android/build.sh`,
+[тестового APK](../../docs/31/android.md) сначала выполните `sh android/build.sh`,
 затем добавьте флаг `--android` к команде упаковки. CI собирает APK автоматически.
 Команда `sh android/test/signing.sh` отдельно проверяет повторную подпись
 временным ключом. Производственный ключ для проверки не нужен.
@@ -66,7 +69,7 @@ ZIP прошивки, файл OTA, архив Companion и контрольны
 проверяет запрос на сохранение данных, диалог стирания и загрузку файлов.
 Проверку записи на плату выполняйте отдельно.
 
-Если Actions недоступны, распакуйте `routerbox-site-3.0.0-rc1.zip` в корне
+Если Actions недоступны, распакуйте `routerbox-site-3.1.0-rc1.zip` в корне
 отдельной ветки сайта, например `gh-pages`. Сохраните `.nojekyll`.
 Выберите **Settings → Pages → Deploy from a branch** и корень этой ветки.
 Также можно разместить каталог на HTTPS-сервере или запустить его локально.

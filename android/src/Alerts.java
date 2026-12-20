@@ -145,8 +145,12 @@ public final class Alerts extends Service {
                         line = Events.line(in);
                         if (stopped || line == null) break;
                         JSONObject event = new JSONObject(line);
-                        message(Events.message(sub.url,event.optString("event"),
-                            event.optString("topic"),event.optString("message","")));
+                        String text = Events.message(sub.url,event.optString("event"),
+                            event.optString("topic"),event.optString("message",""));
+                        if (!text.isEmpty() && !stopped) {
+                            message(text);
+                            AlertHistory.append(this,text);
+                        }
                     }
                 }
             } catch (Exception ignored) {

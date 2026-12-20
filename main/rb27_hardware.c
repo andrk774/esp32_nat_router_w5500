@@ -17,6 +17,11 @@
 #include "driver/sdspi_host.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
+#include "driver/pulse_cnt.h"
+#include "sdmmc_cmd.h"
+#include "nvs.h"
+#include "rb27_hardware_health.h"
+#include "rb27_hardware_sd.h"
 #include "oled_display.h"
 #include "router_config.h"
 #include "router_runtime.h"
@@ -32,12 +37,16 @@
 #include "rb27_hardware_scd.h"
 #include "rb27_sensors.h"
 
+#define HISTORY_KEY "x27_bat_hist"
 #define HARDWARE_KEY "x27_hw"
 #define VALID_CLOCK 1704067200LL
 #define CSV_FILE "/rbcard/RB27.CSV"
 
 static hw_config_t cfg;
 static uint64_t used;
+static sdmmc_card_t *sd_card;
+static pcnt_unit_handle_t tach_unit;
+static hw_tach_t tach;
 static bool invalid, conflict, started, power_loaded;
 static atomic_bool power_ready, rgb_ready;
 static atomic_int eink_status;
@@ -46,7 +55,10 @@ static i2c_master_dev_handle_t rtc, ina, gauge, bme, scd;
 typedef struct {
     bool clock_ok, seeded, meter_ok, tft_started, buttons_ok;
     int mv, ma, ups, card;
-    unsigned records, removed;
+    unsigned records, removed, free_mib;
+    hw_sd_t health;
+    hw_history_t history;
+    bool history_fault;
     bool bme_ok, gauge_ok, gauge_low, saving, tx_limited;
     int ambient_centi, humidity_centi;
     int battery_mv, charge_pct;
@@ -151,7 +163,9 @@ static void pin_status(cJSON *out)
         cJSON_AddNumberToObject(map, "scl", scl);
     }
     uint64_t pins = rb29_sensor_pins();
-    cJSON_AddBoolToObject(map, "gps", (pins & SENSOR_GPS) != 0);
+    cJSON_AddBoolToObject(map, "gps", (pins & SENSOR_GPS) && !rb31_pms_enabled());
+    cJSON_AddBoolToObject(map, "pms", rb31_pms_enabled());
+    cJSON_AddBoolToObject(map, "ds", (pins & SENSOR_DS) != 0);
     cJSON_AddBoolToObject(map, "contact", (pins & SENSOR_CASE) != 0);
     cJSON_AddBoolToObject(map, "leak", (pins & SENSOR_LEAK) != 0);
     cJSON_AddBoolToObject(map, "rtu", (pins & SENSOR_RTU) != 0);
@@ -276,14 +290,36 @@ static bool mount_card(void)
     slot.host_id = SPI3_HOST;
     slot.gpio_cs = TF_CS;
     esp_vfs_fat_sdmmc_mount_config_t mount = {.format_if_mount_failed = false, .max_files = 1};
-    sdmmc_card_t *card = NULL;
-    if (esp_vfs_fat_sdspi_mount("/rbcard", &host, &slot, &mount, &card) == ESP_OK) return true;
+    if (esp_vfs_fat_sdspi_mount("/rbcard", &host, &slot, &mount, &sd_card) == ESP_OK) return true;
     spi_bus_free(SPI3_HOST);
     return false;
 }
 
+static bool card_sector(void *card, uint32_t lba, uint8_t *out)
+{
+    return sdmmc_read_sectors(card,out,lba,1) == ESP_OK;
+}
+
+static hw_sd_t check_card(readings_t *v)
+{
+    if (!sd_card) return SD_MOUNT;
+    if (sd_card->csd.sector_size != 512 || sd_card->csd.capacity <= 0) return SD_LAYOUT;
+    hw_sd_t health = hw_fat_check(card_sector,sd_card,sd_card->csd.capacity);
+    if (health != SD_OK) return health;
+    uint64_t total, space;
+    if (esp_vfs_fat_info("/rbcard",&total,&space) != ESP_OK) return SD_READ;
+    if (!total || space > total) return SD_LAYOUT;
+    v->free_mib = space >> 20;
+    return space ? SD_OK : SD_FULL;
+}
+
 static int append_csv(readings_t *v)
 {
+    if (cfg.tf_check) {
+        if (rb_trial_pending()) return 2;
+        v->health = check_card(v);
+        if (v->health != SD_OK) return -1;
+    }
     char line[192], metrics[32] = ",";
     time_t now = time(NULL);
     if (v->meter_ok) snprintf(metrics, sizeof(metrics), "%d,%d", v->mv, v->ma);
@@ -315,7 +351,17 @@ static int append_csv(readings_t *v)
     FILE *fp = fopen(path, "a+");
     if (!fp) return -1;
     int result = hw_write_row(fp, line, n, header);
-    return fclose(fp) ? -1 : result;
+    if (fclose(fp)) return -1;
+    if (result == 1 && cfg.tf_check) {
+        fp = fopen(path,"rb");
+        bool verified = fp && hw_tail_ok(fp,line,n);
+        if (fp && fclose(fp)) verified = false;
+        if (!verified) {
+            v->health = SD_VERIFY;
+            return -1;
+        }
+    }
+    return result;
 }
 
 static void tft_draw(const readings_t *v)
@@ -381,6 +427,37 @@ static void eink_task(void *arg)
     }
 }
 
+// Count falling edges in hardware, independent of SD, I2C and network work.
+static pcnt_unit_handle_t init_tach(void)
+{
+    pcnt_unit_handle_t unit = NULL;
+    pcnt_channel_handle_t chan = NULL;
+    const pcnt_unit_config_t config = {.low_limit = -1, .high_limit = 32767};
+    const pcnt_chan_config_t input = {.edge_gpio_num = BTN_MODEM, .level_gpio_num = -1};
+    const pcnt_glitch_filter_config_t filter = {.max_glitch_ns = 10000};
+    if (pcnt_new_unit(&config,&unit) != ESP_OK) return NULL;
+    if (pcnt_new_channel(unit,&input,&chan) == ESP_OK &&
+        pcnt_channel_set_edge_action(chan,PCNT_CHANNEL_EDGE_ACTION_HOLD,PCNT_CHANNEL_EDGE_ACTION_INCREASE) == ESP_OK &&
+        pcnt_unit_set_glitch_filter(unit,&filter) == ESP_OK && pcnt_unit_enable(unit) == ESP_OK) {
+        if (pcnt_unit_clear_count(unit) == ESP_OK && pcnt_unit_start(unit) == ESP_OK) return unit;
+        pcnt_unit_disable(unit);
+    }
+    if (chan) pcnt_del_channel(chan);
+    pcnt_del_unit(unit);
+    return NULL;
+}
+
+static void poll_tach(int64_t now)
+{
+    if (!tach_unit || (tach.stamp && now-tach.stamp < TACH_MS)) return;
+    int pulses = 0;
+    bool ok = pcnt_unit_get_count(tach_unit,&pulses) == ESP_OK;
+    if (pcnt_unit_clear_count(tach_unit) != ESP_OK) ok = false;
+    portENTER_CRITICAL(&values_lock);
+    hw_tach_sample(&tach,now,ok ? pulses : -1,cfg.ppr,fan_ready && fan_pct > 0);
+    portEXIT_CRITICAL(&values_lock);
+}
+
 static bool init_pwm(void)
 {
     const ledc_timer_config_t timer = {.speed_mode = LEDC_LOW_SPEED_MODE,
@@ -404,6 +481,7 @@ static void supervise_outputs(void *arg)
 {
     int64_t now = esp_timer_get_time() / 1000;
     bool trial = rb_trial_pending();
+    poll_tach(now);
     portENTER_CRITICAL(&values_lock);
     int duty = fan_pct;
     if (fan_ready && !pwm_fault) {
@@ -412,7 +490,7 @@ static void supervise_outputs(void *arg)
         if (cfg.pwm) {
             duty = hw_pwm_pct(fan_pct > 0, valid, temp, cfg.fan_c);
             if (duty && !fan_pct) spin_until = now + 2000;
-            if (duty && now < spin_until) duty = 100;
+            if (duty && (now < spin_until || (cfg.tach && (!tach.valid || tach.alarm)))) duty = 100;
         } else duty = hw_fan(fan_pct > 0, valid, temp, cfg.fan_c) ? 100 : 0;
     }
     if (load_ready) {
@@ -441,8 +519,10 @@ static void supervise_outputs(void *arg)
             gpio_set_level(FAN_EN, duty > 0) == ESP_OK;
         bool fallback = !ok && cfg.pwm && ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 1) == ESP_OK;
         portENTER_CRITICAL(&values_lock);
-        if (ok) fan_pct = duty;
-        else if (cfg.pwm) {
+        if (ok) {
+            fan_pct = duty;
+            if (!duty) tach.running = tach.alarm = false;
+        } else if (cfg.pwm) {
             pwm_fault = true;
             fan_ready = fallback;
             fan_pct = fallback ? 100 : 0;
@@ -457,6 +537,7 @@ static void init_outputs(void)
     gpio_config_t io = {.pin_bit_mask = HW_FAN, .mode = GPIO_MODE_OUTPUT_OD};
     bool fan = cfg.fan && gpio_set_level(FAN_EN, 1) == ESP_OK && gpio_config(&io) == ESP_OK;
     if (cfg.pwm && (!fan || !init_pwm())) pwm_fault = true;
+    if (cfg.tach && fan) tach_unit = init_tach();
     io.pin_bit_mask = HW_RELAYS;
     io.mode = GPIO_MODE_OUTPUT;
     bool relays = cfg.relays && gpio_set_level(relay_pins[0], 0) == ESP_OK &&
@@ -567,6 +648,33 @@ static void publish_readings(const readings_t *v)
     portEXIT_CRITICAL(&values_lock);
 }
 
+static void load_history(readings_t *v)
+{
+    if (rb27_load_record(HISTORY_KEY,&v->history,sizeof(v->history)) &&
+        hw_history_ok(&v->history,&cfg)) return;
+    v->history = (hw_history_t){.version=1,.shunt=cfg.shunt_mohm,.ina219=cfg.ina219,
+                                 .battery_id=cfg.battery_id,.capacity_wh=cfg.capacity_wh};
+}
+
+static void track_discharge(readings_t *v, int64_t now)
+{
+    static hw_discharge_t window;
+    bool valid = v->meter_ok && v->energy.mw >= 100 && v->gauge_ok &&
+                 sensor_fresh(v->sample_ms,now,HW_CELL_GAP) &&
+                 v->ups >= 0 && (v->ups & 1) && hw_ups_fresh(v->low_valid_ms,now) && !rb_trial_pending();
+    if (!hw_discharge(&window,&v->history,now,valid,v->charge_pct,v->energy.mw_ms,cfg.capacity_wh)) return;
+    // Runtime history, independent of settings changes and reboot requests.
+    // At most one small NVS write per accepted 20-point window.
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(PARAM_NAMESPACE,NVS_READWRITE,&handle);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(handle,HISTORY_KEY,&v->history,sizeof(v->history));
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    v->history_fault = err != ESP_OK;
+}
+
 static void hardware_task(void *arg)
 {
     readings_t v = {.ups = -1};
@@ -578,11 +686,28 @@ static void hardware_task(void *arg)
     if (bus && cfg.gauge) add_device(&gauge, 0x36);
     if (bus && cfg.co2) add_device(&scd, 0x62);
     if (rtc) clock_sample(&v);
-    if (cfg.tf) v.card = mount_card() ? 1 : -1;
+    if (cfg.aging) load_history(&v);
+    if (cfg.tf) {
+        v.card = mount_card() ? 1 : -1;
+        if (cfg.tf_check && v.card < 0) {
+            v.health = SD_MOUNT;
+            rb_notice("microSD не подключена или не удалось открыть FAT");
+        }
+    }
+    bool warned = false;
+    if (cfg.tach && !tach_unit) rb_notice("Тахометр не запущен. Проверьте охлаждение");
     v.tft_started = cfg.tft && tft_init();
     int64_t clock_at = 60000, sample_at = 0, meter_at = 0, log_at = cfg.ups ? 5000 : 0;
     for (;;) {
         int64_t ms = esp_timer_get_time() / 1000;
+        if (cfg.tach) {
+            portENTER_CRITICAL(&values_lock);
+            bool alarm = tach.alarm, on = fan_pct > 0;
+            portEXIT_CRITICAL(&values_lock);
+            if (alarm && !warned) rb_notice("Вентилятор остановлен или нет сигнала тахометра");
+            if (!alarm && warned && on) rb_notice("Вращение вентилятора восстановлено");
+            warned = alarm;
+        }
         poll_inputs(&v, ups_ready, ms);
         if (ups_ready) publish_readings(&v);
         if (rtc && ms >= clock_at) {
@@ -598,6 +723,7 @@ static void hardware_task(void *arg)
                 hw_track_power(&v.supply.ina, ms, v.meter_ok && !v.energy.sag, v.mv, HW_INA_GAP);
                 publish_readings(&v);
             }
+            if (cfg.aging) track_discharge(&v,ms);
             if (was_low != v.energy.sag)
                 rb_notice(v.energy.sag ? "Просадка напряжения питания" : "Напряжение восстановлено");
         }
@@ -623,6 +749,10 @@ static void hardware_task(void *arg)
                 v.card = append_csv(&v);
                 log_at = ms + (v.card == 2 ? 5000 : v.saving ? 300000 : 60000);
                 if (v.card == 1) ++v.records;
+                if (cfg.tf_check && v.card == -1) {
+                    if (v.health == SD_OK) v.health = SD_WRITE;
+                    rb_notice("microSD · запись остановлена. Проверьте карту и файловую систему");
+                }
             }
             static int64_t tft_at;
             if (v.tft_started && ms >= tft_at) {
@@ -641,14 +771,15 @@ void rb30_power_init(void)
 {
     cfg = hw_defaults();
     hw_config_t saved = cfg;
-    unsigned version = rb27_load_record(HARDWARE_KEY,&saved,sizeof(saved)) ? 4 :
+    unsigned version = rb27_load_record(HARDWARE_KEY,&saved,sizeof(saved)) ? 5 :
+                       rb27_load_record(HARDWARE_KEY,&saved,HW_V4_SIZE) ? 4 :
                        rb27_load_record(HARDWARE_KEY,&saved,HW_V3_SIZE) ? 3 :
                        rb27_load_record(HARDWARE_KEY,&saved,HW_V2_SIZE) ? 2 :
                        rb27_load_record(HARDWARE_KEY,&saved,HW_V1_SIZE) ? 1 : 0;
     invalid = version ? saved.version != version || !hw_valid(&saved) : !rb28_record_absent(HARDWARE_KEY);
     if (version && !invalid) {
         cfg = saved;
-        cfg.version = 4;
+        cfg.version = 5;
     }
     power_loaded = true;
 }
@@ -688,6 +819,7 @@ void rb27_hardware_status(cJSON *out)
     readings_t v = values;
     bool ready = relays_ready && relay_allowed(now);
     int duty = fan_ready ? fan_pct : -1;
+    hw_tach_t feedback = tach;
     bool failed_pwm = pwm_fault, load = load_on, load_ok = load_ready && !load_fault;
     int left1 = hw_relay_left(relay_until[0], now);
     int left2 = hw_relay_left(relay_until[1], now);
@@ -704,6 +836,43 @@ void rb27_hardware_status(cJSON *out)
     if (sensor_fresh(v.air.sample_ms,now,12000)) {
         cJSON_AddNumberToObject(out, "co2Ppm", v.air.ppm);
         cJSON_AddBoolToObject(out, "co2High", v.air.high);
+    }
+    cJSON_AddBoolToObject(out, "tach", cfg.tach);
+    cJSON_AddNumberToObject(out, "ppr", cfg.ppr);
+    if (cfg.tach) {
+        bool fresh = sensor_fresh(feedback.stamp,now,2*TACH_MS);
+        cJSON_AddBoolToObject(out, "tachReady", duty >= 0 && tach_unit);
+        cJSON_AddBoolToObject(out, "fanStall", feedback.alarm);
+        if (fresh && feedback.valid) cJSON_AddNumberToObject(out, "fanRpm", feedback.rpm);
+    }
+    cJSON_AddBoolToObject(out, "tfCheck", cfg.tf_check);
+    if (cfg.tf_check) {
+        static const char *const states[] = {"waiting","ok","mount","layout","read","dirty",
+                                             "mirror","full","write","verify","memory"};
+        cJSON_AddStringToObject(out, "sdHealth", states[v.health]);
+        if (v.health == SD_OK || v.health == SD_FULL)
+            cJSON_AddNumberToObject(out, "sdFreeMiB", v.free_mib);
+    }
+    cJSON_AddBoolToObject(out, "aging", cfg.aging);
+    cJSON_AddNumberToObject(out, "batteryId", cfg.battery_id);
+    if (cfg.aging) {
+        cJSON_AddBoolToObject(out, "historyFault", v.history_fault);
+        cJSON_AddNumberToObject(out, "cycles", v.history.drop/100.0);
+        int pct = hw_health_pct(&v.history,cfg.capacity_wh);
+        if (pct >= 0) {
+            cJSON_AddNumberToObject(out, "healthPct", pct);
+            cJSON_AddNumberToObject(out, "lossPct", 100-pct);
+            cJSON *entries = cJSON_AddArrayToObject(out,"batteryHistory");
+            uint32_t points = v.history.drop;
+            for (int i=0; entries && i<HW_WINDOWS && v.history.mwh[i]; ++i) {
+                cJSON *entry = cJSON_CreateObject();
+                if (!entry) break;
+                cJSON_AddItemToArray(entries,entry);
+                cJSON_AddNumberToObject(entry,"cycles",points/100.0);
+                cJSON_AddNumberToObject(entry,"wh",v.history.mwh[i]/1000.0);
+                points -= v.history.points[i];
+            }
+        }
     }
     cJSON_AddBoolToObject(out, "pwm", cfg.pwm);
     cJSON_AddBoolToObject(out, "pwmFault", failed_pwm);
@@ -807,6 +976,13 @@ esp_err_t rb27_hardware_action(const char *op, const cJSON *in, cJSON *out)
         next.pwm = cfg.pwm;
         next.shed = cfg.shed;
         next.ota_guard = cfg.ota_guard;
+    }
+    if (!cJSON_GetObjectItemCaseSensitive(in, "tach")) {
+        next.tach = cfg.tach;
+        next.ppr = cfg.ppr;
+        next.tf_check = cfg.tf_check;
+        next.aging = cfg.aging;
+        next.battery_id = cfg.battery_id;
     }
     if (!hw_valid(&next)) return ESP_ERR_INVALID_ARG;
     if (pins_busy(&next)) {

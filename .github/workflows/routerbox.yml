@@ -38,8 +38,11 @@ jobs:
         run: |
           CJSON_DIR="$HOME/.platformio/packages/framework-espidf/components/json/cJSON" sh tests/run.sh
           python tests/qr_test.py
+          python -B tests/web_assets31.py
           python -B -m unittest discover -s companion
           python -B -m unittest discover -s linux
+          python -B -m unittest discover -s tools/bench
+          python -B tools/bench/bench.py all
           sh variants/test.sh
       - name: Build and verify the Android test APK
         run: |
@@ -73,6 +76,7 @@ jobs:
         run: |
           node tests/dashboard.cjs
           node tests/overview30.cjs
+          node tests/studio31.cjs
           node tests/wan30.cjs
           node tests/tools27.cjs
           for name in access hardware insight maintenance modem rules; do
@@ -125,11 +129,11 @@ jobs:
             --title "RouterBox S3 $GITHUB_REF_NAME" "${args[@]}" \
             --notes "Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M) · W5500 · 16 MB flash · 8 MB octal PSRAM
 
-          3.0 добавляет защиту OTA по питанию и докачку, карту покрытия, проверку каналов, настройки SIM, запросы семьи и датчики. Дополнительные службы Companion и RouterBox OS входят в архив Companion. APK для Android подписан временным сертификатом, при смене сборки может потребоваться удаление приложения.
+          3.1 добавляет диагностику W5500, проверку копии в RAM, обход Wi-Fi, рабочие столы, тарифы на 28 и 30 дней, семейные правила и контроль оборотов вентилятора. Дополнительные службы Companion и RouterBox OS входят в архив Companion. APK для Android подписан временным сертификатом, при смене сборки может потребоваться удаление приложения.
 
           Проверка на плате, модемах и телефоне ещё предстоит. Перед установкой сохраните полную зашифрованную копию настроек и рабочую прошивку. При откате восстановите копию от прежней версии. Первичная установка выполняется из комплекта esp32-s3-router-*.zip. Отдельный BIN предназначен для совместимого OTA.
 
-          This preview adds OTA resume and power checks, Wi-Fi coverage mapping, WAN diagnostics, SIM spending controls, family requests and sensor support. The optional Companion archive includes Linux services. Hardware and live service validation is pending. The APK uses a temporary certificate. Production signed OTA requires your own signed image.
+          This candidate adds service recovery, W5500 diagnostics, backup rehearsal, Wi-Fi surveys, visual profiles, SIM billing periods and family controls. The optional Companion archive includes Linux services. Hardware and live service validation is pending. The APK uses a temporary certificate. Production signed OTA requires your own signed image.
 
           Back up your settings and working firmware. Use esp32-s3-router-*.zip for a first install or the .bin file for compatible OTA. The demo and USB installer are in routerbox-site-*.zip." \
             esp32-s3-router-*.zip esp32-s3-router-*.bin routerbox-site-*.zip routerbox-companion-*.zip routerbox-*-test.apk SHA256SUMS

@@ -33,10 +33,13 @@ static void vTaskDelay(int ticks)
 }
 
 typedef struct { int mode, pull_up_en; uint64_t pin_bit_mask; } gpio_config_t;
-enum { GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1 };
+#define esp_rom_delay_us(x) ((void)(x))
+static int gpio_set_level(int pin,int x) { assert(pin==DS_PIN); return ESP_OK; }
+enum { GPIO_MODE_INPUT_OUTPUT_OD=2, GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1 };
 static int gpio_config(const gpio_config_t *g)
 {
-    assert(g->mode == GPIO_MODE_INPUT && g->pull_up_en && (g->pin_bit_mask == SENSOR_CASE || g->pin_bit_mask == SENSOR_LEAK));
+    if (g->pin_bit_mask==SENSOR_DS) assert(g->mode==GPIO_MODE_INPUT_OUTPUT_OD);
+    else assert(g->mode == GPIO_MODE_INPUT && g->pull_up_en && (g->pin_bit_mask == SENSOR_CASE || g->pin_bit_mask == SENSOR_LEAK));
     drivers++;
     return ESP_OK;
 }
@@ -52,7 +55,7 @@ enum { UART_NUM_1=1, UART_NUM_2=2, UART_PIN_NO_CHANGE=-1, UART_DATA_8_BITS=8,
 #define uart_driver_delete(p) (--drivers)
 #define uart_param_config(p,c) ((c)->baud_rate == 9600 ? ESP_OK : ESP_FAIL)
 #define uart_set_mode(p,m) ((p)==2 && (m)==2 ? ESP_OK : ESP_FAIL)
-#define uart_flush_input(p) ((p)==2 ? ESP_OK : ESP_FAIL)
+#define uart_flush_input(p) ESP_OK
 static int uart_set_pin(int port,int tx,int rx,int rts,int cts)
 {
     assert(cts == -1);
@@ -68,6 +71,16 @@ static int uart_read_bytes(int port, uint8_t *data, int size, int delay)
         assert(size >= 7);
         memcpy(data,reply,7);
         return 7;
+    }
+    if (saved.pms) {
+        uint8_t frame[32]={0x42,0x4d,0,28,0,7,0,15,0,30,0,10,0,22,1,2};
+        int sum=0;
+        for(int i=0;i<30;i++) sum+=frame[i];
+        frame[30]=sum>>8;
+        frame[31]=sum;
+        assert(size>=32);
+        memcpy(data,frame,32);
+        return 32;
     }
     if (!sentence || !*sentence) return 0;
     int n = strlen(sentence) > 17 ? 17 : (int)strlen(sentence);
@@ -111,8 +124,8 @@ static int ble_gap_disc(uint8_t addr, int duration, struct ble_gap_disc_params *
 
 bool rb27_load_record(const char *key, void *to, size_t size)
 {
-    assert(!strcmp(key,"x27_sensors") && size == sizeof(saved));
-    if (!saved.version) return false;
+    assert(!strcmp(key,"x27_sensors"));
+    if (size != (saved.version==3 ? sizeof(saved) : SENSOR_V2_SIZE) || !saved.version) return false;
     memcpy(to,&saved,size);
     return true;
 }
@@ -148,7 +161,8 @@ int main(void)
     cJSON_Delete(in);
     cJSON_Delete(status);
 
-    assert(saved.version == 2 && !saved.leak);
+    assert(saved.version == 3 && !saved.leak);
+    saved.version=2;
     saved.leak = 1;
     reserved = HW_BUTTONS;
     rb27_sensors_init();
@@ -213,6 +227,43 @@ int main(void)
     cJSON_ReplaceItemInObject(in,"leak",cJSON_CreateString("1"));
     assert(rb27_sensors_action("save",in,status) == ESP_ERR_INVALID_ARG);
     cJSON_Delete(in);
+    cJSON_Delete(status);
+    cfg=sensor_defaults();
+    status=cJSON_CreateObject();
+    rb27_sensors_status(status);
+    cJSON_ReplaceItemInObject(status,"pms",cJSON_CreateTrue());
+    cJSON_ReplaceItemInObject(status,"ds",cJSON_CreateTrue());
+    cJSON_ReplaceItemInObject(status,"gps",cJSON_CreateTrue());
+    assert(rb27_sensors_action("save",status,status)==ESP_ERR_INVALID_ARG);
+    cJSON_ReplaceItemInObject(status,"gps",cJSON_CreateFalse());
+    reserved=HW_POWER;
+    assert(rb27_sensors_action("save",status,status)==ESP_ERR_INVALID_STATE);
+    reserved=0;
+    assert(rb27_sensors_action("save",status,status)==ESP_OK);
+    cJSON_Delete(status);
+    rb27_sensors_init();
+    assert(pms_ready && ds_ready && !gps_ready && !rtu_ready);
+    for(int i=0;i<30;i++) {
+        poll_pm(&wired,ms);
+        assert(!wired.pm_ms);
+        ms+=1000;
+    }
+    poll_pm(&wired,ms);
+    assert(wired.pm_ms==ms);
+    wired.ds=(ds_group_t){.stamp=ms,.count=2,.raw={16,-20}};
+    status=cJSON_CreateObject();
+    rb27_sensors_status(status);
+    assert(FIELD("pm25")->valueint==22 && cJSON_GetArraySize(FIELD("probes"))==2);
+    assert(cJSON_GetObjectItem(cJSON_GetArrayItem(FIELD("probes"),1),"c")->valuedouble==-1.25);
+    cJSON_DeleteItemFromObject(status,"ds");
+    assert(rb27_sensors_action("save",status,status)==ESP_ERR_INVALID_ARG);
+    cJSON_DeleteItemFromObject(status,"pms");
+    assert(rb27_sensors_action("save",status,status)==ESP_OK && saved.ds && saved.pms);
+    cJSON_Delete(status);
+    ms+=10001;
+    status=cJSON_CreateObject();
+    rb27_sensors_status(status);
+    assert(!FIELD("pm25") && !FIELD("probes"));
     cJSON_Delete(status);
     puts("Sensor driver simulation passed");
 }

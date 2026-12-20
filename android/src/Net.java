@@ -45,7 +45,7 @@ final class Net {
         SharedPreferences.Editor edit = profiles(ctx).edit();
         if (forget != null) {
             hosts.remove(forget);
-            edit.remove("pin:" + forget);
+            edit.remove("pin:" + forget).remove("wifi:" + forget);
             cache(ctx).edit().remove(forget).apply();
         }
         edit.putString("origin",target).putStringSet("hosts",hosts).apply();

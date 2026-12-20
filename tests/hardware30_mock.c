@@ -57,7 +57,42 @@ static void (*timer_cb)(void *);
 #define get_sta_bytes_sent() UINT64_C(0)
 #define strlcpy(s,p,size) snprintf(s,size,"%s",p)
 typedef void *i2c_master_bus_handle_t, *i2c_master_dev_handle_t, *esp_timer_handle_t;
-typedef int wifi_ap_record_t, wifi_config_t, wg_awg_config_t, esp_netif_t, sdmmc_card_t;
+typedef int wifi_ap_record_t, wifi_config_t, wg_awg_config_t, esp_netif_t;
+#include "rb27_hardware_health.h"
+typedef struct { struct {int sector_size,capacity;} csd; } sdmmc_card_t;
+#define sdmmc_read_sectors(card,out,lba,n) ESP_FAIL
+#define esp_vfs_fat_info(p,t,f) (*(t)=1024,*(f)=512,ESP_OK)
+typedef struct { int low_limit,high_limit; } pcnt_unit_config_t;
+typedef struct { int edge_gpio_num,level_gpio_num; } pcnt_chan_config_t;
+typedef struct { int max_glitch_ns; } pcnt_glitch_filter_config_t;
+typedef void *pcnt_unit_handle_t, *pcnt_channel_handle_t;
+static int mock_pulses;
+#define pcnt_new_unit(c,h) (assert((c)->high_limit==32767),*(h)=&mock_pulses,ESP_OK)
+#define pcnt_new_channel(u,c,h) (assert((c)->edge_gpio_num==42),*(h)=&mock_pulses,ESP_OK)
+#define pcnt_channel_set_edge_action(c,p,n) ESP_OK
+#define pcnt_unit_set_glitch_filter(u,c) ((c)->max_glitch_ns==10000?ESP_OK:ESP_FAIL)
+#define pcnt_unit_enable(u) ESP_OK
+#define pcnt_unit_start(u) ESP_OK
+#define pcnt_unit_disable(u) ((void)u)
+#define pcnt_del_channel(c) ((void)c)
+#define pcnt_del_unit(u) ((void)u)
+#define pcnt_unit_clear_count(u) (mock_pulses=0,ESP_OK)
+#define pcnt_unit_get_count(u,p) (*(p)=mock_pulses,ESP_OK)
+
+#include "nvs.h"
+#define PARAM_NAMESPACE "config"
+static hw_history_t history;
+static int commits;
+esp_err_t nvs_open(const char *ns, int mode, nvs_handle_t *h) { *h=1; return ESP_OK; }
+esp_err_t nvs_set_blob(nvs_handle_t h, const char *key,const void *data,size_t n)
+{
+    assert(!trial && !strcmp(key,"x27_bat_hist") && n==sizeof(history));
+    memcpy(&history,data,n);
+    return ESP_OK;
+}
+esp_err_t nvs_commit(nvs_handle_t h) { commits++; return ESP_OK; }
+void nvs_close(nvs_handle_t h) { assert(h==1); }
+
 typedef struct { uint64_t pin_bit_mask; int mode,pull_up_en; } gpio_config_t;
 typedef struct { int speed_mode, duty_resolution, timer_num, freq_hz, clk_cfg; } ledc_timer_config_t;
 typedef struct { int gpio_num, speed_mode, channel, timer_sel, duty; } ledc_channel_config_t;
@@ -100,6 +135,11 @@ static int ledc_set_duty(int mode,int ch,int value) { duty=value; return ESP_OK;
 #define ledc_update_duty(mode,ch) (offline?ESP_FAIL:ESP_OK)
 static int ledc_stop(int mode,int ch,int idle) { duty=256*idle; return ESP_OK; }
 bool rb27_load_record(const char *key,void *out,size_t n) {
+    if (!strcmp(key,"x27_bat_hist")) {
+        assert(n==sizeof(history));
+        memcpy(out,&history,n);
+        return commits>0;
+    }
     if (n!=saved_size) return false;
     memcpy(out,&saved,n);
     return true;
@@ -114,6 +154,7 @@ int rb27_save_record(const char *key,const void *data,size_t n) {
 bool rb_trial_pending(void) { return trial; }
 bool rb27_car(void) { return false; }
 bool rb27_dacha(void) { return false; }
+bool rb31_pms_enabled(void) { return false; }
 uint64_t rb29_sensor_pins(void) { return sensors; }
 void rb27_sensors_init(void) {}
 #include "rb27_hardware.c"
@@ -136,6 +177,7 @@ int main(void)
     rb30_power_init();
     assert(!rb30_ota_power_ok()); // wrong size / version
     saved.version=4;
+    saved_size=HW_V4_SIZE;
     saved.ups=saved.shed=saved.pwm=saved.ota_guard=1;
     rb30_power_init();
     assert(!rb30_ota_power_ok()); // configured, no monitoring
@@ -197,6 +239,74 @@ int main(void)
         sensors=HW_PIN(pin);
         assert(pins_busy(&cfg)==hw_has_pin(hw_pins(&cfg),pin));
     }
+    sensors=0;
+    cfg.eink=cfg.ota_guard=0;
+    cfg.tach=cfg.tf=cfg.tf_check=cfg.aging=cfg.ina=cfg.gauge=1;
+    cfg.capacity_wh=20;
+    offline=pwm_fault=false;
+    tach_unit=init_tach();
+    assert(tach_unit && hw_valid(&cfg));
+    assert(append_csv(&v)==-1 && v.health==SD_MOUNT);
+    for(int i=0;i<4;i++){
+        mock_ms+=2000;
+        v.sample_ms=mock_ms;
+        publish_readings(&v);
+        timer_cb(NULL);
+    }
+    assert(tach.valid && !tach.rpm && tach.alarm && duty==256);
+    status=cJSON_CreateObject();
+    rb27_hardware_status(status);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(status,"fanStall")));
+    assert(cJSON_GetObjectItem(status,"fanRpm")->valueint==0);
+    assert(rb27_hardware_action("save",status,NULL)==ESP_OK && saved.tach && saved.aging && saved.tf_check);
+    cJSON_ReplaceItemInObject(status,"ppr",cJSON_CreateNumber(257));
+    assert(rb27_hardware_action("save",status,NULL)==ESP_ERR_INVALID_ARG);
+    const char *extra[]={"tach","ppr","tfCheck","aging","batteryId"};
+    for (int i=0;i<5;i++) cJSON_DeleteItemFromObject(status,extra[i]);
+    assert(rb27_hardware_action("save",status,NULL)==ESP_OK && saved.tach && saved.aging && saved.tf_check);
+    sensors=SENSOR_CASE;
+    assert(rb27_hardware_action("save",status,status)==ESP_ERR_INVALID_STATE);
+    cJSON_Delete(status);
+    sensors=0;
+    for(int i=0;i<2;i++){
+        mock_ms+=2000;
+        mock_pulses=120;
+        v.sample_ms=mock_ms;
+        publish_readings(&v);
+        timer_cb(NULL);
+    }
+    assert(tach.rpm==1800 && !tach.alarm && duty==179);
+    v.gauge_ok=v.meter_ok=true;
+    v.ups=1;
+    v.energy.mw=7200;
+    load_history(&v);
+    for(int i=0;i<=1800;i++) {
+        mock_ms+=1000;
+        v.sample_ms=v.low_valid_ms=mock_ms;
+        v.charge_pct=90-i/90;
+        v.energy.mw_ms=7200000LL*i;
+        track_discharge(&v,mock_ms);
+    }
+    assert(commits==1 && history.mwh[0]==18000 && history.drop==20);
+    v.history=(hw_history_t){0};
+    load_history(&v);
+    assert(v.history.drop==20);
+    publish_readings(&v);
+    status=cJSON_CreateObject();
+    rb27_hardware_status(status);
+    cJSON *entry=cJSON_GetArrayItem(cJSON_GetObjectItem(status,"batteryHistory"),0);
+    assert(entry && cJSON_GetObjectItem(entry,"cycles")->valuedouble==0.2);
+    assert(cJSON_GetObjectItem(entry,"wh")->valueint==18);
+    assert(cJSON_GetObjectItem(status,"lossPct")->valueint==10);
+    assert(!cJSON_GetObjectItem(status,"fanRpm")); // stale
+    cJSON_Delete(status);
+    history.points[0]=255;
+    load_history(&v);
+    assert(!v.history.drop);
+    history.points[0]=20;
+    cfg.battery_id++;
+    load_history(&v);
+    assert(!v.history.drop);
     puts("Hardware migration, startup isolation, live UPS gate, load and PWM simulation passed");
 }
 void rb_notice(const char *message) { assert(*message); }

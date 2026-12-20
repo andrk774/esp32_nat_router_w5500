@@ -12,6 +12,17 @@ final class Address {
         return origin(payload);
     }
 
+    static String panel(String address) { return qr(address) + "/router"; }
+
+    static String tag(String payload) {
+        if (payload != null && payload.endsWith("/router")) {
+            String base = payload.substring(0,payload.length() - "/router".length());
+            if (!panel(base).equals(payload)) throw new IllegalArgumentException();
+            return base;
+        }
+        return qr(payload);
+    }
+
     static String discovered(boolean tls, String ipv4, int port) {
         if (port < 1 || port > 65535 || !ipv4.matches("[0-9.]+")) throw new IllegalArgumentException();
         String suffix = port == (tls ? 443 : 80) ? "" : ":" + port;

@@ -131,7 +131,7 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
     unverified:tr('Домашняя сеть не подтверждена. Мобильный интернет заблокирован. Нужен ответ AT+CEREG от PPP-модема.','Home registration unverified. Mobile data blocked. A PPP modem must report AT+CEREG.'),
     spend:tr('Мобильная связь приостановлена. Проверьте предел расходов в «LTE и тарифы SIM», часы и статистику.',
       'Mobile data paused. Check the spending cap in LTE and SIM plans, clock and statistics.'),
-    quota:tr('Исчерпан лимит мобильного трафика. Проверьте счётчик месяца.','Mobile data quota reached. Check monthly usage.'),
+    quota:tr('Исчерпан лимит мобильного трафика. Проверьте расход за период.','Mobile data quota reached. Check billing cycle usage.'),
     usb:tr('Нет IP. Проверьте режим USB, кабель передачи данных и питание модема.','No IP. Check USB mode, data cable and modem power.'),
     ppp:tr('PPP не получил IP. Сверьте APN с тарифом, проверьте баланс и услугу передачи данных.','PPP has no IP. Check plan APN, balance and data service.'),
     upstream:tr('IP получен, но узлы проверки недоступны. Проверьте пакет трафика и ограничения оператора.','IP assigned but test hosts are unreachable. Check data allowance and carrier restrictions.'),
@@ -291,6 +291,15 @@ RB.add('modem','USB-модем и SIM','USB modem and SIM',(box,{tr,send,demo,re
         text=result.text;
         if(Number.isFinite(result.dataBytes)) text+='\n\n'+tr('Распознан объём, МиБ','Detected data, MiB')+
           ' · '+Number((result.dataBytes/1048576).toFixed(2));
+        if(op==='package' && Number.isFinite(result.localBytes) && Number.isFinite(result.difference)){
+          const mib=bytes=>Number((bytes/1048576).toFixed(2))+' '+tr('МиБ','MiB');
+          text+='\nSIM '+result.planSlot+' · '+(result.night?tr('Ночь','Night'):tr('День','Day'))+
+            tr(' · остаток по роутеру ',' · local remainder ')+mib(result.localBytes)+
+            tr('\nОператор минус роутер · ','\nCarrier minus router · ')+
+            (result.difference>0?'+':'')+mib(result.difference)+
+            tr('\nУбедитесь, что оператор указал остаток этого пакета. Счётчики не изменены.',
+              '\nVerify that the carrier reports the same remaining allowance. Counters are unchanged.');
+        }
       }
       if(op==='sms' && result?.slot){
         text=tr('Ячейка ','Slot ')+result.slot+' · '+text;

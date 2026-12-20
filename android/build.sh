@@ -32,19 +32,21 @@ case "$mode" in
     *) echo "Usage: sh android/build.sh [test|release]" >&2; exit 2 ;;
 esac
 
-out="out/routerbox-3.0.0-rc1-$mode.apk"
+out="out/routerbox-3.1.0-rc1-$mode.apk"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p out "$work/classes" "$work/dex"
+sh zxing.sh "$work/core.jar"
+export ZXING_JAR="$work/core.jar"
 sh test.sh
 label="RouterBox S3"
 if [ "$mode" = test ]; then label="$label Test"; fi
 sed "s/android:label=\"RouterBox S3\"/android:label=\"$label\"/g" AndroidManifest.xml > "$work/AndroidManifest.xml"
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
-"$tools/aapt2" link -I "$api" --manifest "$work/AndroidManifest.xml" --rename-manifest-package "$package" \
+"$tools/aapt2" link -I "$api" -A assets --manifest "$work/AndroidManifest.xml" --rename-manifest-package "$package" \
     --java "$work/generated" -o "$work/layout.apk" "$work/res.zip"
-javac --release 8 -encoding UTF-8 -classpath "$api" -d "$work/classes" src/*.java "$work/generated/dev/routerbox/s3/R.java"
-"$tools/d8" --min-api 26 --lib "$api" --output "$work/dex" "$work"/classes/dev/routerbox/s3/*.class
+javac --release 8 -encoding UTF-8 -classpath "$api:$ZXING_JAR" -d "$work/classes" src/*.java "$work/generated/dev/routerbox/s3/R.java"
+"$tools/d8" --min-api 26 --lib "$api" --output "$work/dex" "$work"/classes/dev/routerbox/s3/*.class "$ZXING_JAR"
 (cd "$work/dex" && jar uMf ../layout.apk classes.dex)
 "$tools/zipalign" -f 4 "$work/layout.apk" "$work/aligned.apk"
 
@@ -64,11 +66,22 @@ if [ "$mode" = release ] && ! grep -Fxq "Signer #1 certificate SHA-256 digest: $
 fi
 grep -E '^Verified|^Number of signers:' "$work/check"
 "$tools/aapt" dump badging "$work/signed.apk" > "$work/info"
-grep -Fq "package: name='$package' versionCode='30001' versionName='3.0.0-rc1'" "$work/info"
+grep -Fq "package: name='$package' versionCode='30101' versionName='3.1.0-rc1'" "$work/info"
 grep -Fq "launchable-activity: name='dev.routerbox.s3.Dashboard'" "$work/info"
 grep -Fxq "application-label:'$label'" "$work/info"
 "$tools/aapt" dump xmltree "$work/signed.apk" AndroidManifest.xml > "$work/manifest"
-for item in dev.routerbox.s3.RouterMap dev.routerbox.s3.StatusTile android.permission.BIND_QUICK_SETTINGS_TILE android.service.quicksettings.action.QS_TILE; do
+jar tf "$work/signed.apk" | grep -Fxq assets/zxing.txt
+"$tools/aapt" dump xmltree "$work/signed.apk" res/xml/status_widget.xml > "$work/widget"
+grep -Fq 'dev.routerbox.s3.WidgetConfigure' "$work/widget"
+for feature in camera camera.autofocus location nfc wifi; do
+    grep -Fq "uses-feature-not-required: name='android.hardware.$feature'" "$work/info"
+done
+if grep -Fq android.permission.ACCESS_BACKGROUND_LOCATION "$work/info"; then exit 1; fi
+for item in dev.routerbox.s3.AlertHistory dev.routerbox.s3.WifiSettings dev.routerbox.s3.WidgetOpen \
+    android.permission.ACCESS_WIFI_STATE android.permission.BIND_JOB_SERVICE \
+    dev.routerbox.s3.Scanner dev.routerbox.s3.WidgetConfigure dev.routerbox.s3.WidgetRefresh \
+    android.permission.CAMERA android.permission.NFC android.permission.ACCESS_FINE_LOCATION \
+    dev.routerbox.s3.RouterMap dev.routerbox.s3.StatusTile android.permission.BIND_QUICK_SETTINGS_TILE android.service.quicksettings.action.QS_TILE; do
     grep -Fq "$item" "$work/manifest"
 done
 grep -E 'package:|launchable-activity:|sdkVersion:' "$work/info"

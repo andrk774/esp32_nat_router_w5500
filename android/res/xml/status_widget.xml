@@ -1,4 +1,5 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="dev.routerbox.s3.WidgetConfigure" android:widgetFeatures="reconfigurable"
     android:minWidth="220dp" android:minHeight="110dp"
     android:targetCellWidth="4" android:targetCellHeight="2"
     android:initialLayout="@layout/status" android:previewLayout="@layout/status"

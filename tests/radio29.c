@@ -32,6 +32,8 @@ bool rb30_mobile_link_blocked(void) { return !home || rb30_spend_denied(); }
 rb28_settings_t rb28_settings;
 static const modem30_profile_t *slot_profiles;
 static unsigned fallback;
+static const uint32_t *watch_salt;
+void usb_modem_watch(const uint32_t *salt) { watch_salt=salt; }
 void usb_modem_profiles(const modem30_profile_t *profiles, unsigned slot)
 { slot_profiles=profiles; fallback=slot; }
 bool rb27_restart_pending(void) { return false; }
@@ -389,6 +391,7 @@ static void policies30(void)
     assert(!invalid_record && accounts.sim[0].total==1024*MIB);
     config_len=stats_len=0;
 }
+#include "radio31.h"
 int main(void)
 {
     rb27_modem_init(); rb27_radio_init();
@@ -408,6 +411,7 @@ int main(void)
     tick(0,false);
     report();
     assert(PLAN(0,"dayCarry")==1024*MIB && PLAN(0,"nightCarry")==512*MIB);
+    radio31();
     cJSON_Delete(out);
     puts("Radio, LTE history, dual SIM, billing, SMS and USSD tests passed");
 }

@@ -112,6 +112,8 @@ static const usb_modem_id_t s_modem_id_list[] = {
  * because a replacement modem can expose different interfaces. */
 static atomic_bool s_has_at_port;
 #if CONFIG_ROUTER_UNIVERSAL
+#include "mbedtls/platform_util.h"
+#include "mbedtls/sha256.h"
 #include "modem27_at.h"
 #endif
 

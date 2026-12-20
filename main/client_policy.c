@@ -336,7 +336,7 @@ esp_err_t client_policy_set(const cJSON *obj)
 
 // Snapshot rules without spending tokens, bytes or active minutes. Report
 // the first blocking rule before softer limits such as speed and DNS.
-const char *rb30_restriction(const uint8_t mac[6])
+static const char *restriction(const uint8_t mac[6],const policy_time_t *preview,const char *family)
 {
     if (atomic_load(&rb28_paused)) return "paused";
     bool mobile=rb27_mobile_only();
@@ -348,9 +348,15 @@ const char *rb30_restriction(const uint8_t mac[6])
     rb29_policy_enter();
     int i=find_slot(mac,atomic_load(&slot_limit));
     policy_record_t p=i<0 ? (policy_record_t){0} : slots[i].record;
-    policy_time_t when=wall_clock;
-    const char *family=rb30_family_reason(mac,now);
+    policy_time_t when=preview ? *preview : wall_clock;
+    if (!preview) family=rb30_family_reason(mac,now);
     rb29_policy_exit();
+    // Only matching daily/monthly balances are known. A preview never
+    // modifies the live rules or estimates traffic between now and then.
+    if (preview && p.date!=when.date) {
+        p.day_bytes=0;
+        if (p.date/100!=when.date/100) p.month_bytes=0;
+    }
     if (p.rule.blocked) return "block";
     if (!policy_in_window(&p.rule,when)) return when.date?"hours":"clock";
     if (p.rule.daily && p.day_bytes>=p.rule.daily*POLICY_MIB) return "daily";
@@ -359,6 +365,16 @@ const char *rb30_restriction(const uint8_t mac[6])
     if (policy_over_quota(&p,1536)) return "dataLow";
     if (p.rule.down || p.rule.up) return "speed";
     return family ? family : "none";
+}
+
+const char *rb30_restriction(const uint8_t mac[6])
+{
+    return restriction(mac,NULL,NULL);
+}
+
+const char *rb31_preview_reason(const uint8_t mac[6],policy_time_t when,const char *family)
+{
+    return restriction(mac,&when,family);
 }
 
 static bool append_record(cJSON *list, const policy_record_t *p)

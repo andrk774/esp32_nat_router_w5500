@@ -22,7 +22,7 @@ static void power(void)
     cJSON_Delete(j);
     assert(HW_V2_SIZE == 36);
     hw_config_t h = hw_defaults();
-    assert(h.version == 4 && hw_valid(&h) && !h.sag_mv && !h.capacity_wh);
+    assert(h.version == 5 && hw_valid(&h) && !h.sag_mv && !h.capacity_wh);
     h.version = 3; // prior meter record remains readable
     h.ina = h.ina219 = 1;
     h.sag_mv = 4750;

@@ -9,7 +9,7 @@ enum {ESP_OK,ESP_FAIL,HTTP_POST,HTTP_GET};
 typedef int esp_err_t;
 typedef struct { uint32_t addr; } ip4_addr_t;
 typedef struct {
-    bool ap,header,csrf,password,light,busy,disconnected;
+    bool ap,header,csrf,password,light,busy,disconnected,walk;
     int method,clock;
     size_t content_len,chunk,received,sent;
     char result[64];
@@ -37,7 +37,7 @@ static int esp_wifi_ap_get_sta_list(wifi_sta_list_t *list){
 static int httpd_req_get_hdr_value_str(httpd_req_t *req,const char *name,char *value,size_t n){
     assert(!strcmp(name,"X-Router-Measure")&&n>1);
     if(!req->header)return ESP_FAIL;
-    strcpy(value,"1");return ESP_OK;
+    strcpy(value,req->walk?"2":"1");return ESP_OK;
 }
 static int httpd_req_recv(httpd_req_t *req,char *data,size_t n){
     if(req->disconnected)return -1;
@@ -65,6 +65,10 @@ int main(void){
     assert(local_sample(&r)==ESP_OK && r.received==65536 && !strcmp(r.result,"{\"rssi\":-63}"));
     r=base;r.method=HTTP_GET;r.content_len=0;
     assert(local_sample(&r)==ESP_OK && r.sent==131072);
+    r=base;r.content_len=0;r.walk=true;
+    assert(local_sample(&r)==ESP_OK && !r.received && !strcmp(r.result,"{\"rssi\":-63}"));
+    r.csrf=false;assert(local_sample(&r)==400);
+    r=base;r.walk=true;assert(local_sample(&r)==400);
     r=base;r.disconnected=true;assert(local_sample(&r)==ESP_FAIL);
     r=base;r.chunk=2;assert(local_sample(&r)==ESP_FAIL && r.received<65536);
     r=base;r.ap=false;assert(local_sample(&r)==400);

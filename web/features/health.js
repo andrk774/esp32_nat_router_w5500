@@ -18,6 +18,31 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     <h3>${tr('Работа системы','System health')}</h3>
     <div data-history class="stack"></div>
     <button type="button" class="btn" data-dns>${tr('Перезапустить DNS','Restart DNS relay')}</button>
+    <div data-diagnostic class="stack">
+      <h3>${tr('Ethernet и службы','Ethernet and services')}</h3>
+      <div data-watch class="stack"></div>
+      <div class="row wrapline">
+        <select data-worker aria-label="Служба / Service">
+          <option value="0">WAN</option><option value="1">WAN I/O</option>
+          <option value="2">DNS</option><option value="3">HTTPS</option>
+        </select>
+        <button class="btn soft" data-reopen>${tr('Восстановить службу','Recover service')}</button>
+      </div>
+      <small>${tr('Запрос выполнится, когда задача ответит. Настройки сохранятся.','Queued until the task responds. Settings stay unchanged.')}</small>
+      <details><summary>${tr('Перед последним перезапуском','Before last restart')}</summary>
+        <p class="small">${tr('Время от старта, свободная RAM, крупнейший блок, задержки задач и ошибки передачи. После потери питания история может исчезнуть.','Uptime, free RAM, largest block, overdue tasks and transmit errors. A power loss may clear this history.')}</p>
+        <div data-lastboot></div>
+      </details>
+      <h3>${tr('Помехи Wi-Fi за 24 часа','Wi-Fi interference over 24 hours')}</h3>
+      <small>${tr('Средняя оценка по соседним сетям, ниже лучше. Пропуски означают отсутствие сканирований.','Mean score from nearby networks. Lower is better. Gaps indicate missing scans.')}</small>
+      <div data-hour-grid></div>
+      <div data-unsteady role="status"></div>
+      <h3>${tr('Периодические проверки','Scheduled checks')}</h3>
+      <div data-services></div>
+      <small>${tr('Каждые 15 минут выбранные сайты получают HTTPS-запрос. Сравнение DNS отправляет example.com трём серверам и приостанавливается при VPN или DoH. Возможен расход мобильного трафика.','Every 15 minutes each selected site receives an HTTPS request. DNS comparison sends example.com to three resolvers and pauses with VPN or DoH. Mobile charges may apply.')}</small>
+      ${['DNS · 1.1.1.1 / 8.8.8.8 / 9.9.9.9','GitHub','Telegram','VK',tr('Сканировать Wi-Fi каждый час','Scan Wi-Fi hourly')].map((name,i)=>'<label class="row"><span>'+name+'</span><input type="checkbox" data-probe="'+(1<<i)+'"></label>').join('')}
+      <button class="btn soft" data-monitor-save>${tr('Сохранить наблюдение и перезапустить','Save monitoring and restart')}</button>
+    </div>
     <h3>${tr('Испытание стабильности','Stability test')}</h3>
     <div data-result></div>
     <label>${tr('Длительность','Duration')}<select data-duration>
@@ -56,7 +81,62 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     if(!started&&!confirm(tr('Начать новое испытание и заменить прошлый результат?','Start a new test and replace the previous result?'))) return;
     send('test',{hours:started?0:Number(get('[data-duration]').value),confirmed:true});
   };
+  const num=n=>Number(n).toLocaleString();
+  const toggles=Array.from(box.querySelectorAll('[data-probe]'));
+  get('[data-reopen]').onclick=()=>{
+    if(confirm(tr('Запросить восстановление выбранной службы?','Request recovery of the selected service?')))
+      send('reopen',{task:Number(get('[data-worker]').value),confirmed:true});
+  };
+  get('[data-monitor-save]').onclick=()=>{
+    const flags=toggles.reduce((n,t)=>t.checked?n|Number(t.dataset.probe):n,0);
+    if(confirm(tr('Перезапустить с выбранными проверками? После входа подтвердите настройки.','Restart with these checks? Confirm the settings after signing in.')))
+      send('monitor',{flags,confirmed:true});
+  };
+  function monitor(m){
+    get('[data-diagnostic]').hidden=!m;
+    if(!m)return;
+    if(!loaded)toggles.forEach(t=>t.checked=!!(m.flags&Number(t.dataset.probe)));
+    const names=['WAN','WAN I/O','DNS','HTTPS'];
+    const tasks=bits=>names.filter((_,i)=>bits&(1<<i)).join(', ')||'—';
+    const link=m.eth?Math.abs(m.eth)+' '+tr('Мбит/с','Mbit/s')+' · '+(m.eth>0?'Full duplex':'Half duplex'):tr('нет линка','link down');
+    rows(get('[data-watch]'),[
+      'W5500 · '+link,
+      tr('Передач ','Frames ')+num(m.frames)+' · '+tr('ошибок ','errors ')+num(m.failed),
+      m.watching?tr('Без отклика · ','Overdue · ')+tasks(m.stalled):tr('Наблюдение выключено','Watch disabled'),
+      ...(m.workers?[tr('Задержки / восстановления','Delays / recoveries')+' · '+names.map((name,i)=>name+' '+m.workers[i*2]+'/'+m.workers[i*2+1]).join(' · ')]:[])
+    ]);
+    const logs=(m.previous||[]).map(([sec,free,largest,mask,err])=>sec+tr(' с',' s')+' · '+size(free)+' / '+size(largest)+' · '+tasks(mask)+' · TX '+err);
+    rows(get('[data-lastboot]'),logs.length?logs:[tr('Нет записей','No records')]);
+    const history=m.channels||[],grid=get('[data-hour-grid]');
+    const max=Math.max(1,...history.flatMap(row=>row.slice(1,4)));
+    grid.replaceChildren();
+    for(const row of [[null,1,6,11],...history]){
+      const line=document.createElement('div');
+      line.className='hour31';
+      const title=row[0]===null;
+      if(!title)line.dataset.hour=row[0];
+      for(let col=0;col<4;col++){
+        const cell=document.createElement('span');
+        cell.textContent=col?(title?'CH '+row[col]:num(row[col])):title?tr('Ч. назад','H ago'):row[0];
+        if(!title && col)cell.style.background='rgba(233,139,45,'+(.04+.48*row[col]/max)+')';
+        line.append(cell);
+      }
+      grid.append(line);
+    }
+    if(!history.length)grid.textContent=tr('Запустите сканирование после синхронизации часов.','Run a scan after clock synchronization.');
+    rows(get('[data-unsteady]'),(m.unstable||[]).map(x=>tr('Обрывы за 10 мин · ','Drops in 10 min · ')+x));
+    const service=[],scores=[];
+    if(m.samples) ['1.1.1.1','8.8.8.8','9.9.9.9','GitHub','Telegram','VK'].forEach((name,i)=>{
+      if(!(m.flags&(i<3?1:2<<(i-3))))return;
+      const value=m.samples[2*i],age=m.samples[2*i+1];
+      if(i<3 && value>0 && age<1000 && age>=0)scores.push([value,name]);
+      service.push(name+' · '+(age<0?'—':(value===-3?tr('приостановлено','paused'):value<=0?tr('нет ответа','no response'):i<3?ms(value):'HTTP '+value)+' · '+time(age)));
+    });
+    if(scores.length>1)service.unshift(tr('Быстрее ответил ','Fastest response ')+scores.sort((a,b)=>a[0]-b[0])[0][1]);
+    rows(get('[data-services]'),service);
+  }
   return d=>{
+    monitor(d.monitor);
     if(!loaded) {
       for(const id of ['primary','secondary']) get('[data-ip='+id+']').value=d[id]||'';
       get('[name=failbackMinutes]').value=d.failbackMinutes||3;
@@ -136,6 +216,9 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     });
     while(links.childElementCount>d.links.length) links.lastChild.remove();
   };
-},{heapFree:139264,heapMin:88200,largest:65536,heapTrend:-211,psramFree:6210000,psramSize:8388608,appBytes:2457600,appSlot:4194304,diskFree:7813120,diskSize:8003584,nvsFree:822,nvsSize:1890,integrity:true,
+},{monitor:{watching:true,eth:100,frames:34858,failed:1,workers:[0,0,0,0,1,1,0,0],stalled:0,
+   flags:19,samples:[23,40,31,35,22,32,200,31,0,-1,0,-1],
+   channels:[[0,220,140,62],[1,178,133,70],[2,134,94,56],[3,212,118,49],[4,106,118,82],[5,63,167,37]],
+   previous:[[4310,106012,32768,0,0],[4305,108012,32920,0,0]]},heapFree:139264,heapMin:88200,largest:65536,heapTrend:-211,psramFree:6210000,psramSize:8388608,appBytes:2457600,appSlot:4194304,diskFree:7813120,diskSize:8003584,nvsFree:822,nvsSize:1890,integrity:true,
  natUsed:72,natCapacity:1024,dnsRestarts:0,boots:4,crashes:0,resets:[1,3,3,1],test:2,elapsed:86400,duration:86400,low:105300,peak:148,offline:12,
  primary:'1.1.1.1',secondary:'8.8.8.8',failbackMinutes:3,failoverMs:31760,links:[{mode:'Ethernet',ready:true,mtuReady:true,kbps:26145,upload:13400,mtu:1500,jitter:3,idle:18,load:38},{mode:'4G',ready:true,mtuReady:true,kbps:9250,upload:3900,mtu:1420,jitter:11,idle:55,load:89,cgnat:true}]});

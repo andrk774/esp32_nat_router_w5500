@@ -12,6 +12,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "esp_crc.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 #include "esp_random.h"
 extern void xchacha20poly1305_encrypt(uint8_t *,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,const uint8_t *);
 extern bool xchacha20poly1305_decrypt(uint8_t *,const uint8_t *,size_t,const uint8_t *,size_t,const uint8_t *,const uint8_t *);
@@ -262,27 +265,46 @@ static unsigned hex_digit(unsigned char c)
     return c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
 }
 
-static esp_err_t write_entry(nvs_handle_t h, const cJSON *entry)
+// The same typed conversion feeds the live writer and the in-memory trial.
+typedef struct { uint8_t *bytes; size_t length; } trial_value_t;
+static esp_err_t trial_store(trial_value_t *v,const void *p,size_t n)
 {
-    const char *key = entry_key(entry);
-    cJSON *v = cJSON_GetObjectItemCaseSensitive(entry, "val");
-    switch (cJSON_GetObjectItemCaseSensitive(entry, "type")->valueint) {
-        case NVS_TYPE_U8:  return nvs_set_u8(h, key, v->valueint);
-        case NVS_TYPE_I8:  return nvs_set_i8(h, key, v->valueint);
-        case NVS_TYPE_U16: return nvs_set_u16(h, key, v->valueint);
-        case NVS_TYPE_I16: return nvs_set_i16(h, key, v->valueint);
-        case NVS_TYPE_U32: return nvs_set_u32(h, key, (uint32_t)v->valuedouble);
-        case NVS_TYPE_I32: return nvs_set_i32(h, key, v->valueint);
-        case NVS_TYPE_U64: return nvs_set_u64(h, key, strtoull(v->valuestring, NULL, 10));
-        case NVS_TYPE_I64: return nvs_set_i64(h, key, strtoll(v->valuestring, NULL, 10));
-        case NVS_TYPE_STR: return nvs_set_str(h, key, v->valuestring);
+#ifdef ESP_PLATFORM
+    v->bytes=heap_caps_malloc(n?n:1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+#else
+    v->bytes=malloc(n?n:1);
+#endif
+    if (!v->bytes) return ESP_ERR_NO_MEM;
+    v->length=n;
+    if (n) memcpy(v->bytes,p,n);
+    return ESP_OK;
+}
+
+static esp_err_t write_entry(nvs_handle_t h,const cJSON *entry,trial_value_t *trial)
+{
+    const char *key=entry_key(entry);
+    cJSON *v=cJSON_GetObjectItemCaseSensitive(entry,"val");
+    switch (cJSON_GetObjectItemCaseSensitive(entry,"type")->valueint) {
+#define SCALAR(tag, suffix, type, expr) case NVS_TYPE_##tag: { \
+        type value=(expr); \
+        return trial ? trial_store(trial,&value,sizeof(value)) : nvs_set_##suffix(h,key,value); }
+        SCALAR(U8,u8,uint8_t,v->valueint)
+        SCALAR(I8,i8,int8_t,v->valueint)
+        SCALAR(U16,u16,uint16_t,v->valueint)
+        SCALAR(I16,i16,int16_t,v->valueint)
+        SCALAR(U32,u32,uint32_t,v->valuedouble)
+        SCALAR(I32,i32,int32_t,v->valueint)
+        SCALAR(U64,u64,uint64_t,strtoull(v->valuestring,NULL,10))
+        SCALAR(I64,i64,int64_t,strtoll(v->valuestring,NULL,10))
+#undef SCALAR
+        case NVS_TYPE_STR:
+            return trial ? trial_store(trial,v->valuestring,strlen(v->valuestring)+1) :
+                nvs_set_str(h,key,v->valuestring);
         case NVS_TYPE_BLOB: {
-            // The parsed tree is consumed only once. Decode the validated hex in place.
-            char *s = v->valuestring;
-            size_t len = strlen(s) / 2;
-            for (size_t i = 0; i < len; ++i)
-                s[i] = hex_digit(s[2 * i]) * 16 + hex_digit(s[2 * i + 1]);
-            return nvs_set_blob(h, key, s, len);
+            char *s=v->valuestring;
+            size_t len=strlen(s)/2;
+            for (size_t i=0;i<len;i++) s[i]=hex_digit(s[2*i])*16+hex_digit(s[2*i+1]);
+            return trial ? trial_store(trial,s,len) : nvs_set_blob(h,key,s,len);
         }
         default: return ESP_ERR_INVALID_ARG;
     }
@@ -297,7 +319,7 @@ static esp_err_t apply_settings(cJSON *array, bool replace)
     cJSON *entry;
     cJSON_ArrayForEach(entry, array) {
         if (err != ESP_OK) break;
-        err = write_entry(h, entry);
+        err = write_entry(h,entry,NULL);
     }
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
@@ -691,6 +713,35 @@ static cJSON *settings_source(unsigned index)
     char path[144];
     version_path(path,sizeof(path),index,marker>>32);
     return read_snapshot(path,(uint32_t)marker,false);
+}
+
+// Restore a verified snapshot into an isolated, short-lived RAM image. This
+// does not claim that physical NVS has enough contiguous pages or boot a copy.
+esp_err_t recovery_rehearse(unsigned slot,unsigned *items)
+{
+    if (!items || slot>=3) return ESP_ERR_INVALID_ARG;
+    *items=0;
+    cJSON *copy=settings_source(slot);
+    if (!copy) return ESP_FAIL;
+    unsigned n=cJSON_GetArraySize(copy);
+    trial_value_t *ram=calloc(n?n:1,sizeof(*ram));
+    esp_err_t err=ram ? ESP_OK : ESP_ERR_NO_MEM;
+    if (ram) {
+        cJSON *entry;
+        unsigned i=0;
+        cJSON_ArrayForEach(entry,copy) {
+            err=write_entry(0,entry,&ram[i++]);
+            if (err!=ESP_OK) break;
+        }
+        for (unsigned k=0;k<i;k++) if (ram[k].bytes) {
+            crypto_zero(ram[k].bytes,ram[k].length);
+            free(ram[k].bytes);
+        }
+        free(ram);
+    }
+    cJSON_Delete(copy);
+    if (err==ESP_OK) *items=n;
+    return err;
 }
 
 static int field_index(const char *key)

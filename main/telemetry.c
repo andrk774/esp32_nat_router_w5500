@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "telemetry_core.h"
 #include "rb27.h"
+#include "rb27_modem.h"
 
 #define STATS_NAMESPACE "rb_stats"
 #define CHECKPOINT_SECONDS 300
@@ -99,6 +100,11 @@ void rb_monitor_reset(void)
     if (lock) xSemaphoreGive(lock);
 }
 
+static billing_t mobile_period(const traffic_book_t *book, telemetry_clock_t now)
+{
+    return billing_period(book,now,rb28_billing_day(),rb31_cycle_days(),rb31_cycle_anchor());
+}
+
 void rb_monitor_init(void)
 {
     if (lock) return;
@@ -116,7 +122,7 @@ void rb_monitor_init(void)
         storage_error = true;
         ESP_LOGW(TAG, "Could not read statistics (%s)", esp_err_to_name(err));
     }
-    billing_t cycle=billing_cycle(&monitor.traffic,(telemetry_clock_t){0},rb28_billing_day());
+    billing_t cycle=mobile_period(&monitor.traffic,(telemetry_clock_t){0});
     rb27_traffic(cycle.first,cycle.mobile);
     const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
     err = temperature_sensor_install(&config, &sensor);
@@ -146,8 +152,8 @@ static void report_changes(outage_change_t change, int mode, int reason, unsigne
         rb_notice(message);
     }
     if (warning)
-        rb_notice(warning == 100 ? "Месячный лимит мобильного трафика исчерпан"
-                                 : "Израсходовано 80% месячного лимита мобильного трафика");
+        rb_notice(warning == 100 ? "Лимит мобильного трафика за период исчерпан"
+                                 : "Израсходовано 80% лимита мобильного трафика за период");
 }
 
 void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
@@ -172,12 +178,11 @@ void rb_monitor_tick(int mode, int reason, uint64_t rx, uint64_t tx)
     rb27_temperature(celsius,valid);
     traffic_book_t *book = &monitor.traffic;
     const unsigned previous=book->live.warning;
-    unsigned day=rb28_billing_day();
-    unsigned old_first=billing_cycle(book,(telemetry_clock_t){0},day).first;
+    unsigned old_first=mobile_period(book,(telemetry_clock_t){0}).first;
     usage_t delta=traffic_sample(&meter,mode,rx,tx);
     bool rollover = traffic_record(book, now, delta);
     archive_dirty |= rollover;
-    billing_t cycle=billing_cycle(book,now,day);
+    billing_t cycle=mobile_period(book,now);
     if (rollover) book->live.warning=cycle.first==old_first ? previous : 0;
     rb27_traffic(cycle.first,cycle.mobile);
     unsigned warning = now.date ? traffic_alert(&book->live,limit,cycle.mobile) : 0;
@@ -259,9 +264,10 @@ void rb_monitor_status(cJSON *root)
     add_usage(cJSON_AddObjectToObject(traffic, "week"), totals.week);
     add_usage(cJSON_AddObjectToObject(traffic, "month"), totals.month);
     unsigned day=rb28_billing_day();
-    billing_t cycle=billing_cycle(&snapshot.traffic,snapshot.clock,day);
+    billing_t cycle=mobile_period(&snapshot.traffic,snapshot.clock);
+    if (rb31_cycle_days()) cJSON_AddBoolToObject(traffic,"fixedCycle",true);
     cJSON_AddNumberToObject(traffic,"billingDay",day);
-    cJSON_AddNumberToObject(traffic,"cycleDays",cycle.length);
+    cJSON_AddNumberToObject(traffic,"cycleDays",rb31_cycle_days() ? rb31_cycle_days() : cycle.length);
     cJSON_AddNumberToObject(traffic,"cycleElapsed",cycle.elapsed);
     cJSON_AddNumberToObject(traffic,"cycleMobile",cycle.mobile);
     cJSON_AddNumberToObject(traffic,"mobileBytes",cycle.mobile);

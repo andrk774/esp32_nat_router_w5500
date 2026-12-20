@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
@@ -30,7 +31,10 @@ typedef struct {
     uint32_t budget; // kopecks, combined ceiling across both SIMs
     modem30_profile_t profile[2];
     uint8_t reserve[2]; // percent of each active day/night pack
+    uint32_t anchor; // YYYYMMDD in router local time
+    uint8_t days, quality, watch;
 } options_t;
+_Static_assert(offsetof(options_t,anchor)==184,"Keep the 3.0 x27_plans prefix");
 _Static_assert(offsetof(options_t,budget)==48,"Keep the 2.9 x27_plans prefix");
 typedef struct {
     uint64_t total, pending, used[PACK_COUNT], carry[PACK_COUNT];
@@ -44,7 +48,11 @@ typedef struct {
     bill_t sim[2];
     credit_t credits[6];
     uint64_t unassigned; // pending the first reliable QDSIM result
+    uint32_t anchor, days, last_auto;
+    uint32_t salt[4];
+    uint64_t card[2];
 } accounts_t;
+_Static_assert(offsetof(accounts_t,anchor)==208,"Keep the 3.0 sim29 prefix");
 _Static_assert(offsetof(accounts_t,unassigned)==200,"Keep the 2.9 sim29 prefix");
 static options_t options;
 static accounts_t accounts;
@@ -59,9 +67,20 @@ bool rb30_spend_denied(void) { return atomic_load(&spend_state)==SPEND_DENIED; }
 bool rb30_spend_blocked(void) { return atomic_load(&spend_state)!=SPEND_OPEN; }
 bool rb30_reserve_enabled(void) { return options.reserve[0] || options.reserve[1]; }
 
+static uint32_t anchor_number;
+
+unsigned rb31_cycle_days(void) { return options.days; }
+uint32_t rb31_cycle_anchor(void) { return anchor_number; }
+
+static bool valid_period(unsigned days, uint32_t anchor)
+{
+    return days ? (days==28 || days==30) && billing_anchor(anchor) : !anchor;
+}
+
 static bool valid_options(const options_t *opt)
 {
-    if (opt->version!=2 || opt->budget>MAX_RATE || opt->slot<1 || opt->slot>2 || opt->start>23 || opt->end>23 ||
+    if (opt->version!=3 || !valid_period(opt->days,opt->anchor) ||
+        opt->quality>1 || opt->watch>1 || opt->budget>MAX_RATE || opt->slot<1 || opt->slot>2 || opt->start>23 || opt->end>23 ||
         opt->rollover>1 || opt->automatic>1 || opt->phone[16]) return false;
     if (*opt->phone && (*opt->phone!='+' || opt->phone[1]=='0' || strlen(opt->phone)<9 ||
                         strspn(opt->phone+1,"0123456789")!=strlen(opt->phone)-1)) return false;
@@ -75,15 +94,20 @@ static bool valid_options(const options_t *opt)
             (profile->mode==PROFILE30_MANUAL ? !modem30_valid_apn(profile->apn) :
                                               profile->apn[0]!=0)) return false;
     }
-    return !opt->automatic || (opt->plans[0].pack[0] && opt->plans[1].pack[0]);
+    return (!opt->automatic && !opt->quality) || (opt->plans[0].pack[0] && opt->plans[1].pack[0]);
 }
 
 // Never spend a paid action based on inconsistent counters, even when
 // the blob itself can be read. Keep the damaged record for diagnosis.
 static bool valid_accounts(const accounts_t *a)
 {
-    if (a->version!=2 || a->switched>a->cycle ||
-        (a->cycle && (a->cycle<2024*12 || a->cycle>10000*12))) return false;
+    if (a->version!=3 || !valid_period(a->days,a->anchor) || a->switched>a->cycle ||
+        (a->last_auto && a->last_auto<1704067200)) return false;
+    if (a->cycle && a->days) {
+        if (a->cycle<billing_anchor(20240101)-30 || a->cycle>3652059 ||
+            a->cycle%a->days!=billing_anchor(a->anchor)%a->days) return false;
+    } else if (a->cycle && (a->cycle<2024*12 || a->cycle>10000*12)) return false;
+    if ((a->card[0] || a->card[1]) && !a->salt[0]) return false;
     if (a->last_sms>1 && a->last_sms<1704067200) return false;
     for (int i=0;i<2;i++) {
         const bill_t *b=&a->sim[i];
@@ -109,7 +133,12 @@ static bool persist(void)
     nvs_handle_t h;
     esp_err_t err=nvs_open("rb_stats",NVS_READWRITE,&h);
     if (err==ESP_OK) {
-        err=nvs_set_blob(h,ACCOUNT_KEY,&accounts,sizeof(accounts));
+        // Keep the prior record readable through a firmware rollback
+        // when no extended state is in use. The radio mutex is held.
+        bool legacy=!accounts.days && !accounts.last_auto && !accounts.salt[0];
+        if (legacy) accounts.version=2;
+        err=nvs_set_blob(h,ACCOUNT_KEY,&accounts,legacy ? offsetof(accounts_t,anchor) : sizeof(accounts));
+        accounts.version=3;
         if (err==ESP_OK) err=nvs_commit(h);
         nvs_close(h);
     }
@@ -133,13 +162,25 @@ void rb29_radio_reset(void)
     xSemaphoreGive(radio_lock);
 }
 
-static uint32_t period_for(telemetry_clock_t now)
+static uint32_t period_id(telemetry_clock_t now, unsigned fixed, uint32_t anchor)
 {
     if (!now.date) return 0;
+    if (fixed) return billing_window(now,1,fixed,anchor).first;
     unsigned year=now.date/10000, month=now.date/100%100;
     unsigned bill=rb28_billing_day(), days=month_length(year,month);
     if (bill>days) bill=days;
     return year*12+month-(now.date%100<bill);
+}
+
+static uint32_t period_for(telemetry_clock_t now)
+{
+    return period_id(now,options.days,anchor_number);
+}
+
+static bool synced(telemetry_clock_t now)
+{
+    return accounts.cycle && accounts.days==options.days && accounts.anchor==options.anchor &&
+           accounts.cycle==period_for(now);
 }
 
 static int pack_at(telemetry_clock_t now)
@@ -171,7 +212,19 @@ static void account(telemetry_clock_t now, unsigned sim, uint64_t bytes)
         dirty=true;
     }
     uint32_t cycle=period_for(now);
-    if (!cycle || cycle<accounts.cycle) return; // unsynced clock or rollback
+    if (!cycle || config_error) return;
+    if (accounts.days!=options.days || accounts.anchor!=options.anchor) {
+        // Preserve charges, carry and switch reservations across calendar
+        // changes until the next real renewal.
+        if (period_id(now,accounts.days,billing_anchor(accounts.anchor))<accounts.cycle) return;
+        if (accounts.switched && accounts.switched==accounts.cycle) accounts.switched=cycle;
+        else accounts.switched=0;
+        accounts.cycle=cycle;
+        accounts.days=options.days;
+        accounts.anchor=options.anchor;
+        dirty=true;
+    }
+    if (cycle<accounts.cycle) return; // clock rollback
     if (cycle!=accounts.cycle) {
         for (int i=0;i<2;i++) {
             bill_t *row=&accounts.sim[i];
@@ -179,7 +232,8 @@ static void account(telemetry_clock_t now, unsigned sim, uint64_t bytes)
                 // Consume the previous carry first. Carry at most one new
                 // package into an adjacent period, never compound packages.
                 uint64_t cap=allowance(i,j), left=remains(i,j);
-                row->carry[j]=options.rollover && cycle==accounts.cycle+1 ? (cap<left ? cap : left) : 0;
+                bool adjacent=cycle==accounts.cycle+(options.days ? options.days : 1);
+                row->carry[j]=options.rollover && adjacent ? (cap<left ? cap : left) : 0;
                 row->used[j]=0;
             }
             row->credits=0;
@@ -369,7 +423,7 @@ static unsigned pick_band(const modem27_radio_t *r)
     return choices>=2 && best ? best->band : 0;
 }
 
-enum { JOB_NONE, JOB_SELECT, JOB_EXHAUSTED, JOB_PICK, JOB_ALERT };
+enum { JOB_NONE, JOB_SELECT, JOB_EXHAUSTED, JOB_PICK, JOB_ALERT, JOB_QUALITY };
 static struct {
     unsigned kind, session, from, target;
     int64_t offline_at;
@@ -397,13 +451,13 @@ static bool over_budget(void)
 static void apply_limits(telemetry_clock_t now, bool pending, bool assigned)
 {
     if (now.date) had_clock=true;
-    bool synced=accounts.cycle && accounts.cycle==period_for(now);
-    bool uncertain=!synced || invalid_record || write_error || pending;
+    bool current=synced(now);
+    bool uncertain=!current || invalid_record || write_error || pending;
     int state=SPEND_OPEN;
     // Only bootstrap before the first clock/slot confirmation. A stored
     // cutoff, failed storage or clock rollback must also stop WAN probes.
     if (config_error || (options.budget &&
-        (invalid_record || write_error || (had_clock && !synced) || over_budget())))
+        (invalid_record || write_error || (had_clock && !current) || over_budget())))
         state=SPEND_DENIED;
     else if (options.budget && uncertain) state=SPEND_WAITING;
     unsigned i=current_slot-1;
@@ -427,9 +481,139 @@ static bool permitted(void)
         !rb27_restart_pending() && !rb28_mutation_paused();
 }
 
+static struct {
+    uint64_t card;
+    unsigned session, slot, token;
+} review;
+
+static bool identified(const modem27_radio_t *r)
+{
+    return r->sample && !r->slot_pending && r->sim==SIM_READY && r->card &&
+        r->session==accounting_session && current_slot==(r->slot ? r->slot : options.slot);
+}
+
+static bool trusted(const modem27_radio_t *r)
+{
+    return !options.watch || (identified(r) && accounts.card[current_slot-1]==r->card);
+}
+
+static bool pending_review(const modem27_radio_t *r)
+{
+    return review.token && review.slot==current_slot && review.session==r->session &&
+           review.card==r->card && identified(r);
+}
+
+static void observe_card(const modem27_radio_t *r)
+{
+    if (!options.watch || !r || !identified(r) || invalid_record || !permitted()) {
+        review.token=0;
+        return;
+    }
+    unsigned i=current_slot-1;
+    if (!accounts.card[i]) {
+        accounts.card[i]=r->card;
+        dirty=true;
+        persist();
+    }
+    if (trusted(r)) review.token=0;
+    else if (!pending_review(r)) {
+        review.session=r->session;
+        review.slot=current_slot;
+        review.card=r->card;
+        review.token=(esp_random()&0x7fffffff)|1;
+    }
+}
+
+// Called while the private modem reply is being collected. The modem
+// queue must never wait on a radio operation that is trying to submit.
+bool rb31_radio_remaining(const modem27_radio_t *r, int64_t requested,
+                          unsigned *slot, bool *night, uint64_t *bytes)
+{
+    if (!radio_lock || xSemaphoreTake(radio_lock,0)!=pdTRUE) return false;
+    telemetry_clock_t now=telemetry_clock(time(NULL)), before=telemetry_clock(requested);
+    int pack=pack_at(now);
+    unsigned i=current_slot-1;
+    bool ok=trusted(r) && !invalid_record && !write_error && !config_error &&
+        !accounts.unassigned && !accounts.sim[i].pending && !r->slot_pending &&
+        r->sample && r->sim==SIM_READY && r->session==accounting_session &&
+        current_slot==(r->slot ? r->slot : options.slot) &&
+        synced(now) && synced(before) && pack_at(before)==pack &&
+        requested<=now.epoch && now.epoch-requested<=90 && allowance(i,pack);
+    if (ok) {
+        *slot=current_slot;
+        *night=pack==NIGHT_PACK;
+        *bytes=remains(i,pack);
+    }
+    xSemaphoreGive(radio_lock);
+    return ok;
+}
+
+enum { PROBES=3, SWITCH_DELAY=1800, QUALITY_LIFETIME=6*3600 };
+typedef struct {
+    int64_t at;
+    unsigned session, sample, count;
+    struct { int16_t rsrp; bool ok; } probes[PROBES];
+} sim_quality_t;
+static sim_quality_t signals[2];
+static int64_t hold_until;
+
+static void record_signal(const modem27_radio_t *r, const char *reason, int64_t sec)
+{
+    if (!options.quality || !r->slot || r->slot>2 || !r->sample) return;
+    sim_quality_t *q=&signals[r->slot-1];
+    if (q->session==r->session && q->sample==r->sample) return;
+    bool ok=!strcmp(reason,"ok");
+    if (r->sim!=SIM_READY || r->slot_pending || r->registration!=1 || !usb_modem_home() || !trusted(r) ||
+        r->rsrp< -145 || r->rsrp> -40 || (!ok && strcmp(reason,"upstream") &&
+        strcmp(reason,"weak") && strcmp(reason,"dns"))) {
+        q->count=0;
+        return;
+    }
+    if (q->session!=r->session || sec-q->at>120) q->count=0;
+    if (q->count && sec-q->at<30) return;
+    q->at=sec;
+    q->session=r->session;
+    q->sample=r->sample;
+    memmove(q->probes+1,q->probes,(PROBES-1)*sizeof(*q->probes));
+    q->probes[0].ok=ok;
+    q->probes[0].rsrp=r->rsrp;
+    if (q->count<PROBES) ++q->count;
+}
+
+static bool cooled(telemetry_clock_t now)
+{
+    return !options.quality || (now.epoch<=UINT32_MAX && esp_timer_get_time()/1000000>=hold_until &&
+        (!accounts.last_auto || now.epoch>=(int64_t)accounts.last_auto+SWITCH_DELAY));
+}
+
+static bool better_sim(const modem27_radio_t *r, telemetry_clock_t now)
+{
+    if (!options.quality || !r->slot || r->slot>2 || r->slot_pending || !trusted(r) ||
+        r->sim!=SIM_READY || r->registration!=1 || !usb_modem_home() || rb27_mobile_blocked() ||
+        !synced(now) || atomic_load(&rb30_reserving) || !cooled(now) || invalid_record || write_error ||
+        accounts.unassigned || accounting_session!=r->session || current_slot!=r->slot) return false;
+    int i=r->slot-1, pack=pack_at(now);
+    if (!allowance(i,pack) || !remains(i,pack) || !allowance(!i,pack) ||
+        remains(!i,pack)*100<=allowance(!i,pack)*options.reserve[!i]) return false;
+    const sim_quality_t *current=&signals[i], *other=&signals[!i];
+    int64_t sec=esp_timer_get_time()/1000000;
+    if (current->count<PROBES || other->count<PROBES || current->session!=r->session ||
+        current->sample!=r->sample || sec-current->at>90 || sec-other->at>QUALITY_LIFETIME) return false;
+    int strongest=-145, weakest=-40;
+    bool failed=true;
+    for (int n=0;n<PROBES;n++) {
+        if (!other->probes[n].ok || other->probes[n].rsrp< -105) return false;
+        if (current->probes[n].ok) failed=false;
+        if (current->probes[n].rsrp>strongest) strongest=current->probes[n].rsrp;
+        if (other->probes[n].rsrp<weakest) weakest=other->probes[n].rsrp;
+    }
+    return (failed && strcmp(rb29_modem_diagnosis(r),"ok")) ||
+           (strongest<=-115 && weakest-strongest>=12);
+}
+
 static bool sms_due(const modem27_radio_t *radio, telemetry_clock_t now)
 {
-    return !task.alerted && task.offline_at && *options.phone &&
+    return trusted(radio) && !task.alerted && task.offline_at && *options.phone &&
         esp_timer_get_time()/1000000-task.offline_at>=180 &&
         radio->sim==SIM_READY && radio->registration==1 && usb_modem_home() &&
         (!accounts.last_sms || (now.epoch && accounts.last_sms!=1 &&
@@ -439,7 +623,8 @@ static bool sms_due(const modem27_radio_t *radio, telemetry_clock_t now)
 static bool exhausted(const modem27_radio_t *radio, telemetry_clock_t now)
 {
     if (!options.automatic || !radio->slot || radio->slot>2 || !now.date ||
-        accounts.cycle!=period_for(now) || accounts.switched>=accounts.cycle ||
+        radio->slot_pending || !trusted(radio) || !cooled(now) ||
+        !synced(now) || accounts.switched>=accounts.cycle ||
         radio->registration!=1 || !usb_modem_home() || rb27_mobile_blocked()) return false;
     int sim=radio->slot-1, pack=pack_at(now);
     return allowance(sim,pack) && !remains(sim,pack) &&
@@ -462,13 +647,20 @@ static void radio_operation(void)
             dirty=true;
             allowed=persist();
         }
-    } else if (allowed && task.kind==JOB_EXHAUSTED) {
-        allowed=r.slot==task.from && exhausted(&r,now);
+    } else if (allowed && (task.kind==JOB_EXHAUSTED || task.kind==JOB_QUALITY)) {
+        allowed=!write_error && !invalid_record && r.slot==task.from &&
+            (task.kind==JOB_EXHAUSTED ? exhausted(&r,now) : better_sim(&r,now));
         if (allowed) {
-            accounts.switched=accounts.cycle;
+            if (task.kind==JOB_EXHAUSTED) accounts.switched=accounts.cycle;
+            if (options.quality) {
+                accounts.last_auto=now.epoch;
+                hold_until=esp_timer_get_time()/1000000+SWITCH_DELAY;
+            }
             dirty=true;
             allowed=persist();
         }
+    } else if (allowed && task.kind==JOB_SELECT && options.quality) {
+        hold_until=esp_timer_get_time()/1000000+SWITCH_DELAY;
     } else if (allowed && task.kind==JOB_PICK) {
         allowed=task.target==pick_band(&r);
     }
@@ -544,6 +736,8 @@ void rb29_radio_tick(uint64_t mobile_bytes, bool offline)
         xSemaphoreGive(radio_lock);
         return;
     }
+    observe_card(present ? &r : NULL);
+    if (present) record_signal(&r,reason,sec);
     track_link(reason,sec,now.epoch);
     if (present) sample_radio(&r,now,sec,!strcmp(reason,"ok"));
     if (!offline) {
@@ -552,6 +746,7 @@ void rb29_radio_tick(uint64_t mobile_bytes, bool offline)
     } else if (!task.offline_at) task.offline_at=sec;
     if (present && !task.busy && !invalid_record && !write_error && permitted()) {
         if (exhausted(&r,now)) schedule(JOB_EXHAUSTED,&r,3-r.slot);
+        else if (better_sim(&r,now)) schedule(JOB_QUALITY,&r,3-r.slot);
         else if (sms_due(&r,now)) schedule(JOB_ALERT,&r,0);
     }
     xSemaphoreGive(radio_lock);
@@ -562,30 +757,35 @@ void rb27_radio_init(void)
     static StaticSemaphore_t storage;
     options_t saved={0};
     bool loaded=rb27_load_record(PLANS_KEY,&saved,sizeof(saved));
-    if (!loaded && rb27_load_record(PLANS_KEY,&saved,offsetof(options_t,budget)) &&
-        saved.version==1) {
-        // Do not rewrite settings during migration or start a recovery trial.
-        saved.version=2;
-        loaded=true;
+    if (!loaded) {
+        // Upgrade only known size/version pairs. Preserve the settings trial.
+        if (rb27_load_record(PLANS_KEY,&saved,offsetof(options_t,anchor))) loaded=saved.version==2;
+        else if (rb27_load_record(PLANS_KEY,&saved,offsetof(options_t,budget))) loaded=saved.version==1;
+        if (loaded) saved.version=3;
     }
     config_error=loaded ? !valid_options(&saved) : !rb28_record_absent(PLANS_KEY);
-    options=loaded && !config_error ? saved : (options_t){.version=2,.slot=1,.start=23,.end=7};
+    options=loaded && !config_error ? saved : (options_t){.version=3,.slot=1,.start=23,.end=7};
+    anchor_number=billing_anchor(options.anchor);
     rb30_slot_apn=options.profile[0].mode || options.profile[1].mode;
     usb_modem_profiles(options.profile,options.slot);
     current_slot=options.slot;
     accounting_session=0;
     had_clock=false;
     memset(&observations,0,sizeof(observations));
+    memset(&review,0,sizeof(review));
+    memset(signals,0,sizeof(signals));
+    hold_until=0;
     memset(&task,0,sizeof(task));
     resetting=write_error=dirty=invalid_record=false;
-    accounts=(accounts_t){.version=2};
+    accounts=(accounts_t){.version=3};
     nvs_handle_t h;
     esp_err_t err=nvs_open("rb_stats",NVS_READONLY,&h);
     if (err==ESP_OK) {
         size_t size=sizeof(accounts);
         err=nvs_get_blob(h,ACCOUNT_KEY,&accounts,&size);
         if (err==ESP_OK) {
-            if (size==offsetof(accounts_t,unassigned) && accounts.version==1) accounts.version=2;
+            if ((size==offsetof(accounts_t,unassigned) && accounts.version==1) ||
+                (size==offsetof(accounts_t,anchor) && accounts.version==2)) accounts.version=3;
             else if (size!=sizeof(accounts)) err=ESP_FAIL;
             if (!valid_accounts(&accounts)) err=ESP_FAIL;
         }
@@ -593,8 +793,14 @@ void rb27_radio_init(void)
     }
     if (err!=ESP_OK && err!=ESP_ERR_NVS_NOT_FOUND) {
         invalid_record=true;
-        accounts=(accounts_t){.version=2};
+        accounts=(accounts_t){.version=3};
     }
+    bool watch=options.watch && !invalid_record && !rb27_mini() && !rb27_safe_mode();
+    if (watch && !accounts.salt[0]) {
+        for (int i=0;i<4;i++) accounts.salt[i]=esp_random();
+        accounts.salt[0]|=1;
+    }
+    usb_modem_watch(watch ? accounts.salt : NULL);
     apply_limits((telemetry_clock_t){0},false,false); // keep clients blocked until the first valid clock
     radio_lock=xSemaphoreCreateMutexStatic(&storage);
 }
@@ -616,6 +822,12 @@ void rb27_radio_status(cJSON *out)
     cJSON_AddBoolToObject(out,"success",task.ok);
     if (present) {
         cJSON_AddNumberToObject(out,"session",r.session);
+        if (options.watch) cJSON_AddBoolToObject(out,"cardRead",identified(&r));
+        if (pending_review(&r)) {
+            cJSON_AddNumberToObject(out,"review",review.token);
+            if (accounts.card[2-current_slot]==r.card)
+                cJSON_AddNumberToObject(out,"matchSlot",3-current_slot);
+        }
         cJSON_AddNumberToObject(out,"pick",pick_band(&r));
         if (r.band) cJSON_AddNumberToObject(out,"band",r.band);
         if (r.temperature_valid) cJSON_AddNumberToObject(out,"temperature",r.temperature);
@@ -701,7 +913,16 @@ static void billing_report(cJSON *out)
     cJSON_AddBoolToObject(out,"rollover",options.rollover);
     cJSON_AddBoolToObject(out,"autoSim",options.automatic);
     cJSON_AddBoolToObject(out,"alerts",*options.phone!=0);
-    cJSON_AddBoolToObject(out,"synced",accounts.cycle && accounts.cycle==period_for(telemetry_clock(time(NULL))));
+    cJSON_AddBoolToObject(out,"qualitySim",options.quality);
+    cJSON_AddBoolToObject(out,"simWatch",options.watch);
+    cJSON_AddNumberToObject(out,"cycleDays",options.days);
+    cJSON_AddNumberToObject(out,"anchor",options.anchor);
+    telemetry_clock_t now=telemetry_clock(time(NULL));
+    bool ready=synced(now) && !config_error && !invalid_record && !write_error;
+    cJSON_AddBoolToObject(out,"synced",ready);
+    billing_t window=billing_window(now,rb28_billing_day(),options.days,anchor_number);
+    unsigned left=ready ? window.length+1-window.elapsed : 0;
+    if (left) cJSON_AddNumberToObject(out,"daysLeft",left);
     cJSON *list=cJSON_AddArrayToObject(out,"plans");
     for (int i=0;i<2;i++) {
         const plan_t *p=&options.plans[i];
@@ -711,6 +932,10 @@ static void billing_report(cJSON *out)
         cJSON_AddNumberToObject(obj,"day",p->pack[0]);
         cJSON_AddNumberToObject(obj,"night",p->pack[1]);
         cJSON_AddNumberToObject(obj,"rate",p->rate);
+        if (options.quality) {
+            int64_t age=esp_timer_get_time()/1000000-signals[i].at;
+            cJSON_AddNumberToObject(obj,"qualitySamples",age>QUALITY_LIFETIME ? 0 : signals[i].count);
+        }
         cJSON_AddNumberToObject(obj,"reserve",options.reserve[i]);
         cJSON_AddNumberToObject(obj,"apnMode",options.profile[i].mode);
         cJSON_AddNumberToObject(obj,"total",b->total);
@@ -718,6 +943,12 @@ static void billing_report(cJSON *out)
         cJSON_AddNumberToObject(obj,"nightUsed",b->used[1]);
         cJSON_AddNumberToObject(obj,"dayCarry",options.rollover ? b->carry[0] : 0);
         cJSON_AddNumberToObject(obj,"nightCarry",options.rollover ? b->carry[1] : 0);
+        if (left && !accounts.unassigned && !b->pending) {
+            if (allowance(i,DAY_PACK))
+                cJSON_AddNumberToObject(obj,"dayDaily",remains(i,DAY_PACK)/left);
+            if (allowance(i,NIGHT_PACK) && options.start!=options.end)
+                cJSON_AddNumberToObject(obj,"nightDaily",remains(i,NIGHT_PACK)/left);
+        }
         cJSON_AddNumberToObject(obj,"credit",b->credits);
         double cost=(double)p->rate*((double)b->used[0]+b->used[1])/1073741824.0;
         cJSON_AddNumberToObject(obj,"cost",cost);
@@ -752,8 +983,21 @@ static esp_err_t save_options(const cJSON *in)
         !cJSON_IsBool(roll) || !cJSON_IsBool(automatic) || !cJSON_IsBool(alerts) ||
         !cJSON_IsArray(plans) || cJSON_GetArraySize(plans)!=2 ||
         slot<1 || slot>2 || start<0 || end<0 || start>23 || end>23) return ESP_ERR_INVALID_ARG;
-    options_t opt={.version=2,.slot=slot,.start=start,.end=end,
+    options_t opt={.version=3,.slot=slot,.start=start,.end=end,
         .rollover=cJSON_IsTrue(roll),.automatic=cJSON_IsTrue(automatic)};
+    const cJSON *quality=cJSON_GetObjectItemCaseSensitive(in,"qualitySim");
+    const cJSON *watch=cJSON_GetObjectItemCaseSensitive(in,"simWatch");
+    if ((quality && !cJSON_IsBool(quality)) || (watch && !cJSON_IsBool(watch))) return ESP_ERR_INVALID_ARG;
+    opt.quality=quality ? cJSON_IsTrue(quality) : options.quality;
+    opt.watch=watch ? cJSON_IsTrue(watch) : options.watch;
+    opt.days=options.days;
+    opt.anchor=options.anchor;
+    if (cJSON_GetObjectItemCaseSensitive(in,"cycleDays") || cJSON_GetObjectItemCaseSensitive(in,"anchor")) {
+        int days=whole(in,"cycleDays"), anchor=whole(in,"anchor");
+        if (days<0 || anchor<0 || !valid_period(days,anchor)) return ESP_ERR_INVALID_ARG;
+        opt.days=days;
+        opt.anchor=anchor;
+    }
     // Keep 3.0 limits if an older client posts just the original fields.
     opt.budget=cJSON_GetObjectItemCaseSensitive(in,"budget") ?
         (uint32_t)whole(in,"budget") : options.budget;
@@ -787,6 +1031,10 @@ static esp_err_t save_options(const cJSON *in)
         strcpy(opt.profile[i].apn,value);
     }
     if (!valid_options(&opt)) return ESP_ERR_INVALID_ARG;
+    if (!opt.days && !opt.quality && !opt.watch) {
+        opt.version=2;
+        return rb27_save_record(PLANS_KEY,&opt,offsetof(options_t,anchor));
+    }
     return rb27_save_record(PLANS_KEY,&opt,sizeof(opt));
 }
 
@@ -795,7 +1043,7 @@ static esp_err_t add_credit(const cJSON *in)
     int slot=whole(in,"slot"), amount=whole(in,"kopecks");
     if (slot<1 || slot>2 || amount<=0 || amount>MAX_RATE) return ESP_ERR_INVALID_ARG;
     telemetry_clock_t now=telemetry_clock(time(NULL));
-    if (invalid_record || !now.date || period_for(now)!=accounts.cycle ||
+    if (invalid_record || !synced(now) ||
         accounts.sim[slot-1].credits>UINT32_MAX-amount) return ESP_ERR_INVALID_STATE;
     accounts_t before=accounts;
     accounts.sim[slot-1].credits+=amount;
@@ -825,7 +1073,20 @@ esp_err_t rb27_radio_action(const char *op, const cJSON *in, cJSON *out)
         int session=whole(in,"session");
         if (!usb_modem_radio(&r) || session<=0 || (unsigned)session!=r.session)
             err=ESP_ERR_INVALID_STATE;
-        else if (!strcmp(op,"select")) {
+        else if (!strcmp(op,"review")) {
+            err=ESP_ERR_INVALID_STATE;
+            if (permitted() && !task.busy && !write_error && !invalid_record && pending_review(&r) &&
+                whole(in,"slot")==(int)review.slot && whole(in,"review")==(int)review.token) {
+                uint64_t *tag=&accounts.card[current_slot-1], before=*tag;
+                *tag=review.card;
+                dirty=true;
+                if (persist()) {
+                    review.token=0;
+                    signals[current_slot-1].count=0;
+                    err=ESP_OK;
+                } else *tag=before;
+            }
+        } else if (!strcmp(op,"select")) {
             int slot=whole(in,"slot");
             if (r.slot && slot==3-r.slot) err=schedule(JOB_SELECT,&r,slot);
         } else if (!strcmp(op,"pick")) {

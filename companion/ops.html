@@ -23,6 +23,19 @@
 <div class="row"><input type="month" aria-label="Месяц" id="month"><button id="year">365 дней</button><button id="pdf">PDF за месяц</button></div>
 <div id="totals"></div><div id="plot" role="img" aria-label="Простои за период"></div>
 <small>Столбцы показывают долю простоя. Пропуски опроса исключаются из расчёта. Для сравнения смените период или роутер.</small></article>
+<form id="workForm" hidden autocomplete="off">
+  <div class="row"><h2>Плановые работы провайдера</h2><small id="workZone"></small></div>
+  <small>Укажите будущий интервал до 31 дня. Это время исключается из доступности и простоя выбранного канала. Оповещения и учёт трафика продолжат работать.</small>
+  <div class="workFields">
+    <label>Начало<input id="workStart" type="datetime-local" required></label>
+    <label>Конец<input id="workEnd" type="datetime-local" required></label>
+    <label>Канал<select id="workLink"><option value="all">Все каналы</option><option value="eth">Ethernet</option><option value="wifi">Wi-Fi</option><option value="ppp">PPP</option><option value="rndis">RNDIS</option><option value="ecm">ECM</option></select></label>
+    <label>Заметка<input id="workNote" maxlength="100" placeholder="Без личных данных"></label>
+    <button id="workAdd">Добавить</button>
+  </div>
+  <output id="workStatus"></output>
+  <div id="workList"></div>
+</form>
 <section id="tables"></section>
 <article id="fleet" hidden><h2>Поэтапное обновление</h2><p>Устройства обновятся по одному в указанном порядке. Нужны разрешение на роутере, закреплённый ключ и подписанный выпуск.</p>
 <div id="targets"></div><div class="row"><input id="tag" placeholder="v2.9.1" aria-label="Тег выпуска" maxlength="29"><button id="deploy">Запустить</button><button id="stop">Остановить</button></div>

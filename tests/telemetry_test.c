@@ -112,6 +112,24 @@ static void calendar(void)
     assert(next.epoch - dst.epoch == 23 * 3600 && next.number == dst.number + 1);
 }
 
+static void fixed_periods(void)
+{
+    traffic_book_t book={0};
+    telemetry_clock_t anchor=local_date(2024,2,29,12,0);
+    assert(billing_anchor(20240229)==anchor.number && !billing_anchor(20230229));
+    assert(!billing_anchor(20240015) && !billing_anchor(20241320));
+    traffic_record(&book,anchor,(usage_t){.mobile=125});
+    telemetry_clock_t end=local_date(2024,3,27,23,59); // spans a 23-hour day
+    traffic_record(&book,end,(usage_t){.mobile=5});
+    billing_t cycle=billing_period(&book,end,31,28,anchor.number);
+    assert(cycle.elapsed==28 && cycle.first==anchor.number && cycle.mobile==130);
+    assert(!billing_period(&book,local_date(2024,3,28,0,0),31,28,anchor.number).mobile);
+    assert(billing_period(&book,local_date(2024,3,28,0,0),31,30,anchor.number).mobile==130);
+    assert(billing_period(&book,local_date(2024,2,28,0,0),1,30,anchor.number).elapsed==30);
+    traffic_record(&book,(telemetry_clock_t){0},(usage_t){.mobile=4});
+    assert(billing_period(&book,(telemetry_clock_t){0},1,28,anchor.number).mobile==134);
+}
+
 static void alerts_and_restart(void)
 {
     traffic_book_t book = {0};
@@ -177,6 +195,7 @@ int main(void)
     tzset();
     traffic_samples();
     calendar();
+    fixed_periods();
     alerts_and_restart();
     outages();
     puts("Telemetry tests passed");

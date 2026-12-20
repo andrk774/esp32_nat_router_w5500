@@ -3,6 +3,7 @@
 !companion/service.py
 !companion/router.py
 !companion/chats.py
+!companion/incidents.py
 !companion/iot.py
 !companion/iot_net.py
 !companion/ops.py

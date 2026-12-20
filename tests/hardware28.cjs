@@ -80,6 +80,28 @@ async function check(browser, width, english) {
     assert.equal(save.colors[0], 0x020304);
     assert.ok(save.bme && save.relays && save.ups && !save.buttons);
     assert.ok(!Object.hasOwn(save,'pulse'));
+    assert.ok(save.tfCheck && save.aging && save.batteryId===1 && !save.tach && save.ppr===2);
+    assert.match(await page.textContent('[data-state=tfCheck]'),/MiB|МиБ/);
+    assert.match(await page.textContent('[data-state=aging]'),/28.50/);
+    await page.check('[name=tach]');
+    await page.click('.primary');
+    assert.equal(await page.evaluate(()=>sent.length),3); // case contact
+    await page.evaluate(()=>refreshHardware({...sample,pinUse:{...sample.pinUse,contact:false},
+        tach:true,tachReady:true,fanRpm:0,fanStall:true,sdHealth:'mirror'}));
+    assert.match(await page.textContent('[data-state=tach]'),/⚠/);
+    assert.match(await page.textContent('[data-state=tfCheck]'),/FAT/);
+    await page.fill('[name=ppr]','4');
+    await page.click('.primary');
+    assert.ok(await page.evaluate(()=>sent[3].ppr===4 && sent[3].tach));
+    await page.uncheck('[name=tf]');
+    await page.click('.primary');
+    assert.equal(await page.evaluate(()=>sent.length),4);
+    await page.check('[name=tf]');
+    await page.fill('[name=capacityWh]','0');
+    await page.click('.primary');
+    assert.equal(await page.evaluate(()=>sent.length),4);
+    await page.evaluate(()=>refreshHardware({...sample,tach:true,tachReady:true,fanRpm:1350}));
+    assert.match(await page.textContent('[data-state=tach]'),/1350/);
     assert.deepEqual(errors, []);
     await page.close();
 }

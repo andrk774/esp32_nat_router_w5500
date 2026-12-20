@@ -1,0 +1,29 @@
+# Offline example. Copy only the tables you use. See docs/31/linux.md first.
+[lan]
+port = "eth1"
+address = "192.168.75.1/24"
+dns = ["1.1.1.1", "9.9.9.9"]
+
+[[wan]]
+name = "fiber"
+port = "eth0"
+mode = "dhcp"
+
+# Set node = 2 on the standby. Requires Kea, mutual TLS and a coordinated cutover.
+[ha]
+node = 1
+vrid = 51
+sync_leases = true
+
+# Use the host management interface, outside RouterBox OS.
+[snmp]
+address = "10.90.0.5"
+user = "north1"
+
+[syslog]
+collector = "logs.example.org"
+port = 6514
+
+[zabbix]
+server = "zabbix.example.org"
+host = "north1"

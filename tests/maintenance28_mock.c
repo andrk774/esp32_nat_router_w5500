@@ -109,6 +109,7 @@ int rb27_save_record(const char *key,const void *data,size_t n) {return ESP_FAIL
 bool recovery_has_ota_backup(void) {return false;}
 int recovery_migrate_ota(void) {abort();}
 bool recovery_has_version(unsigned i) {return false;}
+int recovery_rehearse(unsigned i,unsigned *items) { return ESP_FAIL; }
 int recovery_version(unsigned i,bool load) {return ESP_FAIL;}
 void rb27_request_reboot(void) {abort();}
 void rb27_record_notice(const char *msg) {assert(msg && *msg);}

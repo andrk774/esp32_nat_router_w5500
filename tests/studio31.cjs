@@ -1,0 +1,103 @@
+'use strict';
+const {chromium}=require('playwright');
+const {fixture}=require('./dashboard.cjs');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('components/http_server/pages/router.html');
+const modules=['health','maintenance'].map(name=>fs.readFileSync('web/features/'+name+'.js','utf8')).join('\n');
+async function run(browser,width){
+  const p=await browser.newPage({viewport:{width,height:850},locale:width>900?'en-US':'ru-RU'});
+  p.setDefaultTimeout(4200);
+  const posts=[],errors=[],extra={};
+  let signal=-55,measurements=0;
+  const s=fixture();
+  vm.runInNewContext(modules,{RB:{add:(k,ru,en,f,sample)=>extra[k]=sample}});
+  p.on('dialog',d=>d.accept());
+  p.on('pageerror',e=>errors.push(e.message));
+  await p.route('**/*',r=>{
+    const q=r.request();
+    if(new URL(q.url()).hostname==='router.test')switch(new URL(q.url()).pathname){
+      case '/router':return r.fulfill({contentType:'text/html',body:source});
+      case '/router-tools.js':return r.fulfill({contentType:'application/javascript',body:modules});
+      case '/router/status':return r.fulfill({json:s});
+      case '/router.webmanifest':return r.fulfill({json:{}});
+      case '/router/extra':
+        if(q.method()==='GET')return r.fulfill({json:extra});
+        posts.push(q.postDataJSON());
+        return r.fulfill({json:{ok:true,restored:17}});
+      case '/router/sample':
+        assert.equal(q.headers()['x-router-measure'],'2');
+        assert.equal(q.method(),'POST');assert(!q.postDataBuffer());
+        measurements++;
+        return r.fulfill({json:{rssi:signal}});
+    }
+    errors.push(q.url());return r.abort();
+  });
+  const fits=async()=>{assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))};
+  await p.goto('http://router.test/router');
+  await p.click('#widgets summary');
+  await p.selectOption('[data-size="networkView"]','wide');
+  await p.check('#railMode');
+  await p.fill('#deskName','Studio');
+  await p.click('#saveDesk');
+  await p.selectOption('[data-size="networkView"]','normal');
+  await p.uncheck('#railMode');
+  await p.click('#loadDesk');
+  assert.equal(await p.getAttribute('#networkView','data-width'),'wide');
+  assert(await p.isChecked('#railMode'));
+  await fits();
+  const [download]=await Promise.all([p.waitForEvent('download'),p.click('#exportDesk')]);
+  const data=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+  assert.equal(data.version,1);
+  assert(!JSON.stringify(data).includes('ssid'));
+  await p.uncheck('#railMode');
+  const upload=value=>p.setInputFiles('#importDesk',{name:'view.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});
+  await upload({...data,order:['bad']});
+  await p.waitForSelector('#deskNote.error');
+  assert(!await p.isChecked('#railMode'));
+  await upload(data);
+  await p.waitForSelector('#deskNote:not(.error)');
+  assert(await p.isChecked('#railMode'));
+  await p.reload();
+  await p.waitForSelector('#networkView[data-width="wide"]');
+  await p.click('[data-lens=coverage]');
+  await p.setInputFiles('#planPhoto','components/http_server/pwa/icon-192.png');
+  await p.waitForSelector('#gridWifi.withPlan');
+  await p.click('#walk');
+  await p.waitForSelector('[data-spot="0"][data-level="good"]');
+  assert.match(await p.innerText('#walkLog'),/dBm/);
+  await p.click('#walk');
+  assert.equal(await p.innerText('#walkLog'),'');
+  await p.click('#saveMap');
+  signal=-75;
+  await p.click('#walk');
+  await p.waitForSelector('[data-spot="0"][data-level="low"]');
+  await p.click('[data-spot="1"]');
+  await p.waitForSelector('[data-spot="1"][data-level="low"]');
+  assert.match(await p.innerText('#mapDiff'),/-20/);
+  assert(measurements>=3);
+  await fits();
+  await p.click('nav a[href="#tools"]');
+  await p.click('[data-module=health]>summary');
+  await p.waitForSelector('[data-hour]');await fits();
+  assert((await p.innerText('[data-watch]')).includes('100'));
+  await p.selectOption('[data-worker]','3');
+  await p.click('[data-reopen]');
+  await p.waitForTimeout(150);
+  assert(posts.some(x=>x.module==='health' && x.op==='reopen' && x.confirmed && x.task===3));
+  await p.check('[data-probe="8"]');
+  await p.click('[data-monitor-save]');
+  await p.waitForTimeout(100);
+  assert(posts.some(x=>x.module==='health'&&x.op==='monitor'&&x.confirmed&&(x.flags&8)));
+  await p.click('[data-module=maintenance]>summary');
+  await p.locator('[data-rehearse]:enabled').first().click();
+  await p.waitForFunction(()=>document.querySelector('[data-restore-report]').textContent.includes('17'));
+  assert(posts.some(x=>x.module==='maintenance'&&x.op==='rehearse'));
+  assert(!posts.some(x=>x.op==='restore'));
+  await fits();assert.deepEqual(errors,[]);
+  await p.close();console.log('Desktop profiles, survey, health and restore rehearsal passed at',width);
+}
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium'});
+ try{for(const w of [1366,320,880])await run(b,w)}finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

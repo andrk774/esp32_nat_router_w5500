@@ -155,6 +155,7 @@ static void home_test(void){
 }
 
 #include "family30.h"
+#include "family31.h"
 
 static void portal_test(void){
     assert(act("portal","{\"enabled\":true,\"logo\":\"<img>\"}")==ESP_ERR_INVALID_ARG);
@@ -246,8 +247,10 @@ int main(void){
     home_test();
     captive_answer();
     family30();
+    family31();
     portal_test();
     batch30();
+    caps31();
     cJSON_Delete(out);
     puts("Family profiles and one-use voucher tests passed");
 }

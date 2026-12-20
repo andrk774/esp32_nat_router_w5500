@@ -2,7 +2,7 @@
 const DEMO = false;
 const base = self.registration.scope;
 const prefix = 'routerbox:' + base + ':';
-const cacheName = prefix + '3.0.0-rc1';
+const cacheName = prefix + '3.1.0-rc1';
 const absolute = path => new URL(path, base).href;
 const assets = ['icon-192.png','icon-512.png','router.webmanifest'].map(absolute);
 if (DEMO) assets.push(absolute('./'), absolute('index.html'));

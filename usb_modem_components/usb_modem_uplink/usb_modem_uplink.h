@@ -72,6 +72,8 @@ void usb_modem_power_hook(esp_err_t (*power)(bool on));
 bool usb_modem_radio(modem27_radio_t *radio);
 bool usb_modem_home(void);
 // Called before USB initialization. Profiles are immutable until reboot.
+// A NULL salt disables card detection and its extra AT queries.
+void usb_modem_watch(const uint32_t *salt);
 void usb_modem_profiles(const modem30_profile_t *profiles, unsigned fallback);
 bool usb_modem_retry_apn(bool verified);
 void usb_modem_policy(bool home_only, bool automatic_apn);

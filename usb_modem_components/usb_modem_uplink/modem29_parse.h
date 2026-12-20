@@ -1,6 +1,20 @@
 #pragma once
 #include "modem27_parse.h"
 
+// Only use an unambiguous, complete ICCID reply. The pointer never
+// outlives the private AT buffer.
+static inline const char *modem31_iccid(const char *reply)
+{
+    const char *a=strstr(reply,"+QCCID:"), *b=strstr(reply,"+CCID:");
+    const char *p=a ? a : b;
+    if (!p || (a && b) || (p!=reply && p[-1]!='\n') ||
+        strstr(p+1,"+QCCID:") || strstr(p+1,"+CCID:")) return NULL;
+    p+=a ? 7 : 6;
+    p+=strspn(p," \t");
+    size_t n=strspn(p,"0123456789");
+    return n>=18 && n<=20 && !strncmp(p,"89",2) && !strncmp(p+n,"\r\n",2) ? p : NULL;
+}
+
 // Recognize only the zero-based Quectel dialect. Some modules number
 // slots 1,2. A lone read of "1" cannot tell those conventions apart.
 static inline const char *modem29_qdsim(const char *reply)

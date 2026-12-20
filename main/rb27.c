@@ -9,6 +9,7 @@
 #include "router_runtime.h"
 #include "ota_trial.h"
 #include "rb27.h"
+#include "rb31_diag.h"
 #include "rb30_resources.h"
 #include "rb30_integrity.h"
 #include "rb27_rules.h"
@@ -46,6 +47,7 @@ void rb27_boot(void)
     if (esp_timer_create(&clean,&healthy_timer)==ESP_OK)
         esp_timer_start_once(healthy_timer,90000000);
     rb27_system_init();
+    rb31_init();
     rb27_modem_policy_init();
     rb27_radio_init();
     rb30_power_init();

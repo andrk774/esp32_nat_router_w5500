@@ -124,15 +124,29 @@ static inline unsigned month_length(unsigned year, unsigned month)
     return days[month-1];
 }
 
+// Validate a civil date without normalizing invalid dates through mktime.
+static inline uint32_t billing_anchor(uint32_t date)
+{
+    unsigned year=date/10000,month=date/100%100,day=date%100;
+    if (year<2024 || year>2099 || !month || month>12 || !day || day>month_length(year,month)) return 0;
+    unsigned y=year-1;
+    uint32_t number=365*y+y/4-y/100+y/400+day;
+    for (unsigned m=1;m<month;m++) number+=month_length(year,m);
+    return number;
+}
+
 // 29–31 become the last calendar day in a shorter month. Use local day
 // numbers so clock changes never add or remove an hour of allowance.
-static inline billing_t billing_cycle(const traffic_book_t *book, telemetry_clock_t now, unsigned day)
+static inline billing_t billing_window(telemetry_clock_t now, unsigned day,
+                                       unsigned fixed, uint32_t anchor)
 {
     billing_t cycle={0};
-    if (!now.date) {
-        cycle.mobile=book->live.pending.mobile;
-        now.date=book->live.today.date;
-        now.number=book->live.today.number;
+    if (now.number && anchor && (fixed==28 || fixed==30)) {
+        cycle.length=fixed;
+        // A future anchor is also a valid renewal date.
+        cycle.elapsed=1+(now.number%fixed+fixed-anchor%fixed)%fixed;
+        cycle.first=now.number+1-cycle.elapsed;
+        return cycle;
     }
     unsigned year=now.date/10000,month=now.date/100%100,d=now.date%100;
     if (!year || !month || month>12 || !d || d>31 || !now.number) return cycle;
@@ -150,11 +164,29 @@ static inline billing_t billing_cycle(const traffic_book_t *book, telemetry_cloc
         cycle.length=prev-prior+start;
     }
     cycle.first=now.number+1-cycle.elapsed;
+    return cycle;
+}
+
+static inline billing_t billing_period(const traffic_book_t *book, telemetry_clock_t now,
+                                       unsigned day, unsigned fixed, uint32_t anchor)
+{
+    bool pending=!now.date;
+    if (pending) {
+        now.date=book->live.today.date;
+        now.number=book->live.today.number;
+    }
+    billing_t cycle=billing_window(now,day,fixed,anchor);
+    if (pending) cycle.mobile=book->live.pending.mobile;
     for (unsigned age=0;age<cycle.elapsed && age<TRAFFIC_DAYS;age++) {
         const traffic_day_t *entry=traffic_day(book,now.number-age);
         if (entry) cycle.mobile+=entry->usage.mobile;
     }
     return cycle;
+}
+
+static inline billing_t billing_cycle(const traffic_book_t *book, telemetry_clock_t now, unsigned day)
+{
+    return billing_period(book,now,day,0,0);
 }
 
 static inline unsigned traffic_alert(traffic_live_t *live, uint32_t limit_mib, uint64_t used)

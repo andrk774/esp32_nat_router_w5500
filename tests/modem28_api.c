@@ -30,6 +30,8 @@ int64_t esp_timer_get_time(void) { return now; }
 uint32_t esp_random(void) { return 321; }
 bool rb_trial_pending(void) { return trial; }
 bool rb27_safe_mode(void) { return false; }
+bool rb31_radio_remaining(const modem27_radio_t *radio,int64_t requested,unsigned *slot,bool *night,uint64_t *bytes)
+{ (void)radio; (void)requested; (void)slot; (void)night; (void)bytes; return false; }
 bool rb30_spend_blocked(void) { return spend; }
 bool rb30_mobile_link_blocked(void) { return rb27_roaming_blocked() || spend; }
 bool rb27_mobile_blocked(void) { return rb27_roaming_blocked() || spend; }

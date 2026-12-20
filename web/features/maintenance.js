@@ -24,6 +24,9 @@ RB.add('maintenance','Обслуживание','Maintenance',(box,{tr,send,stat
   <h3>${tr('Локальные копии','Local restore points')}</h3>
   <small>${tr('Копии зашифрованы ключом устройства. Сброс кнопкой удалит их. Экспортируйте отдельную копию перед прошивкой.','Encrypted with the device key. A physical reset deletes the copies. Export a separate backup before flashing.')}</small>
   <div data-slots class="stack"></div>
+  <small>${tr('Пробное восстановление распакует копию в отдельной области RAM. Записи в настройки и перезапуска не будет.','Restore a test copy in isolated RAM without saving settings or rebooting.')}</small>
+  <div data-rehearsals class="row wrapline"></div>
+  <small data-restore-report role="status"></small>
   <small data-edit-due hidden></small>
   <div class="stack" data-scheduled-rows hidden></div>
   <button class="btn soft" data-cancel-edits hidden>${tr('Отменить изменение настроек','Cancel scheduled changes')}</button>
@@ -77,6 +80,18 @@ RB.add('maintenance','Обслуживание','Maintenance',(box,{tr,send,stat
     const [save,load]=item.querySelectorAll('button');
     save.onclick=()=>confirm(tr('Записать настройки поверх выбранной копии?','Replace this copy with the current settings?')) && send('snapshot',{slot:i,confirmed:true});
     load.onclick=()=>confirm(tr('Вернуть настройки и прежний пароль? Подтвердите за 3 минуты.','Restore settings and the previous password? Confirm within 3 minutes.')) && send('restore',{slot:i,confirmed:true});
+    const trial=document.createElement('button');
+    trial.className='btn soft';trial.dataset.rehearse=i;trial.type='button';
+    trial.textContent=tr('Проверить № ','Check #')+(i+1);
+    trial.onclick=async()=>{
+      const output=button('restore-report');
+      output.textContent='…';
+      const result=await send('rehearse',{slot:i});
+      output.textContent=result?.restored!=null?
+        tr('В RAM восстановлено записей · ','Restored in RAM · ')+result.restored:
+        tr('Не удалось проверить копию.','Could not verify this copy.');
+    };
+    button('rehearsals').append(trial);
     return load;
   });
   const from=field('compareFrom'), target=field('copyTarget'), at=field('applyAt');
@@ -222,6 +237,7 @@ RB.add('maintenance','Обслуживание','Maintenance',(box,{tr,send,stat
     const locked=!!(data.due || data.settingsDue);
     slots.forEach((b,i)=>{
       b.disabled=locked || !data.copies?.[i];
+      el('[data-rehearse="'+i+'"]').disabled=!!demo || !data.copies?.[i];
       from.options[i+1].disabled=target.options[i].disabled=!data.copies?.[i];
     });
     if(target.value!=='3' && !data.copies?.[target.value]){

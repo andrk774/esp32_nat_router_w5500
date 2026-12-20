@@ -116,8 +116,24 @@ static esp_err_t rb29_guest_page(httpd_req_t *req)
         "margin:1rem auto;width:100%;box-sizing:border-box;padding:1rem;font:inherit;border-radius:12px;"
         "border:1px solid #399}input{text-transform:uppercase;text-align:center}button{color:white;"
         "background:#115549}</style>")!=ESP_OK || rb29_guest_logo(req)!=ESP_OK) return ESP_FAIL;
-    if (granted) {
+    uint64_t remaining=0;
+    bool capped=rb31_guest_balance(rb29_socket_ip(fd,true),&remaining);
+    if (capped) {
+        char text[128];
+        if (remaining<RB31_GUEST_MIN_FRAME) {
+            if (httpd_resp_sendstr_chunk(req,"<p>Трафик закончился · Data limit reached</p>")!=ESP_OK)
+                return ESP_FAIL;
+        } else {
+            snprintf(text,sizeof(text),"<p>Осталось · Remaining %llu %s</p>",
+                     (unsigned long long)(remaining<1024 ? remaining : remaining/1024),
+                     remaining<1024 ? "B" : "KiB");
+            if (httpd_resp_sendstr_chunk(req,text)!=ESP_OK) return ESP_FAIL;
+        }
+    }
+    if (granted || (capped && remaining>=RB31_GUEST_FULL_FRAME && !post)) {
         if (httpd_resp_sendstr_chunk(req,"<h1>Готово</h1>Connected to guest Wi-Fi")!=ESP_OK) return ESP_FAIL;
+        if (capped && httpd_resp_sendstr_chunk(req,"<p><a href='/'>Обновить · Refresh</a></p>")!=ESP_OK)
+            return ESP_FAIL;
     } else {
         if (post && httpd_resp_sendstr_chunk(req,"<p>Нет доступа · Access denied</p>")!=ESP_OK) return ESP_FAIL;
         if (httpd_resp_sendstr_chunk(req,"<h1>Гостевой Wi-Fi</h1><form method=post action='/'>"
@@ -156,6 +172,7 @@ static httpd_handle_t rb29_guest_server(void)
 // selects a profile by form data or receives the administrative request id.
 static const char *rb30_child_reason(const char *reason)
 {
+    if (!strcmp(reason,"weekly")) return "Минуты на неделю закончились · Weekly minutes used up";
     if (!strcmp(reason,"minutes")) return "Минуты закончились · Out of minutes";
     if (!strcmp(reason,"block")) return "Интернет заблокирован · Device blocked";
     if (!strcmp(reason,"hours") || !strcmp(reason,"holiday") || !strcmp(reason,"groupHours"))

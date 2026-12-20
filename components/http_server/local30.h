@@ -25,16 +25,17 @@ static esp_err_t local_sample(httpd_req_t *req)
     char header[4];
     if (!ap_request(req) || !password_required() ||
         httpd_req_get_hdr_value_str(req,"X-Router-Measure",header,sizeof(header))!=ESP_OK ||
-        strcmp(header,"1") || !check_csrf(req) || rb27_update_busy() || rb30_light())
+        (strcmp(header,"1") && strcmp(header,"2")) || !check_csrf(req) || rb27_update_busy() || rb30_light())
         return api_error(req,"403 Forbidden","{\"error\":\"Local test unavailable\"}");
     enum { BLOCK=1024, UP=64*BLOCK, DOWN=128*BLOCK };
     bool upload=req->method==HTTP_POST;
-    if (req->content_len!=(upload ? UP : 0))
+    bool walk=header[0]=='2';
+    if ((walk && !upload) || req->content_len!=(upload && !walk ? UP : 0))
         return api_error(req,"400 Bad Request","{\"error\":\"Invalid sample length\"}");
     int64_t deadline=esp_timer_get_time()+4000000;
     if (upload) {
         char data[BLOCK];
-        for (int remaining=UP; remaining>0;) {
+        for (int remaining=walk?0:UP; remaining>0;) {
             if (esp_timer_get_time()>deadline) return ESP_FAIL;
             int n=httpd_req_recv(req,data,remaining>BLOCK ? BLOCK : remaining);
             if (n<=0) return ESP_FAIL;

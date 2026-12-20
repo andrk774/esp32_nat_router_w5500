@@ -208,7 +208,9 @@ def package(output, site, tag, android=False):
                           ("29",("android","auth","family","health","interface","iot","linux","ops",
                                  "radio","sensors","settings","variants")),
                           ("30",("android","companion","family","hardware","interface",
-                                 "linux","radio","update","wan"))):
+                                 "linux","radio","update","wan")),
+                          ("31",("android","bench","companion","family","hardware","health",
+                                 "interface","linux","radio"))):
         for name in names:
             rel = f"docs/{folder}/{name}.md"
             files[rel] = b""
@@ -219,8 +221,13 @@ def package(output, site, tag, android=False):
                  "mobile-coverage", "mobile-dark"):
         screenshot = f"docs/screenshots/{view}-30.png"
         files[screenshot] = (ROOT / screenshot).read_bytes()
+    for view in ("desktop-overview","desktop-tools","desktop-coverage","desktop-flow",
+                 "desktop-monitor","desktop-layouts","mobile-coverage","mobile-dark"):
+        screenshot = f"docs/screenshots/{view}-31.png"
+        files[screenshot] = (ROOT / screenshot).read_bytes()
     for language in ("RU", "EN"):
         files[f"ROUTER_2_9_{language}.md"] = b""
+        files[f"ROUTER_3_0_{language}.md"] = b""
         files[f"ROUTER_{major}_{minor}_{language}.md"] = b""
     files["docs/wiring.svg"] = (ROOT / "docs/wiring.svg").read_bytes()
     link_guides(files)
@@ -230,7 +237,7 @@ def package(output, site, tag, android=False):
     # Package only the example settings. Never ship a local configuration,
     # database, certificate, debug keystore or files from a running instance.
     companion = output / f"routerbox-companion-{version}.zip"
-    runtime = ("service.py", "router.py", "chats.py", "index.html", "panel.js", "panel.css",
+    runtime = ("service.py", "router.py", "chats.py", "incidents.py", "index.html", "panel.js", "panel.css",
                "requirements.txt", "config.example.toml", "home-assistant.yaml", "routerbox.service",
                "monitor.py", "monitor.cmd", "iot.py", "iot_net.py", "iot.example.toml",
                "iot.js", "iot.css", "iot.html", "ops.py", "ops.css", "ops.html", "ops.js",
@@ -239,7 +246,10 @@ def package(output, site, tag, android=False):
     # Include the full set of allowlisted module guides so cross-links work offline.
     service.update({k:v for k,v in files.items() if k.startswith("docs/") and k.endswith(".md")})
     service["docs/wiring.svg"] = files["docs/wiring.svg"]
-    for p in ("routerbox_os.py","routerbox_features.py","advanced.example.toml","routerbox-os.service","router.example.toml","install.sh",
+    for p in ("bench.py", "test_bench.py", "kea_pair.py"):
+        service["tools/bench/" + p] = (ROOT / "tools/bench" / p).read_bytes()
+    for p in ("routerbox_monitor.py","routerbox_dashboard.py","branches.example.toml","monitor.example.toml",
+              "routerbox_os.py","routerbox_features.py","advanced.example.toml","routerbox-os.service","router.example.toml","install.sh",
               "cloud/Dockerfile","cloud/Dockerfile.dockerignore","cloud/compose.yaml"):
         service["linux/" + p] = (ROOT / "linux" / p).read_bytes()
     link_guides(service)

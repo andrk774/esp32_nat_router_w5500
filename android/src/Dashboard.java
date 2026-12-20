@@ -28,13 +28,19 @@ public final class Dashboard extends Page {
     private Future<?> task;
     private boolean visible;
     private Discovery discovery;
+    private NfcPanel nfc;
+    private final WifiMatch wifi = new WifiMatch();
+    private ConnectivityManager.NetworkCallback networks;
+    private boolean manual;
     private Button discard;
     private String origin;
-    private static final int SCAN = 131, MAP = 134, VOICE = 144;
+    static final String PINNED = "dev.routerbox.s3.PINNED_WIDGET";
+    private static final int SCAN = 131, MAP = 134, VOICE = 144, CAMERA = 183;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         origin=Net.selected(this);
+        manual = PINNED.equals(getIntent().getAction());
         LinearLayout bar = row(0);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.router);
@@ -80,6 +86,12 @@ public final class Dashboard extends Page {
         panel(14);
         layout.setPadding(dp(8),dp(6),dp(8),dp(6));
         action(R.drawable.qr,tr("Добавить по QR-коду","Add by QR code"),v -> scan());
+        action(R.drawable.nfc,tr("Метка NFC","NFC tag"),v -> {
+            nfc = new NfcPanel(this,origin);
+            nfc.choose();
+        });
+        action(R.drawable.wifi,tr("Выбор по сети Wi-Fi","Select by Wi-Fi network"),
+            v -> startActivity(new Intent(this,WifiSettings.class)));
         action(R.drawable.map,tr("Карта роутеров","Router map"),v -> map());
         action(R.drawable.mic,tr("Голосовая команда","Voice command"),v -> listen());
         action(R.drawable.tile_add,tr("Плитка быстрых настроек","Quick Settings tile"),v -> StatusTile.add(this));
@@ -88,12 +100,15 @@ public final class Dashboard extends Page {
             discovery.start();
         });
         action(R.drawable.bell,tr("Уведомления · ntfy","Push notifications · ntfy"),v->Alerts.configure(this));
+        action(R.drawable.clock,tr("История уведомлений","Notification history"),
+            v -> startActivity(new Intent(this,AlertHistory.class)));
         action(R.drawable.globe,tr("Панель в браузере","Open web panel"),v->{
-            if (origin.startsWith("https://")) browser();
+            String target = origin;
+            if (target.startsWith("https://")) browser(target);
             else new AlertDialog.Builder(this).setTitle("HTTP")
                 .setMessage(tr("Соединение открыто. Не вводите пароли через HTTP.",
                     "This connection is unencrypted. Never enter passwords over HTTP."))
-                .setPositiveButton(tr("Открыть","Open"),(d,i)->browser())
+                .setPositiveButton(tr("Открыть","Open"),(d,i)->browser(target))
                 .setNegativeButton(android.R.string.cancel,null).show();
         });
         endPanel();
@@ -106,6 +121,7 @@ public final class Dashboard extends Page {
         offline.setChecked(Net.offline(this));
         offline.setOnCheckedChangeListener((box,enabled) -> {
             Net.offline(this,enabled);
+            if (!enabled) StatusWidget.reset(this);
             displayed = null;
             load();
         });
@@ -147,8 +163,8 @@ public final class Dashboard extends Page {
         item.setCompoundDrawablePadding(dp(12));
     }
 
-    private void browser() {
-        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(origin+"/router"))); }
+    private void browser(String target) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Address.panel(target)))); }
         catch(android.content.ActivityNotFoundException e) {
             toast(tr("Нет браузера","Browser unavailable"));
         }
@@ -164,18 +180,33 @@ public final class Dashboard extends Page {
     private void map() { startActivityForResult(new Intent(this,RouterMap.class),MAP); }
 
     private void scan() {
+        String[] choices = {tr("Сканировать на телефоне","Scan on this phone"),
+            tr("Ввести адрес","Enter address"),tr("Внешний сканер ZXing","External ZXing scanner")};
         new AlertDialog.Builder(this).setTitle(tr("Добавить по QR-коду","Add by QR code"))
-            .setMessage(tr("Откройте доверенный сканер с поддержкой ZXing. Код должен содержать только локальный адрес роутера.",
-                "Use a trusted ZXing-compatible scanner. The code must contain only the router’s local address."))
+            .setItems(choices,(d,i) -> {
+                if (i == 0) camera();
+                else if (i == 1) editor();
+                else externalScan();
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+
+    private void camera() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},CAMERA);
+        else startActivityForResult(new Intent(this,Scanner.class),SCAN);
+    }
+
+    private void externalScan() {
+        new AlertDialog.Builder(this).setTitle(tr("Внешний сканер ZXing","External ZXing scanner"))
+            .setMessage(tr("Выберите доверенный сканер. Он получит доступ к изображению и коду.",
+                "Choose a trusted scanner. It will have access to the image and code."))
             .setNegativeButton(android.R.string.cancel,null)
-            .setNeutralButton(tr("Ввести адрес","Enter address"),(d,i) -> editor())
-            .setPositiveButton(tr("Сканировать","Scan"),(d,i) -> {
+            .setPositiveButton(tr("Открыть","Open"),(d,i) -> {
                 try {
                     startActivityForResult(new Intent("com.google.zxing.client.android.SCAN")
                         .putExtra("SCAN_MODE","QR_CODE_MODE"),SCAN);
                 } catch (ActivityNotFoundException | SecurityException unavailable) {
-                    toast(tr("Нет сканера ZXing. Вставьте адрес из другого сканера.",
-                        "No ZXing scanner found. Paste the address from another scanner."));
+                    toast(tr("Нет внешнего сканера ZXing","No external ZXing scanner found"));
                     editor();
                 }
             }).show();
@@ -223,6 +254,10 @@ public final class Dashboard extends Page {
         new AlertDialog.Builder(this).setTitle(command.title(russian)).setMessage(message)
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(tr("Продолжить","Continue"),(d,i) -> {
+                if ((command == Voice.SETTINGS || command == Voice.DIAGNOSE) && !address.equals(origin)) {
+                    toast(tr("Выбран другой роутер. Повторите команду.","Router changed. Repeat the command."));
+                    return;
+                }
                 switch (command) {
                     case STATUS: load(); break;
                     case NEXT: select(address); break;
@@ -243,13 +278,7 @@ public final class Dashboard extends Page {
             } else if (request == SCAN) {
                 String format = data.getStringExtra("SCAN_RESULT_FORMAT");
                 if (format != null && !format.equals("QR_CODE")) throw new IllegalArgumentException();
-                String address = Address.qr(data.getStringExtra("SCAN_RESULT"));
-                String note = address.startsWith("https://") ? "" :
-                    tr("\nHTTP не защищён. Только сводка.","\nUnencrypted HTTP. Summary only.");
-                new AlertDialog.Builder(this).setTitle(tr("Добавить роутер?","Add router?"))
-                    .setMessage(address + note)
-                    .setNegativeButton(android.R.string.cancel,null)
-                    .setPositiveButton(tr("Добавить","Add"),(d,i) -> select(address)).show();
+                confirmAddress(Address.qr(data.getStringExtra("SCAN_RESULT")));
             } else if (request == VOICE) {
                 List<String> words = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
                 confirmCommand(words == null || words.isEmpty() ? null : Voice.parse(words.get(0)));
@@ -260,21 +289,34 @@ public final class Dashboard extends Page {
         }
     }
 
+    void confirmAddress(String address) {
+        String note = address.startsWith("https://") ? "" :
+            tr("\nHTTP не защищён. Только сводка.","\nUnencrypted HTTP. Summary only.");
+        new AlertDialog.Builder(this).setTitle(tr("Добавить роутер?","Add router?"))
+            .setMessage(address + note)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(tr("Добавить","Add"),(d,i) -> select(address)).show();
+    }
+
     private void select(String target) { select(target,null); }
     private void select(String target, String forget) {
+        manual = true;
         Net.select(this,target,forget);
+        if (forget != null) StatusWidget.forget(this,forget);
         origin = target;
         choose.setText(target);
         if (visible) load();
     }
 
     private void profiles() {
+        String current = origin;
         LinkedHashSet<String> hosts=Net.saved(this);
         String[] list=hosts.toArray(new String[0]);
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(tr("Мои роутеры","My routers"))
             .setItems(list,(dialog,i)->select(list[i]))
             .setPositiveButton(tr("Добавить","Add"),(dialog,i)->editor());
         if (hosts.size()>1) b.setNeutralButton(tr("Забыть текущий","Forget current"),(dialog,i)->{
+            if (!current.equals(origin)) { profiles(); return; }
             Vault.forget(this,origin);
             hosts.remove(origin); select(hosts.iterator().next(),origin);
         });
@@ -304,7 +346,39 @@ public final class Dashboard extends Page {
         status.setCompoundDrawables(icon(R.drawable.wifi,25,state.accent),null,null,null);
     }
 
+    private void watchWifi() {
+        if (!WifiSettings.enabled(this)) return;
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
+        networks = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) { changed(); }
+            @Override public void onLost(Network network) { changed(); }
+            private void changed() {
+                main.postDelayed(() -> {
+                    if (networks == this && visible && hasWindowFocus() && matchWifi()) load();
+                },500);
+            }
+        };
+        try {
+            cm.registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),networks,main);
+        } catch (RuntimeException unavailable) { networks = null; }
+    }
+
+    private boolean matchWifi() {
+        String target = WifiSettings.match(this,wifi);
+        if (manual || target == null || target.equals(origin)) return false;
+        Net.select(this,target,null);
+        origin = target;
+        choose.setText(target);
+        toast(tr("Выбран по Wi-Fi · ","Selected by Wi-Fi · ") + target);
+        return true;
+    }
+
     private void load() {
+        if (visible && (manual || displayed == null || hasWindowFocus())) matchWifi();
+        manual = false;
         main.removeCallbacksAndMessages(null);
         int request = ++epoch;
         String address = origin;
@@ -365,6 +439,11 @@ public final class Dashboard extends Page {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(request,permissions,grants);
+        if (request == CAMERA) {
+            if (grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) camera();
+            else toast(tr("Нет доступа к камере. Введите адрес вручную.",
+                "Camera access denied. Enter the address manually."));
+        }
         if (request==Alerts.PERMISSION && grants.length>0) {
             if (grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) Alerts.configure(this);
             else toast(tr("Уведомления отключены","Notifications disabled"));
@@ -373,6 +452,7 @@ public final class Dashboard extends Page {
     @Override protected void onResume(){
         super.onResume();
         visible = true;
+        watchWifi();
         origin = Net.selected(this);
         choose.setText(origin);
         displayed = null;
@@ -382,6 +462,12 @@ public final class Dashboard extends Page {
     @Override protected void onStop(){ if(discovery!=null) discovery.cancel(); super.onStop(); }
     @Override protected void onPause(){
         visible = false;
+        if (nfc != null) nfc.stop();
+        if (networks != null) {
+            try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networks); }
+            catch (RuntimeException ignored) { }
+            networks = null;
+        }
         epoch++;
         if (task != null) task.cancel(true);
         main.removeCallbacksAndMessages(null);

@@ -15,7 +15,7 @@ async function test(browser,width){
   page.on('pageerror',e=>errors.push(e.message));
   const profile={id:1,name:'<img src=external>',child:true,minutes:30,daily:1024,days:1,start:1320,end:120,
     from:1380,until:420,up:128,down:1024,categories:3,macs:['02:01:02:03:04:05'],arrivals:true,notify:false};
-  const data={family:{enabled:true,profiles:[{...profile,used:29,bonus:0,bytes:2048,reasons:['minutes']}],
+  const data={family:{enabled:true,date:20261228,minute:95,profiles:[{...profile,used:29,bonus:0,bytes:2048,reasons:['minutes']}],
     requests:[{id:'0123456789abcdef',minutes:30,left:500,profile:1}],
     vouchers:[{id:4,minutes:15}],signals:[{mac:profile.macs[0],vendor:'local',history:'-60,-64,-61',age:5}]}};
   router.clients[0].name='<a>unsafe</a>';router.clients[0].mac='B8:27:EB:02:03:04';
@@ -30,6 +30,7 @@ async function test(browser,width){
       case '/router/extra':
         if(req.method()==='GET')return route.fulfill({json:data});
         posts.push(req.postDataJSON());
+        if(posts.at(-1).op==='preview')return route.fulfill({json:{ok:true,week:53,holiday:false,reasons:['weekly']}});
         if(posts.at(-1).count===2)return route.fulfill({json:{ok:true,batch:
           '2:23456789ABCDEFGH:fe3bfc16d06ea8bb75a5dba3aec11507faafe0130082ee71c575eaf51e3b42e8b240804513f82a10457dba6dadd2632e84cf041bdfeafa0\n'+
           '3:23456789ABCDEFGJ:feb3fc13d06e96bb7535dbafaec15507faafe01c008befc9ce51599b27e8f12b755c80761ffb49904e10bacab5d353ee8f4104c81fea8b8'}});
@@ -72,6 +73,23 @@ async function test(browser,width){
   await el('close').fill('21:00');
   await send('save',{op:'save',...profile,days:3,macs:[...profile.macs,router.clients[0].mac],
     ask:true,vacation:{first:20280229,last:20280303,start:495,end:1260}});
+  await el('weekly').fill('10081');
+  await el('save').click();assert.equal(posts.length,0);
+  await el('weekly').fill('300');
+  await el('task').fill('Уроки');
+  await el('alternate').check();
+  await el('evenStart').fill('08:45');
+  await el('evenEnd').fill('20:00');
+  await family.locator('[data-even="4"]').click();
+  await send('save',{op:'save',...profile,days:3,macs:[...profile.macs,router.clients[0].mac],
+    weekly:300,task:'Уроки',even:{days:7,start:525,end:1200},
+    ask:true,vacation:{first:20280229,last:20280303,start:495,end:1260}});
+  assert.equal(await el('previewDate').inputValue(),'2026-12-28');
+  await el('previewTime').fill('02:30');
+  await send('preview',{op:'preview',id:1,date:20261228,minute:150});
+  assert.match(await el('forecast').textContent(),/53/);
+  assert.match(await el('forecast').textContent(),/недел/);
+  assert.deepEqual(await overflow(),[]);
   await el('macs').fill(profile.macs[0]+'\n'+profile.macs[0]);
   await el('save').click();assert.equal(posts.length,0);
   assert.match(await el('problem').textContent(),/MAC/);
@@ -84,7 +102,9 @@ async function test(browser,width){
   assert.match(await el('code').textContent(),/23456789ABCDEFGH/);
   await el('hide').click();assert.equal(await el('code').textContent(),'');
   await el('count').fill('2');
-  await send('issue',{op:'issue',minutes:30,count:2});
+  await el('cap').fill('512');
+  await send('issue',{op:'issue',minutes:30,count:2,cap:512});
+  assert.match(await el('cards').textContent(),/512/);
   assert.equal(await family.locator('[name=cards] svg').count(),2);
   assert(!await page.evaluate(()=>JSON.stringify(localStorage).includes('23456789ABCDEFGH')));
   if(process.env.QR_PYTHON){
@@ -117,10 +137,26 @@ async function test(browser,width){
   await el('file').setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
   await page.waitForSelector('[name="logo"]:visible');
   await send('portal',{op:'portal',enabled:true,logo:'f'.repeat(400)});
+  Object.assign(data.family.profiles[0],{weekly:300,weekUsed:128,task:'<img> Read',done:false,canBonus:true,
+    even:{days:3,start:525,end:1200}});
   await page.click('.lang [lang=en]');
   await page.waitForSelector('summary:text("Family and guests")');
   await openAll();
   assert.deepEqual(await overflow(),[]);
+  assert.equal(await el('weekly').inputValue(),'300');
+  assert.equal(await el('evenStart').inputValue(),'08:45');
+  assert(await el('alternate').isChecked());
+  assert.match(await el('weekUsage').textContent(),/128/);
+  assert.equal(await family.locator('img').count(),0);
+  page.once('dialog',dialog=>dialog.dismiss());
+  await el('approveTask').click();
+  assert.equal(posts.length,0);
+  page.once('dialog',dialog=>dialog.accept());
+  await send('approveTask',{op:'task',id:1,date:20261228,task:'<img> Read',approve:true});
+  await el('weekly').fill('0');
+  await el('task').fill('');
+  await el('alternate').uncheck();
+  await send('save',{op:'save',...profile,weekly:0,task:'',even:null});
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Family dashboard passed at '+width+'px');

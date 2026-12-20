@@ -163,6 +163,34 @@ def sensors(s):
     return values
 
 
+def support_file(state):
+    """Build an anonymous attachment from fixed categories and bounded measurements only."""
+    require(state.get("online") is True)
+
+    def measure(value, low, high):
+        return round(value) if numeric(value) is not None and low <= value <= high else None
+
+    def flag(value):
+        return value if type(value) is bool else None
+
+    data = {key: flag(state.get(key)) for key in
+            ("internet", "mains", "lowBattery", "warning", "blocked", "roamingBlocked")}
+    data.update({key: wan(state.get(key)) for key in ("mode", "primary", "backup")})
+    version = state.get("version")
+    if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-rc[0-9]{1,3})?", version):
+        data["firmware"] = version
+    data["rssi"] = measure(state.get("rssi"), -160, 0)
+    data["modem"] = {key: measure(state.get("modem", {}).get(key), -160, 50)
+                     for key in ("rsrp", "rsrq", "sinr")}
+    data["links"] = [{"mode": wan(link.get("mode")), "up": flag(link.get("up")),
+                      "latency_ms": measure(link.get("latency"), 0, 60000),
+                      "loss": measure(link.get("loss"), 0, 100)}
+                     for link in state.get("quality", [])[:2]]
+    data["recent_events"] = {reason: sum(row.get("reason") == reason for row in state.get("outages", [])[:12])
+                             for reason in ("link", "internet", "dns", "switch")}
+    return json.dumps(data, indent=2).encode()
+
+
 ACTIONS = {
     "check": ("action", {"action": "diagnose"}),
     "reset": ("action", {"action": "restartModem"}),
@@ -224,7 +252,12 @@ class Router:
         self.extra = {}
         self.family = None
         self.answered = {}
+        self.maintenance = None
         self.lock = threading.Lock()
+
+    def weekly_text(self, state, day):
+        windows = self.maintenance(self.name) if self.maintenance else ()
+        return weekly_report(state, day, self.zone, windows)
 
     def api(self, path, data=None):
         return request(self.url + path, data, tls=self.tls, token=self.token, timeout=15)
@@ -369,7 +402,18 @@ def diagnosis(s, scope="why"):
     return "\n".join(lines)
 
 
-def weekly_report(s, day, zone):
+def excluded_seconds(start, end, windows):
+    """Count the union of sorted, half-open windows clipped to an interval."""
+    total = 0
+    for left, right in windows:
+        if left >= end:
+            break
+        total += max(0, min(right, end) - max(start, left))
+        start = max(start, right)
+    return total
+
+
+def weekly_report(s, day, zone, windows=()):
     """Seven complete local dates. The router log is finite, so do not infer availability."""
     if not s["online"]:
         return "Роутер недоступен."
@@ -380,6 +424,7 @@ def weekly_report(s, day, zone):
             all(r[k] is not None and r[k] >= 0 for k in ("rx", "tx"))}
     traffic = totals({k: sum(r[k] for r in rows.values()) for k in ("rx", "tx")}) if rows else "Нет данных"
     failures = []
+    excluded = 0
     switches = 0
     for event in s["outages"]:
         at, seconds = event["start"], event["seconds"]
@@ -388,14 +433,19 @@ def weekly_report(s, day, zone):
         if event["reason"] == "switch":
             switches += int(at >= lower)
         elif seconds is not None and seconds >= 0 and at + seconds >= lower:
-            overlap = max(0, min(upper, at + seconds) - max(lower, at))
-            if overlap or at >= lower:
+            left, right = max(lower, at), min(upper, at + seconds)
+            planned = excluded_seconds(left, right, windows)
+            excluded += planned
+            overlap = max(0, right - left - planned)
+            if overlap or (not seconds and at >= lower and not excluded_seconds(at, at+1, windows)):
                 failures.append((event["reason"], int(overlap)))
     duration = sum(seconds for _, seconds in failures)
     lines = [f"Отчёт за неделю · {start:%d.%m}–{day - dt.timedelta(days=1):%d.%m.%Y}",
              f"Трафик · дней с данными {len(rows)}/7 · {traffic}",
-             f"Последние записи журнала · сбоев {len(failures)} ({duration} с), смен WAN {switches}",
-             "Рекомендации"]
+             f"Последние записи журнала · сбоев {len(failures)} ({duration} с), смен WAN {switches}"]
+    if excluded:
+        lines.append(f"Исключены плановые работы на всех каналах · {int(excluded)} с")
+    lines.append("Рекомендации")
     tips = []
     if len(rows) < 7:
         tips.append("Проверьте часы и часовой пояс роутера. История трафика неполная.")

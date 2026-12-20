@@ -2,10 +2,11 @@ package dev.routerbox.s3;
 
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 /** Narrow ntfy subscription syntax. No URLs from message payloads are opened. */
 final class Events {
+    private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\uFFFE\\uFFFF]");
     static URL stream(String input) throws MalformedURLException {
         URI uri = URI.create(input);
         if (uri.isOpaque() || uri.getHost() == null || !"https".equals(uri.getScheme()) || uri.getRawQuery() != null || uri.getRawFragment() != null ||
@@ -18,7 +19,10 @@ final class Events {
     }
     static String message(URL stream, String event, String topic, String body) {
         if (!"message".equals(event) || !("/" + topic + "/json").equals(stream.getPath())) return "";
-        return body.substring(0,Math.min(body.length(),1000)).replaceAll("[\\p{Cc}\\p{Cf}]"," ").trim();
+        return clean(body);
+    }
+    static String clean(String body) {
+        return UNSAFE.matcher(body.substring(0,Math.min(body.length(),1000))).replaceAll(" ").trim();
     }
     static String line(InputStream input) throws IOException {
         ByteArrayOutputStream data = new ByteArrayOutputStream();

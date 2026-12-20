@@ -153,6 +153,8 @@ static bool esp_http_client_is_complete_data_received(esp_http_client_handle_t c
 static void esp_http_client_cleanup(esp_http_client_handle_t c) {}
 
 #include "rb27_network.c"
+bool rb31_heartbeat(unsigned task) {return false;}
+void rb31_recovered(unsigned task) {}
 #include "dns_filter.c"
 int rb29_family_dns(uint32_t peer) { return 0; }
 

@@ -3,7 +3,7 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
   const check=(name,title)=>`<label class="row">${title}<input type="checkbox" name="${name}"></label>`;
   const number=(name,title,min,max)=>`<label>${title}<input type="number" min="${min}" max="${max}" step="1" required name="${name}"></label>`;
   const radios=[['esp','ESP-NOW'],['ble','BLE']];
-  const inputs=['gps','contact','leak','rtu'];
+  const inputs=['gps','contact','leak','rtu','ds','pms'];
   const missing=tr('Нет свежих данных','No fresh data');
   let current;
   box.innerHTML=`
@@ -17,6 +17,16 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
         ${check('shareGps',tr('Передавать координаты и скорость в Companion','Share position and speed with Companion'))}
         <small>${tr('Сервисный токен позволит читать текущие данные. Сервер может хранить маршрут.','The service token will grant access to current data. The server may store the route.')}</small>
       </div>
+    </div>
+    <div class="stack tile" data-ds>
+      ${check('ds',tr('Термометры DS18B20','DS18B20 thermometers'))}
+      <small>${tr('До 4 датчиков на GPIO16. Подтяжка 4,7 кОм к 3,3 В, отдельное питание 3,3 В. Отключите ключ модема и E-Ink.','Up to 4 probes on GPIO16. Use a 4.7 kΩ pull-up to 3.3 V and separate 3.3 V power. Disconnect modem switch and E-Ink.')}</small>
+      <b style="white-space:pre-line;overflow-wrap:anywhere" data-sensor="ds"></b>
+    </div>
+    <div class="stack tile" data-pms>
+      ${check('pms',tr('Частицы в воздухе · PMS5003','Airborne particles · PMS5003'))}
+      <small>${tr('TX на GPIO15, логика 3,3 В, питание модуля 5 В. Активный режим · 9600 8N1. Отключите GPS, TFT и E-Ink. Прогрев 30 с.','TX to GPIO15, 3.3 V logic, 5 V module supply. Active mode · 9600 8N1. Disconnect GPS, TFT and E-Ink. Allow 30 s for warm-up.')}</small>
+      <b data-sensor="pms"></b>
     </div>
     <div class="stack tile">
       ${check('contact',tr('Контакт корпуса','Case contact'))}
@@ -51,7 +61,9 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
     if(!field('gps').checked)field('shareGps').checked=false;
     get('[data-register]').hidden=!field('rtu').checked;
     const busy=inputs.filter(key=>field(key).checked&&current[key+'Busy']);
-    const message=busy.length?tr('Заняты GPIO · ','GPIO in use · ')+busy.map(key=>({gps:15,contact:42,leak:39,rtu:'38, 47, 48'})[key]).join(' / '):'';
+    const message=field('gps').checked&&field('pms').checked?
+      tr('GPS и PMS5003 используют UART1. Выберите одно устройство.','GPS and PMS5003 share UART1. Choose one device.'):
+      busy.length?tr('Заняты GPIO · ','GPIO in use · ')+busy.map(key=>({gps:15,pms:15,ds:16,contact:42,leak:39,rtu:'38, 47, 48'})[key]).join(' / '):'';
     get('[data-error]').textContent=message||(current.invalid?tr('Ошибка настроек. Сохраните заново.','Invalid settings. Save again.'):'');
     return message;
   }
@@ -79,14 +91,18 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
   };
   return data=>{
     if(!current){
-      get('[data-leak]').hidden=typeof data.leak!=='boolean';
+      for(const key of ['leak','ds','pms'])get('[data-'+key+']').hidden=typeof data[key]!=='boolean';
       for(const key of [...inputs,'shareGps'])field(key).checked=!!data[key];
       for(const key of ['espMac','bleMac','slave','reg','function'])field(key).value=data[key];
     }
     current=data;
     get('[data-no-ble]').hidden=data.bleSupported!==false;
     show();
+    const probes=(data.probes||[]).map(p=>p.rom+' · '+(Number.isFinite(p.c)?p.c.toFixed(2)+' °C':missing));
+    if(data.dsFault)probes.push(tr('Проверьте подключение и питание','Check wiring and power'));
     const state={
+      ds:data.dsOverflow?tr('Подключите не более 4 датчиков','Connect up to 4 probes'):probes.join('\n')||missing,
+      pms:Number.isFinite(data.pm25)?'PM1 · '+data.pm1+' / PM2.5 · '+data.pm25+' / PM10 · '+data.pm10+tr(' мкг/м³',' µg/m³'):missing,
       gps:Number.isFinite(data.lat)&&Number.isFinite(data.lon)?
         data.lat.toFixed(6)+', '+data.lon.toFixed(6)+(Number.isFinite(data.speedKmh)?' · '+data.speedKmh.toFixed(1)+tr(' км/ч',' km/h'):''):missing,
       contact:typeof data.caseOpen==='boolean'?(data.caseOpen?tr('Открыт','Open'):tr('Закрыт','Closed')):missing,
@@ -104,6 +120,7 @@ RB.add('sensors','Внешние датчики','External sensors',(box,{tr,sen
       get('[data-sensor="'+key+'"]').textContent=!(data[key]||data[key+'Mac'])?'':data[key+'Ready']?value:tr('Устройство не запущено','Device did not start');
   };
 },{gps:true,gpsReady:true,shareGps:false,lat:55.7512,lon:37.6175,speedKmh:16.3,contact:true,contactReady:true,
-   caseOpen:false,leak:false,leakReady:false,leakBusy:true,rtu:true,rtuReady:true,reg:12,slave:1,function:4,rtuValue:238,
+   ds:true,dsReady:true,dsBusy:false,probes:[{rom:'28AA010203040506',c:24.125},{rom:'28BB010203040507',c:-4.25}],
+   pms:false,pmsBusy:false,caseOpen:false,leak:false,leakReady:false,leakBusy:true,rtu:true,rtuReady:true,reg:12,slave:1,function:4,rtuValue:238,
    espMac:'02:00:00:00:00:01',espReady:true,espC:22.45,espHumidityPct:46.5,espBatteryPct:89,
    bleMac:'C2:00:00:00:00:02',bleReady:true,bleC:24.22,bleHumidityPct:44.7,bleBatteryPct:75});

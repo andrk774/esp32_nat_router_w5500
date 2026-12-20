@@ -3,6 +3,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <time.h>
 #include <string.h>
 #include <inttypes.h>
 #include "esp_random.h"
@@ -27,7 +28,9 @@ typedef struct {
     operation_t op;
     unsigned session, value, last, ticket;
     bool busy;
-    int64_t expires;
+    int64_t expires, requested;
+    uint64_t card;
+    unsigned plan_slot;
     esp_err_t error;
     modem27_message_t message;
 } job_t;
@@ -328,7 +331,9 @@ static esp_err_t collect(const cJSON *in, cJSON *out)
     cJSON_AddBoolToObject(out, "pending", job.busy);
     if (job.busy) return ESP_OK;
     modem27_radio_t radio;
-    bool same = usb_modem_radio(&radio) && radio.session == job.session;
+    bool package=job.op==USSD && job.value>=11;
+    bool same = usb_modem_radio(&radio) && radio.session == job.session &&
+        (!package || (job.plan_slot==radio.slot && job.card==radio.card));
     bool ok = same && job.error == ESP_OK;
     cJSON_AddBoolToObject(out, "success", ok);
     if (same && job.op == READ_SMS && job.message.slot) cJSON_AddNumberToObject(out, "slot", job.message.slot);
@@ -340,7 +345,18 @@ static esp_err_t collect(const cJSON *in, cJSON *out)
             cJSON_AddBoolToObject(out,"tariffChange",modem29_tariff(job.message.text));
         } else {
             uint64_t bytes;
-            if (modem29_data(job.message.text,&bytes)) cJSON_AddNumberToObject(out,"dataBytes",bytes);
+            if (modem29_data(job.message.text,&bytes)) {
+                cJSON_AddNumberToObject(out,"dataBytes",bytes);
+                uint64_t local;
+                unsigned slot;
+                bool night;
+                if (job.requested && rb31_radio_remaining(&radio,job.requested,&slot,&night,&local)) {
+                    cJSON_AddNumberToObject(out,"planSlot",slot);
+                    cJSON_AddBoolToObject(out,"night",night);
+                    cJSON_AddNumberToObject(out,"localBytes",local);
+                    cJSON_AddNumberToObject(out,"difference",(double)bytes-(double)local);
+                }
+            }
         }
     }
     memset(&job, 0, sizeof(job));
@@ -406,8 +422,14 @@ esp_err_t rb27_modem_action(const char *op, const cJSON *in, cJSON *out)
     } else if (!strcmp(op,"package")) {
         // One-shot checks only. Never persist these as bot balance presets.
         if (code>=11 && code<=13 && integer(in,"session")==(int)radio.session &&
-            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in,"confirm")))
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in,"confirm"))) {
             err=submit(USSD,code,0,radio.session,out,NULL);
+            if (err==ESP_OK) {
+                job.requested=time(NULL);
+                job.plan_slot=radio.slot;
+                job.card=radio.card;
+            }
+        }
     } else if (!strcmp(op, "sms")) {
         int slot = integer(in, "slot");
         if (!radio.sms) err = ESP_ERR_NOT_SUPPORTED;

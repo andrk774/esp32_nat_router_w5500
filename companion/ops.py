@@ -11,7 +11,7 @@ from contextlib import closing
 
 from PIL import Image, ImageDraw, ImageFont
 
-from router import internet, require, numeric
+from router import MOBILE, excluded_seconds, internet, require, numeric
 
 DAY=86400
 SUCCESS=("valid","confirmed")
@@ -71,6 +71,7 @@ def report_pdf(name,month,view):
             else:
                 line(y,"%s      %s      %.1f min down      %s ms"%
                      (item[field],availability(item),item["down"]/60,item["latency"] if item["latency"] is not None else "-"))
+    line(1612,"Planned work excluded    %.1f min" % (view["excluded"]/60),24,"#536b73")
     line(1650,"Unobserved periods excluded. Traffic is based on sampled client counters.",24,"#536b73")
     buf=io.BytesIO()
     page.save(buf,"PDF",resolution=150)
@@ -89,9 +90,10 @@ class Extension:
         self.fleet=cfg.get("fleet",False)
         self.auto=cfg.get("monthly_pdf",False)
         self.notify=cfg.get("alerts",False)
+        self.maintenance=cfg.get("maintenance",False)
         self.minimum=cfg.get("spike_mib",100)
         self.isps=cfg.get("providers",{})
-        require(all(type(x) is bool for x in (self.fleet,self.auto,self.notify)))
+        require(all(type(x) is bool for x in (self.fleet,self.auto,self.notify,self.maintenance)))
         require(type(self.minimum) is int and 1<=self.minimum<=100000)
         require(isinstance(self.isps,dict) and all(n in routers and type(p) is dict and
                 all(isinstance(text,str) and re.fullmatch("[a-zA-Z0-9._ -]{1,24}",text) for text in p.values())
@@ -102,6 +104,9 @@ class Extension:
         self.initialized=False
         self.month={}
         self.next_cleanup=0
+        if self.maintenance:
+            for router in routers.values():
+                router.maintenance=self.all_links
 
     def connect(self):
         cx=sqlite3.connect(self.db,timeout=5)
@@ -114,7 +119,7 @@ class Extension:
                 CREATE TABLE IF NOT EXISTS providers(
                     name TEXT,bucket INTEGER,mode TEXT,seen INTEGER,down INTEGER,ms REAL,n INTEGER,
                     PRIMARY KEY(name,bucket,mode));
-                INSERT INTO providers
+                INSERT INTO providers(name,bucket,mode,seen,down,ms,n)
                     SELECT name,bucket,mode,SUM(seen),SUM(down),SUM(ms),SUM(n) FROM hours
                     WHERE mode NOT IN ('off','—') AND NOT EXISTS(SELECT 1 FROM providers)
                     GROUP BY name,bucket,mode;
@@ -123,11 +128,48 @@ class Extension:
                     PRIMARY KEY(name,bucket,mac));
                 CREATE TABLE IF NOT EXISTS warn(
                     name TEXT,bucket INTEGER,total INTEGER,detected INTEGER,PRIMARY KEY(name,bucket));
+                CREATE TABLE IF NOT EXISTS maintenance(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, start INTEGER, end INTEGER,
+                    mode TEXT, note TEXT, cancelled INTEGER);
+                CREATE INDEX IF NOT EXISTS maintenance_router ON maintenance(name,start);
             """)
+            for table in ("hours","providers"):
+                if "planned" not in {row[1] for row in cx.execute("PRAGMA table_info("+table+")")}:
+                    cx.execute("ALTER TABLE "+table+" ADD COLUMN planned INTEGER DEFAULT 0")
             if "detected" not in {row[1] for row in cx.execute("PRAGMA table_info(warn)")}:
                 cx.execute("ALTER TABLE warn ADD COLUMN detected INTEGER")
             self.initialized=True
         return closing(cx)
+
+    def work_log(self,name,data):
+        require(self.maintenance and name in self.routers)
+        with self.lock,self.connect() as cx,cx:
+            cx.row_factory=sqlite3.Row
+            if data is not None:
+                require(data.get("confirm") is True)
+                now=int(time.time())
+                if "cancel" in data:
+                    require(type(data["cancel"]) is int and 0<data["cancel"]<2**63)
+                    change=cx.execute("""UPDATE maintenance SET cancelled=? WHERE name=?
+                        AND id=? AND cancelled IS NULL AND end>?""",(now,name,data["cancel"],now))
+                    require(change.rowcount==1)
+                else:
+                    start,end,mode=data["start"],data["end"],data["mode"]
+                    note=data.get("note","")
+                    require(type(start) is int and type(end) is int and now<=start<=now+365*DAY
+                            and start<end<=start+31*DAY and mode in ("all","eth","wifi",*MOBILE)
+                            and isinstance(note,str) and len(note)<=100 and note.isprintable())
+                    require(cx.execute("SELECT COUNT(*) FROM maintenance WHERE name=?",(name,)).fetchone()[0]<256)
+                    cx.execute("""INSERT INTO maintenance(name,start,end,mode,note)
+                                  VALUES(?,?,?,?,?)""",(name,start,end,mode,note.strip()))
+            return [dict(row) for row in cx.execute("""SELECT id,start,end,mode,note,cancelled
+                FROM maintenance WHERE name=? ORDER BY start DESC""",(name,))]
+
+    def all_links(self,name):
+        # The native outage log does not identify the failed uplink.
+        with self.lock,self.connect() as cx:
+            return cx.execute("""SELECT start,MIN(end,COALESCE(cancelled,end)) FROM maintenance
+                WHERE name=? AND mode='all' ORDER BY start""",(name,)).fetchall()
 
     def start(self):
         if self.fleet or self.auto or self.notify:
@@ -170,7 +212,7 @@ class Extension:
             if now.timestamp()<end+self.max_gap and not (last and last[0]>=end and last[1]["online"]):
                 return
         view=self.summary(name,start,end)
-        if view["seen"]:
+        if view["seen"] or view["excluded"]:
             dest=self.db.with_name(self.db.stem+"-"+name+"-"+previous+".pdf")
             tmp=dest.with_suffix(".pdf.tmp")
             tmp.write_bytes(report_pdf(name,previous,view))
@@ -217,7 +259,15 @@ class Extension:
                 if now>=self.next_cleanup:
                     for table in ("hours","providers","clients","warn"):
                         cx.execute("DELETE FROM "+table+" WHERE bucket<?",(now-400*DAY,))
+                    cx.execute("DELETE FROM maintenance WHERE end<?",(now-400*DAY,))
                     self.next_cleanup=now+DAY
+                windows=cx.execute("""SELECT start,MIN(end,COALESCE(cancelled,end)),mode FROM maintenance
+                    WHERE name=? AND start<? AND end>? ORDER BY start""",
+                    (name,now,then)).fetchall() if self.maintenance else []
+
+                def excluded(key,start,end):
+                    return excluded_seconds(start,end,((a,b) for a,b,k in windows if k in ("all",key)))
+
                 pos=then
                 while pos<now:
                     local=dt.datetime.fromtimestamp(pos,zone)
@@ -226,15 +276,22 @@ class Extension:
                     seconds=end-pos
                     if seconds<=0:
                         break
-                    cx.execute("""INSERT INTO hours VALUES (?,?,?,?,?,?,?,?,?)
+                    active=old["primary"] if link=="off" else link
+                    planned=excluded(active,pos,end)
+                    net=seconds-planned
+                    cx.execute("""INSERT INTO hours VALUES (?,?,?,?,?,?,?,?,?,?)
                         ON CONFLICT DO UPDATE SET seen=seen+excluded.seen,down=down+excluded.down,
-                        ms=ms+excluded.ms,n=n+excluded.n""",(name,bucket,local.weekday(),mode,old["version"],
-                        seen*seconds,down*seconds,(ms or 0)*seconds,seconds if ms is not None else 0))
+                        ms=ms+excluded.ms,n=n+excluded.n,planned=planned+excluded.planned""",
+                        (name,bucket,local.weekday(),mode,old["version"],seen*net,down*net,
+                         (ms or 0)*net,net if ms is not None else 0,seen*planned))
                     for key,(ok,latency) in providers.items():
-                        cx.execute("""INSERT INTO providers VALUES (?,?,?,?,?,?,?)
+                        planned=excluded(key,pos,end)
+                        net=seconds-planned
+                        cx.execute("""INSERT INTO providers VALUES (?,?,?,?,?,?,?,?)
                             ON CONFLICT DO UPDATE SET seen=seen+excluded.seen,down=down+excluded.down,
-                            ms=ms+excluded.ms,n=n+excluded.n""",(name,bucket,labels.get(key,key),
-                            seconds,0 if ok else seconds,(latency or 0)*seconds,seconds if latency is not None else 0))
+                            ms=ms+excluded.ms,n=n+excluded.n,planned=planned+excluded.planned""",
+                            (name,bucket,labels.get(key,key),net,0 if ok else net,
+                             (latency or 0)*net,net if latency is not None else 0,planned))
                     for mac,count in delta.items():
                         part=count*(end-then)//(now-then)-count*(pos-then)//(now-then)
                         if part:
@@ -261,10 +318,11 @@ class Extension:
             cx.row_factory=sqlite3.Row
             def rows(query):
                 return [dict(row) for row in cx.execute(query,params)]
-            view=rows("SELECT COALESCE(SUM(seen),0) seen,COALESCE(SUM(down),0) down FROM hours"+where)[0]
+            view=rows("""SELECT COALESCE(SUM(seen),0) seen,COALESCE(SUM(down),0) down,
+                         COALESCE(SUM(planned),0) excluded FROM hours"""+where)[0]
             for group,key in (("mode","providers"),("day","weekdays"),("version","versions"),("bucket","history")):
                 table="providers" if key=="providers" else "hours"
-                view[key]=rows(f"""SELECT {group},SUM(seen) seen,SUM(down) down,
+                view[key]=rows(f"""SELECT {group},SUM(seen) seen,SUM(down) down,SUM(planned) excluded,
                     ROUND(SUM(ms)/NULLIF(SUM(n),0),1) latency FROM {table}"""+where+
                     f" GROUP BY {group} ORDER BY {group}")
             view["clients"]=rows("SELECT mac,SUM(total) bytes FROM clients"+where+
@@ -353,11 +411,13 @@ class Extension:
 
     def handle(self,path,data):
         fields=path.split("/")
+        if len(fields)==2 and fields[0]=="maintenance":
+            return self.work_log(fields[1],data)
         if data is None:
             if path=="metrics":
                 return self.metrics().encode(),"text/plain; version=0.0.4"
             if path=="status":
-                return dict(names=list(self.routers),fleet=self.fleet,job=self.status())
+                return dict(names=list(self.routers),fleet=self.fleet,maintenance=self.maintenance,job=self.status())
             if len(fields)==3 and fields[0] in ("pdf","report"):
                 kind,name,month=fields
                 zone=self.routers[name].zone

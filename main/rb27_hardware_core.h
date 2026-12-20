@@ -20,6 +20,7 @@ enum {
 #define HW_UPS (HW_PIN(UPS_BAT) | HW_PIN(UPS_LOW))
 #define HW_POWER HW_PIN(MODEM_EN)
 #define HW_FAN HW_PIN(FAN_EN)
+#define HW_TACH HW_PIN(BTN_MODEM)
 #define HW_RELAYS (HW_PIN(BTN_WAN) | HW_PIN(BTN_VPN))
 enum { EINK_RST = MODEM_EN, EINK_BUSY = BTN_MODEM, LOAD_EN = BTN_VPN };
 #define HW_EINK (HW_TFT | HW_PIN(EINK_RST) | HW_PIN(EINK_BUSY))
@@ -49,10 +50,13 @@ typedef struct {
     uint8_t ina219, reserved;
     uint8_t eink, co2, pwm, shed, ota_guard, reserved4;
     uint16_t co2_limit;
+    uint8_t tach, ppr, tf_check, aging, battery_id, reserved5;
 } hw_config_t;
 #define HW_V1_SIZE offsetof(hw_config_t, bme)
 #define HW_V2_SIZE offsetof(hw_config_t, sag_mv)
 #define HW_V3_SIZE offsetof(hw_config_t, eink)
+#define HW_V4_SIZE offsetof(hw_config_t, tach)
+_Static_assert(HW_V4_SIZE == 50, "v4 hardware record layout changed");
 _Static_assert(HW_V1_SIZE == 9, "v1 hardware record layout changed");
 _Static_assert(HW_V2_SIZE == 36, "v2 hardware record layout changed");
 _Static_assert(HW_V3_SIZE == 42, "v3 hardware record layout changed");
@@ -60,16 +64,21 @@ _Static_assert(HW_V3_SIZE == 42, "v3 hardware record layout changed");
 static inline hw_config_t hw_defaults(void)
 {
     return (hw_config_t){
-        .version = 4, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20, .co2_limit = 1200,
+        .version = 5, .ppr = 2, .battery_id = 1, .shunt_mohm = 10, .fan_c = 40, .low_pct = 20, .co2_limit = 1200,
         .colors = {{0,160,48}, {220,0,0}, {80,180,255}, {255,120,0}, {255,0,120}, {150,0,255}}
     };
 }
 
 static inline bool hw_valid(const hw_config_t *c)
 {
+    if (c->reserved5 || c->tach > 1 || c->aging > 1 || c->tf_check > 1 ||
+        (c->version < 5 && (c->tach || c->aging || c->tf_check)) ||
+        (c->version == 5 && (!c->ppr || c->ppr > 4 || !c->battery_id)) ||
+        (c->tach && (!c->fan || c->buttons || c->eink)) || (c->tf_check && !c->tf) ||
+        (c->aging && (!c->ina || !c->capacity_wh || !c->gauge || !c->ups))) return false;
     if (c->reserved4 || c->eink > 1 || c->co2 > 1 || c->pwm > 1 || c->shed > 1 ||
         c->ota_guard > 1 || (c->version < 4 && (c->eink || c->co2 || c->pwm || c->shed || c->ota_guard)) ||
-        (c->version == 4 && (c->co2_limit < 600 || c->co2_limit > 5000)) ||
+        (c->version >= 4 && (c->co2_limit < 600 || c->co2_limit > 5000)) ||
         (c->pwm && !c->fan) || (c->eink && (c->tft || c->power || c->buttons)) ||
         (c->shed && ((!c->gauge && !c->ups) || c->buttons || c->relays)) ||
         (c->ota_guard && ((!c->ina && !c->ups && !c->gauge) || (c->ina && !c->sag_mv)))) return false;
@@ -79,7 +88,7 @@ static inline bool hw_valid(const hw_config_t *c)
     if (c->version == 1) {
         if (c->bme || c->gauge || c->fan || c->relays || c->saver || c->retention || c->rgb)
             return false;
-    } else if ((c->version < 2 || c->version > 4) || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
+    } else if ((c->version < 2 || c->version > 5) || c->bme > 1 || c->gauge > 1 || c->fan > 1 ||
                c->relays > 1 || c->saver > 1 || c->rgb > 1 || c->fan_c < 15 || c->fan_c > 80 ||
                c->low_pct < 5 || c->low_pct > 50 || c->retention > HW_LOG_DAYS ||
                (c->fan && !c->bme) || (c->relays && c->buttons) ||
@@ -93,7 +102,7 @@ static inline uint64_t hw_pins(const hw_config_t *c)
 {
     return ((c->rtc || c->ina || c->bme || c->gauge || c->co2) ? HW_I2C : 0) |
            (c->eink ? HW_EINK : 0) | (c->shed ? HW_SHED : 0) |
-           (c->fan ? HW_FAN : 0) | (c->relays ? HW_RELAYS : 0) | (c->tf ? HW_TF : 0) |
+           (c->tach ? HW_TACH : 0) | (c->fan ? HW_FAN : 0) | (c->relays ? HW_RELAYS : 0) | (c->tf ? HW_TF : 0) |
            (c->tft ? HW_TFT : 0) | (c->ups ? HW_UPS : 0) |
            (c->buttons ? HW_BUTTONS : 0) | (c->power ? HW_POWER : 0);
 }

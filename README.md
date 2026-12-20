@@ -1,6 +1,6 @@
 # <img src="docs/logo.svg" width="42" alt=""> RouterBox S3
 
-**[Руководство 3.0 на русском](ROUTER_3_0_RU.md) · [English guide](ROUTER_3_0_EN.md)**
+**[Руководство 3.1 на русском](ROUTER_3_1_RU.md) · [English guide](ROUTER_3_1_EN.md)**
 
 [Открыть демо](https://andrk774.github.io/esp32_nat_router_w5500/) ·
 [Прошить через USB](https://andrk774.github.io/esp32_nat_router_w5500/install/) ·
@@ -11,14 +11,14 @@ RouterBox S3 раздаёт интернет по Wi-Fi 2,4 ГГц. В пане�
 Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем в режиме PPP, RNDIS
 или CDC-ECM. Для Ethernet можно включить резерв через модем.
 
-**3.0.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
+**3.1.0-rc1** рассчитана на Waveshare ESP32-S3-ETH и ESP32-S3-POE-ETH(-M)
 с ESP32-S3R8, **16 МБ flash, 8 МБ octal PSRAM и W5500**.
 Это кандидат в релиз. Проверка на плате, телефоне и с реальными сервисами ещё предстоит.
 
 1. [Откройте демо](https://andrk774.github.io/esp32_nat_router_w5500/)
    с тестовыми данными. Демо и установщик также можно
-   [запустить локально](ROUTER_3_0_RU.md#site) из архива сайта.
-2. Сделайте [зашифрованную копию](ROUTER_3_0_RU.md#backup), отсоедините модем и откройте
+   [запустить локально](ROUTER_3_1_RU.md#site) из архива сайта.
+2. Сделайте [зашифрованную копию](ROUTER_3_1_RU.md#backup), отсоедините модем и откройте
    установщик на компьютере в Chrome или Edge. Сверьте номер версии. На сайте
    может быть предыдущая сборка. Для установки из исходников выполните
    `pio run -e esp32-s3-router -t upload`.
@@ -27,11 +27,27 @@ Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем �
    После перезагрузки подключитесь к новой сети и **подтвердите настройки
    в течение 180 секунд**. Иначе роутер вернётся к предыдущим параметрам.
 
-## Новое в 3.0
+## Новое в 3.1
 
-[Пункты 101–150 и ограничения](ROUTER_3_0_RU.md#tools) · [English overview](ROUTER_3_0_EN.md#tools) · [Проверки на стенде](ROUTER_3_0_RU.md#check)
+[Пункты 151–200 и ограничения](ROUTER_3_1_RU.md#tools) · [English overview](ROUTER_3_1_EN.md#tools) · [Проверки на стенде](ROUTER_3_1_RU.md#check)
 
-В **Обзор → Карта сети** выберите **Покрытие**. Встаньте с телефоном в двух разных местах и измерьте сигнал. Тест передаёт данные только между устройством и роутером. Для поиска причины обрыва откройте **События**.
+В **Обзор → Карта сети → Покрытие** загрузите план квартиры и пройдите с телефоном по комнатам. Сохраните исходные точки, переместите роутер и повторите измерения. Разница в дБ покажет результат. Фото остаётся в этой вкладке.
+
+| Задача | Раздел |
+|---|---|
+| Настроить рабочие столы, сравнить покрытие и включить режим планшета | [Панель](docs/31/interface.md) |
+| Проверить локальную копию, связь W5500 и отклик задач | [Диагностика](docs/31/health.md) |
+| Настроить автоматическую смену SIM и период 28 или 30 дней | [Мобильная связь](docs/31/radio.md) |
+| Назначить недельное время, задания и лимиты ваучеров | [Семья](docs/31/family.md) |
+| Добавить роутер камерой или через NFC | [Android](docs/31/android.md) |
+| Проверить microSD, подключить тахометр и датчики | [Оборудование](docs/31/hardware.md) |
+| Принять инцидент в Telegram или VK и получить диагностику | [Companion](docs/31/companion.md) |
+| Подключить мониторинг, два DHCP-сервера и панель филиалов | [RouterBox OS](docs/31/linux.md) |
+| Подготовить отдельное испытание 7 суток и 100 циклов | [Стенд](docs/31/bench.md) |
+
+## Возможности 3.0
+
+[Пункты 101–150](ROUTER_3_0_RU.md#tools)
 
 | Задача | Раздел |
 |---|---|
@@ -56,7 +72,7 @@ Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем �
 
 [Все 100 пунктов и ограничения](ROUTER_2_9_RU.md#tools) ·
 [Пять отдельных проектов](ROUTER_2_9_RU.md#projects) ·
-[Проверка на плате](ROUTER_3_0_RU.md#check)
+[Проверка на плате](ROUTER_3_1_RU.md#check)
 
 | Задача | Где настроить |
 |---|---|
@@ -83,13 +99,13 @@ Ethernet через W5500, внешнюю сеть Wi-Fi или USB-модем �
 [О форке](README_RU.md) · [Руководство 2.8](ROUTER_2_8_RU.md) ·
 [2.7](ROUTER_2_7_RU.md) · [2.6](ROUTER_2_6_RU.md) · [2.5](ROUTER_2_5_RU.md)
 
-**English** · [Install the universal S3 firmware](ROUTER_3_0_EN.md#site),
+**English** · [Install the universal S3 firmware](ROUTER_3_1_EN.md#site),
 [try the simulator](https://andrk774.github.io/esp32_nat_router_w5500/)
-or [build from source](ROUTER_3_0_EN.md#build). Check the installer version first.
-See [items 101–150](ROUTER_3_0_EN.md#tools) and the [2.9 feature guide](ROUTER_2_9_EN.md#tools) for modem requirements,
+or [build from source](ROUTER_3_1_EN.md#build). Check the installer version first.
+See [items 151–200](ROUTER_3_1_EN.md#tools) and the [2.9 feature guide](ROUTER_2_9_EN.md#tools) for modem requirements,
 Android test app limits and signed fleet updates. [Mini, Pro, OS, Cloud and Monitor](ROUTER_2_9_EN.md#projects)
 have separate setup instructions. Hardware, phone and live service
-[checks](ROUTER_3_0_EN.md#check) are pending for this release candidate.
+[checks](ROUTER_3_1_EN.md#check) are pending for this release candidate.
 The original upstream README below covers different firmware.
 
 ## Как выглядит панель
@@ -98,14 +114,15 @@ The original upstream README below covers different firmware.
 загрузка процессора и расход памяти. Скриншоты сделаны в браузере
 с тестовыми данными. Нажмите на изображение, чтобы увеличить его.
 
-[![Обзор RouterBox S3 3.0](docs/screenshots/desktop-overview-30.png)](docs/screenshots/desktop-overview-30.png)
+[![Обзор RouterBox S3 3.1](docs/screenshots/desktop-overview-31.png)](docs/screenshots/desktop-overview-31.png)
 
-[![Карта покрытия Wi-Fi](docs/screenshots/desktop-coverage-30.png)](docs/screenshots/desktop-coverage-30.png)
+[![Карта покрытия Wi-Fi](docs/screenshots/desktop-coverage-31.png)](docs/screenshots/desktop-coverage-31.png)
 
-[Потоки данных](docs/screenshots/desktop-flow-30.png) ·
-[Обзор на телефоне](docs/screenshots/mobile-dark-30.png) ·
-[Покрытие на телефоне](docs/screenshots/mobile-coverage-30.png) ·
-[Инструменты](docs/screenshots/desktop-tools-30.png)
+[Потоки данных](docs/screenshots/desktop-flow-31.png) ·
+[Обзор на телефоне](docs/screenshots/mobile-dark-31.png) ·
+[Покрытие на телефоне](docs/screenshots/mobile-coverage-31.png) ·
+[Инструменты](docs/screenshots/desktop-tools-31.png) ·
+[Мониторинг](docs/screenshots/desktop-monitor-31.png) · [Рабочие столы](docs/screenshots/desktop-layouts-31.png)
 
 ### Скриншоты 2.9
 
@@ -121,7 +138,7 @@ The original upstream README below covers different firmware.
 ## Подробный запуск ESP32-S3 с W5500 из исходников
 
 Ниже приведены команды для отдельных сборок и распиновка Waveshare.
-Для универсальной сборки см. [инструкцию 3.0](ROUTER_3_0_RU.md).
+Для универсальной сборки см. [инструкцию 3.1](ROUTER_3_1_RU.md).
 В конце страницы сохранён исходный README проекта
 [martin-ger/esp32_nat_router](https://github.com/martin-ger/esp32_nat_router).
 Его установщик, бинарники и команды предназначены для исходного проекта.
@@ -393,7 +410,7 @@ pio run -e esp32-s3-eth-w5500 -t upload --upload-port COM5
 может нарушить сохранённые данные. Не выполняйте полное стирание для каждого обновления.
 При обновлении отдельных сборок через OTA используйте `firmware.bin`
 **своего окружения**. Для универсальной сборки см. [порядок OTA и требования
-к подписи](ROUTER_3_0_RU.md#backup). При смене таблицы разделов нужна
+к подписи](ROUTER_3_1_RU.md#backup). При смене таблицы разделов нужна
 полная запись по кабелю.
 
 | Проблема | Проверка |
@@ -423,7 +440,7 @@ pio run -e esp32-s3-eth-w5500 -t clean
 
 В более ранней сборке `esp32-s3-eth-w5500` на плате проверялись W5500,
 DHCP, NAT, PSRAM и светодиод. VPN проверялся на компьютере. Аппаратная
-проверка универсальной 3.0, USB-модемов и внешнего Wi-Fi ещё предстоит.
+проверка универсальной 3.1, USB-модемов и внешнего Wi-Fi ещё предстоит.
 
 ---
 
@@ -443,11 +460,11 @@ PSRAM, 16 MB flash, WIZnet W5500). Russian documentation: [README_RU.md](README_
 
 ## What this adds
 
-- **Universal 3.0.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
+- **Universal 3.1.0-rc1 firmware** (`pio run -e esp32-s3-router`). Open
   [the bilingual dashboard](http://192.168.4.1/router) to choose the uplink,
   configure Ethernet to 4G failover, check connectivity and manage client limits.
   Guest mode temporarily replaces the home AP for one device. This candidate
-  still needs board testing. See the [installation guide](ROUTER_3_0_EN.md),
+  still needs board testing. See the [installation guide](ROUTER_3_1_EN.md),
   [wiring diagram](docs/wiring.svg) and [modem profiles](ROUTER_2_9_EN.md#usb).
 
 - In **[Tools](ROUTER_2_9_EN.md#tools)**, configure HTTPS, an observer login,

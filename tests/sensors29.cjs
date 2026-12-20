@@ -92,6 +92,22 @@ async function check(browser, width, english) {
         assert.equal(await page.evaluate(() => sent.length), 3);
         await page.evaluate(() => refresh({...sample, lat:undefined, lon:undefined, bleC:undefined}));
         assert.doesNotMatch(await page.textContent('[data-sensor=gps]'), /[0-9]+\.[0-9]{4}/);
+        assert.match(await page.textContent('[data-sensor=ds]'),/28AA010203040506/);
+        assert.match(await page.textContent('[data-sensor=ds]'),/−?4.25/);
+        await page.fill('[name=espMac]','');
+        await page.uncheck('[name=leak]');
+        await page.check('[name=pms]');
+        await page.check('[name=gps]');
+        await page.click('.primary');
+        assert.equal(await page.evaluate(() => sent.length),3);
+        await page.uncheck('[name=gps]');
+        await page.click('.primary');
+        assert.ok(await page.evaluate(()=>sent[3].ds && sent[3].pms && !sent[3].gps));
+        await page.evaluate(()=>refresh({...sample,gps:false,pms:true,pmsReady:true,pm1:2,pm25:7,pm10:10,dsOverflow:true}));
+        assert.match(await page.textContent('[data-sensor=pms]'),/PM2.5.*7/);
+        assert.match(await page.textContent('[data-sensor=ds]'),/4/);
+        await page.evaluate(()=>refresh({...sample,gps:false,pms:true,pmsReady:true,probes:[]}));
+        assert.doesNotMatch(await page.textContent('[data-sensor=pms]'),/PM2.5/);
         assert.deepEqual(errors, []);
     } finally { await page.close(); }
 }

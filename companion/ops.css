@@ -15,6 +15,18 @@ header b {margin-left:6px;border-left:1px solid #ffffff38;padding-left:14px;colo
 #plot:empty {display:none}
 #plot i {flex:1;background:var(--green);min-height:5px;border-radius:4px 4px 0 0}
 #plot .loss {background:var(--red)}
+.workFields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));align-items:end;gap:12px}
+.workFields label {display:grid;gap:6px;font-weight:600;font-size:14px}
+.workFields input,.workFields select {width:100%;height:44px;font-weight:400;background:var(--bg)}
+#workZone {color:var(--blue)}
+#workStatus {color:var(--red)}
+#workStatus:empty {display:none}
+#workList {max-height:320px;overflow:auto}
+#workList .row {border-top:1px solid var(--line);padding:12px 0}
+#workList .row:first-child {padding-top:0;border-top:none}
+#workList p {color:var(--grey);font-size:14px}
+#workList button {background:var(--paper);color:var(--red);border-color:var(--edge);box-shadow:none}
+#workList button:hover {background:var(--rose);border-color:var(--red)}
 #targets {display:flex;flex-wrap:wrap;gap:10px}
 #targets label {
   display:flex;align-items:center;gap:8px;cursor:pointer;padding:9px 13px;

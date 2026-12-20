@@ -23,6 +23,11 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     ['shed',tr('Отключать нагрузку при низком заряде','Shed load on low battery'),tr('GPIO41 · EN отдельного ключа с подтяжкой к GND. ИБП или MAX17048. При потере данных выход выключается. Автозапуск через 10 с после восстановления.','GPIO41 · separate switch EN with pull-down. UPS or MAX17048. Turns off if readings fail. Restarts automatically after 10 s of healthy readings.')],
     ['otaGuard',tr('Контроль питания при OTA','OTA power check'),tr('Нужны 5 с стабильных показаний всех включённых источников. ИБП от сети, заряд выше порога, для INA задайте порог просадки. В Mini и безопасном режиме обновление будет заблокировано.','Requires 5 s of stable readings from all enabled sources. UPS on mains, charge above threshold and a voltage limit for INA. Blocks updates in Mini and safe mode.')]
   ];
+  const monitors=[
+    ['tfCheck',tr('Проверять microSD при записи','Check microSD when logging'),tr('Один раздел FAT32. Проверка таблицы и чтение записанной строки. При ошибке запись прекращается до перезапуска. Без форматирования и ремонта.','Single FAT32 volume. Checks the allocation table and reads back the saved row. Errors stop logging until restart. No format or repair.')],
+    ['tach',tr('Тахометр и сигнал остановки','Fan speed and stall alert'),tr('GPIO42 · открытый коллектор с подтяжкой к 3,3 В. Включите охлаждение. При скорости ниже 120 об/мин в двух полных интервалах по 2 с включается предупреждение.','GPIO42 · open collector pulled up to 3.3 V. Enable fan control. Below 120 RPM for two full 2 s intervals triggers an alert.')],
+    ['aging',tr('Оценка износа аккумулятора','Battery degradation estimate'),tr('Нужны ИБП, MAX17048 и INA на всей нагрузке. Укажите исходную полезную ёмкость в настройках INA. При замене батареи смените номер для новой истории.','Requires UPS inputs, MAX17048 and an INA measuring the full load. Enter original usable capacity under INA. Change the number for a replacement battery to start new history.')]
+  ];
   const events=[tr('В сети','Online'),tr('Нет интернета','Offline'),tr('Трафик','Traffic'),
     tr('От ИБП','On UPS'),tr('Низкий заряд','Low battery'),tr('Нагрев','Heat')];
   const options={
@@ -30,6 +35,8 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     gauge:['lowPct',tr('Предупреждать при заряде, %','Low charge alert, %'),5,50],
     co2:['co2Limit',tr('Порог CO₂, ppm','CO₂ alert, ppm'),600,5000],
     tf:['retention',tr('Хранить дней, 0 без очистки','Days to keep, 0 disables cleanup'),0,31],
+    tach:['ppr',tr('Импульсов на оборот','Pulses per revolution'),1,4],
+    aging:['batteryId',tr('Номер аккумулятора','Battery number'),1,255],
     fan:['fanC',tr('Порог вентилятора и RGB, °C','Fan and RGB threshold, °C'),15,80]
   };
   const get=q=>box.querySelector(q), field=name=>get('[name="'+name+'"]');
@@ -75,6 +82,9 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     if(on('shed'))pin(41,tr('Ключ нагрузки','Load switch'));
     if(p.leak)pin(39,tr('Датчик протечки','Leak sensor'));
     if(p.gps)pin(15,'GPS RX');
+    if(p.pms)pin(15,'PMS5003 RX');
+    if(p.ds)pin(16,'DS18B20');
+    if(on('tach'))pin(42,tr('Тахометр','Fan tachometer'));
     if(p.contact)pin(42,tr('Контакт корпуса','Case contact'));
     group(p.rtu,[38,47,48],['RS-485 TX','RS-485 RX','RS-485 DE']);
     const collisions=[];
@@ -100,6 +110,7 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     extended=Number.isFinite(data.fanC);
     modules=extended?[...legacy,...extra]:legacy;
     if(Number.isFinite(data.co2Limit))modules.push(...additions);
+    if(Number.isFinite(data.ppr))modules.push(...monitors);
     box.innerHTML=`
       <small>${tr('Только для Waveshare S3-ETH без камеры и внешнего JTAG. Перед монтажом обесточьте плату. Только логика 3,3 В.','For Waveshare S3-ETH without a camera or external JTAG. Disconnect power before wiring. Use 3.3 V logic only.')}</small>
       <strong role="status"></strong><small data-profile></small>
@@ -108,7 +119,7 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
         <div class="stack">
           <label class="row">${title}<input type="checkbox" name="${name}"></label>
           <small>${hint}</small>
-          <b data-state="${name}"></b>
+          <b ${name==='tach'||name==='tfCheck'?'role="status"':''} data-state="${name}"></b>
           ${options[name]&&(extended||name==='ina')?`<div data-setting="${name}">${number(...options[name])}</div>`:''}
           ${name==='ina'&&data.pinUse?`<div class="stack" data-setting="ina">
             <label class="row">INA219 ${tr('вместо INA226','instead of INA226')}<input name="ina219" type="checkbox"></label>
@@ -190,12 +201,17 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     }
     if(v.relays&&v.buttons)return alert(tr('Реле и кнопки занимают одни и те же GPIO. Выберите один вариант.','Relays and buttons share pins. Choose one.'));
     if(v.fan&&!v.bme)return alert(tr('Включите BME280 для вентилятора.','Enable BME280 for fan control.'));
+    if(v.tach&&!v.fan)return alert(tr('Включите охлаждение для тахометра.','Enable fan control for the tachometer.'));
+    if(v.tfCheck&&!v.tf)return alert(tr('Включите журнал на microSD.','Enable microSD logging.'));
+    if(v.aging&&(!v.gauge||!v.ina||!v.ups||!v.capacityWh))return alert(tr('Включите ИБП, MAX17048, INA и задайте ёмкость.','Enable UPS, MAX17048 and INA, then enter usable capacity.'));
     if(v.pwm&&!v.fan)return alert(tr('Включите охлаждение по BME280 для ШИМ.','Enable BME280 fan control for PWM.'));
     if(v.shed&&!v.ups&&!v.gauge)return alert(tr('Включите ИБП или MAX17048 для контроля нагрузки.','Enable UPS inputs or MAX17048 for load control.'));
     if(v.otaGuard&&(!(v.ina||v.ups||v.gauge)||v.ina&&!v.sagMv))
       return alert(tr('Для OTA включите ИБП, MAX17048 или INA. Для включённого INA нужен порог просадки.','Enable UPS, MAX17048 or INA for OTA. Each enabled INA requires a low voltage limit.'));
     if(v.saver&&!v.ups)return alert(tr('Для экономии заряда включите сигналы ИБП.','Enable UPS inputs for battery saver.'));
     if(extended)v.colors=events.map((_,i)=>parseInt(field('color'+i).value.slice(1),16));
+    if(v.aging&&current.aging&&(v.batteryId!==current.batteryId||v.capacityWh!==current.capacityWh||v.shunt!==current.shunt||v.ina219!==!!current.ina219)&&
+        !confirm(tr('Новые измерения заменят историю батареи. Продолжить?','New readings will replace battery history. Continue?')))return;
     if(v.retention&&v.retention!==current.retention&&!confirm(tr('Удалять старые суточные файлы RB28 на microSD? Срок хранения в днях — '+v.retention+'.',
       'Delete expired daily RB28 logs on microSD? Days to keep — '+v.retention+'.')))return;
     if((v.relays&&!current.relays||v.fan&&!current.fan||v.pwm&&!current.pwm)&&!confirm(tr('Драйверы и подтяжки подключены? Не подключайте нагрузку напрямую к GPIO.',
@@ -218,7 +234,29 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
       data.car?tr('Авто · задержка при потере питания 10 с','Car · 10 s power loss delay'):
       tr('Дача · напоминания каждые 30 мин без сети питания','Dacha · reminders every 30 min without mains'):'';
     const missing=tr('Нет данных','No data'), ready=tr('Готово','Ready'), off=tr('Выкл.','Off');
+    const sd={
+      waiting:tr('Ожидаем записи','Waiting for a write'),
+      ok:data.records?tr('Строка проверена','Row verified'):tr('FAT проверена','FAT checked'),
+      mount:tr('Нет карты или не удалось открыть FAT','Card missing or FAT mount failed'),
+      layout:tr('Повреждённая или неподдерживаемая структура FAT32','Invalid or unsupported FAT32 layout'),
+      read:tr('Ошибка чтения карты','Card read failed'),
+      dirty:tr('В FAT есть отметка сбоя. Проверьте карту на ПК.','FAT error flag set. Check the card on a computer.'),
+      mirror:tr('Копии FAT не совпадают','FAT copies differ'),
+      full:tr('Карта заполнена','Card full'),
+      write:tr('Ошибка записи или повреждённый журнал','Write failed or incompatible log'),
+      verify:tr('Не удалось подтвердить запись','Readback failed'),
+      memory:tr('Недостаточно памяти для проверки','Insufficient memory for checks')
+    };
     const state={
+      tfCheck:(sd[data.sdHealth]||missing)+(Number.isFinite(data.sdFreeMiB)?tr(' · свободно ',' · free ')+data.sdFreeMiB+tr(' МиБ',' MiB'):''),
+      tach:!data.tachReady?tr('Проверьте тахометр и охлаждение','Check tachometer and cooling'):
+        (data.fanStall?tr('⚠ Остановка или нет сигнала · ','⚠ Stall or no signal · '):'')+
+        (Number.isFinite(data.fanRpm)?data.fanRpm+tr(' об/мин',' RPM'):missing),
+      aging:Number.isFinite(data.lossPct)&&Array.isArray(data.batteryHistory)?tr('Износ ≈ ','Estimated loss ≈ ')+data.lossPct+' %'+
+        tr(' · учтённые циклы и ёмкость, от новых к старым — ',' · observed cycles and capacity, newest first — ')+
+        data.batteryHistory.filter(v=>Number.isFinite(v.cycles)&&Number.isFinite(v.wh))
+          .map(v=>v.cycles.toFixed(2)+' → '+v.wh.toFixed(2)+tr(' Вт·ч',' Wh')).join(' · '):
+        tr('Ожидаем непрерывного разряда на 20 п. п. за 10 минут или дольше','Waiting for a 20-point discharge over at least 10 minutes'),
       rtc:data.clockOk?(data.seeded?tr('Время восстановлено из RTC','Time restored from RTC'):ready):missing,
       ina:Number.isFinite(data.mv)?(data.mv/1000).toFixed(3)+' V · '+data.ma+' mA':missing,
       ups:data.battery>=0?[(data.battery&1)?tr('От батареи','On battery'):tr('От сети','On mains'),
@@ -242,6 +280,7 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
       rgb:data.rgbReady?(data.saving?off:ready):tr('Пиксель недоступен','Pixel unavailable'),
       relays:data.relayReady?ready:tr('Выходы заблокированы. Проверьте питание и датчики.','Outputs locked. Check power and sensors.')
     };
+    if(data.historyFault)state.aging+=tr(' · ⚠ История не сохранена',' · ⚠ History was not saved');
     if(Number.isFinite(data.powerW))state.ina+=' · '+data.powerW.toFixed(2)+' W';
     if(Number.isFinite(data.wh))state.ina+=tr(' · с запуска ',' · since boot ')+data.wh.toFixed(3)+' Wh · min '+data.minMv+' mV';
     if(data.sagMv&&Number.isFinite(data.sagCount))state.ina+=tr(' · просадок ',' · dips ')+data.sagCount+(data.sag?' ⚠':'');
@@ -257,7 +296,9 @@ RB.add('hardware','Оборудование','Hardware',(box,{tr,send})=>{
     }
   };
 },{rtc:true,clockOk:true,ina:true,shunt:10,mv:5010,ma:740,ups:true,battery:0,tf:true,card:1,records:137,
-   pinUse:{eth:[12,11,13,14,10,9],pixel:21,sda:17,scl:18,gps:true,rtu:true,contact:true},
+   tfCheck:true,sdHealth:'ok',sdFreeMiB:7400,tach:false,ppr:2,aging:true,batteryId:1,
+   lossPct:10,cycles:5.2,batteryHistory:[{cycles:5.2,wh:28.5},{cycles:5,wh:29.1}],
+   pinUse:{ds:true,eth:[12,11,13,14,10,9],pixel:21,sda:17,scl:18,gps:true,rtu:true,contact:true},
    sagMv:4750,capacityWh:32,minMv:4830,powerW:3.707,wh:9.2,sag:false,sagCount:0,
    eink:false,einkStatus:0,co2:true,co2Ppm:742,co2Limit:1200,pwm:false,fanPct:0,shed:false,otaGuard:false,otaPowerOk:true,
    bme:true,ambientC:27.6,humidityPct:52.3,gauge:true,chargePct:87,batteryMv:4040,lowPct:20,retention:14,removed:2,

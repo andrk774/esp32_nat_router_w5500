@@ -17,6 +17,7 @@
 #include "wifi_config.h"
 #include "rb_online.h"
 #include "rb27.h"
+#include "rb31_diag.h"
 #include "rb27_telegram.h"
 #include "rb_release.h"
 #include "web_password.h"
@@ -184,6 +185,12 @@ static void online_task(void *arg)
     int64_t retry_at = 0, poll_at = 0;
     unsigned attempts = 0;
     for (;;) {
+        if (rb31_heartbeat(RB31_HTTPS)) {
+            close_poll();
+            retry_at=poll_at=0;
+            rb31_recovered(RB31_HTTPS);
+        }
+        rb31_checks();
         bool ready = rb27_outbound_allowed() && time(NULL)>=1704067200;
         portENTER_CRITICAL(&status_lock);
         bool check = update.busy;

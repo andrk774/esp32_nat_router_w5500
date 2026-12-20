@@ -22,6 +22,7 @@ done
 compile_and_run tests/wan_test.c
 compile_and_run tests/maintenance28_test.c
 compile_and_run tests/resources30.c
+compile_and_run tests/watch31.c
 compile_and_run -Wno-unused-parameter tests/local30.c
 compile_and_run tests/health29.c
 compile_and_run tests/modem28_test.c
@@ -81,6 +82,7 @@ if [ -n "${CJSON_DIR:-}" ]; then
     sh tests/sensors29_mock.sh "$CJSON_DIR"
     sh tests/hardware30.sh "$CJSON_DIR"
     sh tests/network27_mock.sh "$CJSON_DIR"
+    sh tests/diag31_mock.sh "$CJSON_DIR"
     sh tests/maintenance28_mock.sh "$CJSON_DIR"
     sh tests/rules28_mock.sh "$CJSON_DIR"
     sh tests/insight28_mock.sh "$CJSON_DIR"

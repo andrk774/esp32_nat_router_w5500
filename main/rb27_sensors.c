@@ -6,6 +6,7 @@
 #include "driver/uart.h"
 #include "esp_now.h"
 #include "esp_timer.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #if CONFIG_BT_NIMBLE_ENABLED
@@ -21,6 +22,7 @@
 
 static sensor_cfg_t cfg;
 static bool invalid, conflict, esp_ready, gps_ready, contact_ready, rtu_ready, leak_ready;
+static bool ds_ready, pms_ready;
 static atomic_bool ble_ready;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -29,7 +31,110 @@ typedef struct {
     sensor_env_t value;
 } radio_t;
 
+static int64_t millis(void);
+// Limit interrupt masking to the timing-sensitive part of a single slot.
+// Reset and recovery delays run with interrupts enabled.
+static portMUX_TYPE ow_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static bool ow_reset(void)
+{
+    if (!gpio_get_level(DS_PIN)) return false;
+    gpio_set_level(DS_PIN,0);
+    esp_rom_delay_us(500);
+    portENTER_CRITICAL(&ow_lock);
+    gpio_set_level(DS_PIN,1);
+    esp_rom_delay_us(68);
+    bool presence = !gpio_get_level(DS_PIN);
+    portEXIT_CRITICAL(&ow_lock);
+    esp_rom_delay_us(420);
+    return presence && gpio_get_level(DS_PIN);
+}
+
+static void ow_write_bit(int bit)
+{
+    portENTER_CRITICAL(&ow_lock);
+    gpio_set_level(DS_PIN,0);
+    esp_rom_delay_us(bit ? 5 : 62);
+    gpio_set_level(DS_PIN,1);
+    portEXIT_CRITICAL(&ow_lock);
+    esp_rom_delay_us(bit ? 65 : 8);
+}
+
+static int ow_read_bit(void)
+{
+    portENTER_CRITICAL(&ow_lock);
+    gpio_set_level(DS_PIN,0);
+    esp_rom_delay_us(2);
+    gpio_set_level(DS_PIN,1);
+    esp_rom_delay_us(9);
+    int bit = gpio_get_level(DS_PIN);
+    portEXIT_CRITICAL(&ow_lock);
+    esp_rom_delay_us(56);
+    return bit;
+}
+
+#include "rb27_sensors_ds.h"
 typedef struct {
+    int64_t stamp;
+    uint8_t rom[DS_LIMIT][8], count;
+    int16_t raw[DS_LIMIT];
+    bool overflow, fault;
+} ds_group_t;
+
+// One bus transaction per pass through the shared worker. Never sleep
+// through conversion or block serial input for an entire enumeration.
+static void poll_ds(ds_group_t *out, int64_t now)
+{
+    static ds_group_t scan;
+    static ds_search_t search;
+    static enum { SEARCH, CONVERT, READ } state;
+    static int64_t due;
+    static int index;
+    if (now < due) return;
+    if (state == SEARCH) {
+        scan.fault = !ds_search(&search);
+        for (int i = 0; i < scan.count; ++i)
+            if (!memcmp(scan.rom[i],search.rom,8)) scan.fault = true;
+        if (!scan.fault) {
+            memcpy(scan.rom[scan.count++],search.rom,8);
+            if (!search.branch) state = CONVERT;
+            else if (scan.count == DS_LIMIT) scan.overflow = true;
+            if (!scan.overflow) return;
+        }
+        scan.count = 0;
+    } else if (state == CONVERT) {
+        if (ow_reset()) {
+            ds_send(0xcc);
+            ds_send(0x44);
+            due = millis()+800;
+            state = READ;
+            return;
+        }
+        scan.count = 0;
+        scan.fault = true;
+    } else {
+        int16_t raw;
+        if (ds_read(scan.rom[index],&raw)) scan.raw[index] = raw;
+        else {
+            scan.raw[index] = INT16_MIN;
+            scan.fault = true;
+        }
+        if (++index < scan.count) return;
+    }
+    // A delayed scratchpad read cannot make an old conversion fresh.
+    scan.stamp = state == READ ? due : now;
+    *out = scan;
+    scan = (ds_group_t){0};
+    search = (ds_search_t){0};
+    state = SEARCH;
+    index = 0;
+    due = now+4000;
+}
+
+typedef struct {
+    ds_group_t ds;
+    int64_t pm_ms;
+    uint16_t pm[3];
     int64_t fix_ms, rtu_ms, case_ms, leak_ms;
     double lat, lon, speed;
     int reg;
@@ -38,6 +143,8 @@ typedef struct {
 
 static radio_t esp, ble;
 static wired_t wired;
+
+bool rb31_pms_enabled(void) { return cfg.pms; }
 
 uint64_t rb29_sensor_pins(void)
 {
@@ -128,6 +235,26 @@ static bool serial_start(uart_port_t port)
     return false;
 }
 
+static void poll_pm(wired_t *v, int64_t ms)
+{
+    static pms_t parser;
+    static int64_t last_poll, first, last;
+    uint8_t data[128];
+    if (!sensor_fresh(last_poll,ms,1000)) {
+        parser.used = 0;
+        v->pm_ms = 0;
+        if (uart_flush_input(UART_NUM_1) != ESP_OK) return;
+    }
+    last_poll = ms;
+    int n = uart_read_bytes(UART_NUM_1,data,sizeof(data),0);
+    for (int i = 0; i < n; ++i) {
+        if (!sensor_pm(&parser,data[i],v->pm)) continue;
+        if (!sensor_fresh(last,ms,10000)) first = ms;
+        last = ms;
+        v->pm_ms = ms-first >= 30000 ? ms : 0;
+    }
+}
+
 static void poll_gps(wired_t *v, int64_t ms)
 {
     static char sentence[100];
@@ -195,6 +322,8 @@ static void poll_sensors(void *arg)
             v.leak_ms = leak.stable ? now : 0;
         }
         if (gps_ready) poll_gps(&v, now);
+        if (pms_ready) poll_pm(&v, now);
+        if (ds_ready) poll_ds(&v.ds,now);
         if (rtu_ready) poll_rtu(&v, now);
         portENTER_CRITICAL(&lock);
         wired = v;
@@ -206,16 +335,18 @@ static void poll_sensors(void *arg)
 void rb27_sensors_init(void)
 {
     cfg = sensor_defaults();
-    sensor_cfg_t saved;
-    if (!rb27_load_record(SENSOR_KEY, &saved, sizeof(saved))) {
+    sensor_cfg_t saved = cfg;
+    bool current = rb27_load_record(SENSOR_KEY, &saved, sizeof(saved));
+    if (!current && !rb27_load_record(SENSOR_KEY, &saved, SENSOR_V2_SIZE)) {
         invalid = !rb28_record_absent(SENSOR_KEY);
         return;
     }
-    if (!sensor_valid(&saved)) {
+    if (current != (saved.version == 3) || !sensor_valid(&saved)) {
         invalid = true;
         return;
     }
     cfg = saved;
+    cfg.version = 3;
     conflict = rb29_accessory_busy(sensor_pins(&cfg));
     if (conflict) return;
     if (sensor_mac_set(cfg.esp) && esp_now_init() == ESP_OK) {
@@ -235,13 +366,16 @@ void rb27_sensors_init(void)
     contact_ready = cfg.contact && gpio_config(&contact) == ESP_OK;
     contact.pin_bit_mask = SENSOR_LEAK;
     leak_ready = cfg.leak && gpio_config(&contact) == ESP_OK;
+    gpio_config_t one_wire = {.pin_bit_mask = SENSOR_DS, .mode = GPIO_MODE_INPUT_OUTPUT_OD};
+    ds_ready = cfg.ds && gpio_set_level(DS_PIN,1) == ESP_OK && gpio_config(&one_wire) == ESP_OK;
+    pms_ready = cfg.pms && serial_start(UART_NUM_1);
     gps_ready = cfg.gps && serial_start(UART_NUM_1);
     rtu_ready = cfg.rtu && serial_start(UART_NUM_2);
-    if ((contact_ready || leak_ready || gps_ready || rtu_ready) &&
+    if ((pms_ready || ds_ready || contact_ready || leak_ready || gps_ready || rtu_ready) &&
         xTaskCreate(poll_sensors, "sensors", 4096, NULL, 1, NULL) != pdPASS) {
-        if (gps_ready) uart_driver_delete(UART_NUM_1);
+        if (gps_ready || pms_ready) uart_driver_delete(UART_NUM_1);
         if (rtu_ready) uart_driver_delete(UART_NUM_2);
-        leak_ready = contact_ready = gps_ready = rtu_ready = false;
+        pms_ready = ds_ready = leak_ready = contact_ready = gps_ready = rtu_ready = false;
     }
 }
 
@@ -280,6 +414,31 @@ void rb27_sensors_status(cJSON *out)
     int64_t now = millis();
     cJSON_AddBoolToObject(out,"invalid",invalid);
     cJSON_AddBoolToObject(out,"conflict",conflict);
+    cJSON_AddBoolToObject(out,"pmsBusy",rb29_accessory_busy(SENSOR_PMS));
+    cJSON_AddBoolToObject(out,"dsBusy",rb29_accessory_busy(SENSOR_DS));
+    cJSON_AddBoolToObject(out,"ds",cfg.ds);
+    cJSON_AddBoolToObject(out,"dsReady",ds_ready);
+    if (ds_ready && sensor_fresh(v.ds.stamp,now,10000)) {
+        cJSON_AddBoolToObject(out,"dsOverflow",v.ds.overflow);
+        cJSON_AddBoolToObject(out,"dsFault",v.ds.fault);
+        cJSON *probes = cJSON_AddArrayToObject(out,"probes");
+        for (int i = 0; probes && i < v.ds.count; i++) {
+            cJSON *probe = cJSON_CreateObject();
+            if (!probe) break;
+            cJSON_AddItemToArray(probes,probe);
+            char name[17];
+            for (int b = 0; b < 8; b++) snprintf(name+2*b,3,"%02X",v.ds.rom[i][b]);
+            cJSON_AddStringToObject(probe,"rom",name);
+            if (v.ds.raw[i] != INT16_MIN) cJSON_AddNumberToObject(probe,"c",v.ds.raw[i]/16.0);
+        }
+    }
+    cJSON_AddBoolToObject(out,"pms",cfg.pms);
+    cJSON_AddBoolToObject(out,"pmsReady",pms_ready);
+    if (pms_ready && sensor_fresh(v.pm_ms,now,10000)) {
+        cJSON_AddNumberToObject(out,"pm1",v.pm[0]);
+        cJSON_AddNumberToObject(out,"pm25",v.pm[1]);
+        cJSON_AddNumberToObject(out,"pm10",v.pm[2]);
+    }
     cJSON_AddBoolToObject(out,"gpsBusy",rb29_accessory_busy(SENSOR_GPS));
     cJSON_AddBoolToObject(out,"rtuBusy",rb29_accessory_busy(SENSOR_RTU));
     cJSON_AddBoolToObject(out,"contactBusy",rb29_accessory_busy(SENSOR_CASE));
@@ -314,6 +473,11 @@ esp_err_t rb27_sensors_action(const char *op, const cJSON *in, cJSON *out)
     sensor_cfg_t next;
     if (strcmp(op,"save") || !sensor_parse(in, &next)) return ESP_ERR_INVALID_ARG;
     if (!cJSON_GetObjectItemCaseSensitive(in,"leak")) next.leak = cfg.leak;
+    if (!cJSON_GetObjectItemCaseSensitive(in,"ds")) {
+        next.ds = cfg.ds;
+        next.pms = cfg.pms;
+    }
+    if (!sensor_valid(&next)) return ESP_ERR_INVALID_ARG;
     if (sensor_mac_set(next.ble) && !ble_supported()) return ESP_ERR_NOT_SUPPORTED;
     if (rb29_accessory_busy(sensor_pins(&next))) {
         cJSON_AddStringToObject(out, "error", "GPIO conflict");

@@ -1,0 +1,18 @@
+# Central management host only. Keep a private SNMP profile per router.
+[[router]]
+facility = "North office"
+name = "north1"
+address = "10.90.0.5"
+user = "north1"
+
+[[router]]
+facility = "North office"
+name = "north2"
+address = "10.90.0.6"
+user = "north2"
+
+[[router]]
+facility = "South office"
+name = "south1"
+address = "10.91.0.5"
+user = "south1"

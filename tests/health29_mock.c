@@ -74,6 +74,10 @@ esp_err_t nvs_set_blob(nvs_handle_t h,const char *key,const void *p,size_t n){
 esp_err_t nvs_erase_all(nvs_handle_t h){length=0;return ESP_OK;}
 void nvs_close(nvs_handle_t h){}
 esp_err_t nvs_commit(nvs_handle_t h){logs++;return fail_commit?ESP_FAIL:ESP_OK;}
+bool rb27_mini(void){return false;}
+void rb31_diagnostics(cJSON *out){}
+int rb31_configure(const cJSON *in){return ESP_FAIL;}
+int rb31_reopen(const cJSON *in){return ESP_FAIL;}
 #include "rb27_health.c"
 
 int main(void){

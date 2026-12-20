@@ -27,7 +27,8 @@ async function report(month){
   if(id!==seq)return;
   period=month;
   $('#note').textContent='';
-  $('#totals').textContent=(month==='year'?'365 дней':month)+' · '+(d.seen?fmt(100-100*d.down/d.seen)+' % · '+fmt(d.down/60)+' мин простоя из '+fmt(d.seen/3600)+' ч наблюдения':'Нет замеров');
+  $('#totals').textContent=(month==='year'?'365 дней':month)+' · '+(d.seen?fmt(100-100*d.down/d.seen)+' % · '+fmt(d.down/60)+' мин простоя из '+fmt(d.seen/3600)+' ч наблюдения':'Нет замеров')+
+    (d.excluded?' · Исключено '+fmt(d.excluded/60)+' мин работ':'');
   const plot=$('#plot');plot.replaceChildren();
   const size=Math.max(1,Math.ceil(d.history.length/64));
   for(let i=0;i<d.history.length;i+=size){
@@ -38,12 +39,59 @@ async function report(month){
   }
   $('#tables').replaceChildren();
   for(const [key,title,label] of [['providers','Провайдеры','mode'],['weekdays','Дни недели','day'],['versions','Версии прошивки','version']]){
-    table(title,['Группа','Связь, %','Простой, мин','RTT, мс'],d[key].map(r=>[
-      label==='day'?['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][r.day]:r[label],r.seen?fmt(100-100*r.down/r.seen):'—',fmt(r.down/60),r.latency??'—']));
+    const adjusted=d[key].some(r=>r.excluded);
+    table(title,['Группа','Связь, %','Простой, мин','RTT, мс',...(adjusted?['Работы, мин']:[])],d[key].map(r=>[
+      label==='day'?['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][r.day]:r[label],r.seen?fmt(100-100*r.down/r.seen):'—',fmt(r.down/60),r.latency??'—',...(adjusted?[fmt(r.excluded/60)]:[])]));
   }
   table('Расход трафика',['Устройство','МиБ'],d.clients.map(c=>[c.mac,fmt(c.bytes/1048576)]));
   table('Всплески трафика',['Время','МиБ за час'],d.alerts.map(c=>[new Date(1000*c.bucket).toLocaleString(),fmt(c.total/1048576)]));
 }
+let workSeq=0;
+const workDate=stamp=>new Date(stamp*1000).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
+const channel=mode=>Array.from($('#workLink').options).find(o=>o.value===mode)?.textContent||mode;
+async function workLog(change){
+  if($('#workForm').hidden)return;
+  const id=++workSeq,name=$('#device').value,list=$('#workList');
+  $('#workAdd').disabled=true;
+  $('#workStatus').textContent='';
+  if(!change){list.replaceChildren();$('#workForm').reset()}
+  try{
+    const rows=await api('maintenance/'+name,change);
+    if(id!==workSeq)return;
+    $('#workForm').reset();
+    list.replaceChildren();
+    if(!rows.length)el(list,'small','В журнале пока нет записей.');
+    for(const r of rows){
+      const line=el(list,'div');line.className='row';
+      const description=el(line,'div');
+      el(description,'strong',channel(r.mode)+' · '+workDate(r.start)+' – '+workDate(r.end));
+      if(r.note)el(description,'p',r.note);
+      if(r.cancelled)el(line,'small',(r.cancelled<=r.start?'Отменено · ':'Остановлено · ')+workDate(r.cancelled));
+      else if(r.end*1000>Date.now()){
+        const stop=el(line,'button',r.start*1000>Date.now()?'Отменить':'Завершить');
+        stop.type='button';
+        stop.onclick=()=>{
+          if(confirm(name+' · Завершить или отменить работы '+workDate(r.start)+'?'))workLog({cancel:r.id,confirm:true});
+        };
+      }else el(line,'small','Завершено');
+    }
+  }catch{
+    if(id===workSeq)$('#workStatus').textContent='Проверьте даты, разрешение и часы сервера. Журнал вмещает 256 записей.';
+  }finally{
+    if(id===workSeq)$('#workAdd').disabled=false;
+  }
+}
+$('#workForm').onsubmit=e=>{
+  e.preventDefault();
+  const start=Date.parse($('#workStart').value)/1000,end=Date.parse($('#workEnd').value)/1000;
+  if(!(start>Date.now()/1000&&end>start&&end-start<=31*86400)){
+    $('#workStatus').textContent='Нужны будущие даты по местному времени. Период работ не должен превышать 31 день.';
+    return;
+  }
+  const mode=$('#workLink').value,note=$('#workNote').value;
+  if(confirm($('#device').value+' · Исключить из отчётов '+channel(mode)+' · '+workDate(start)+' – '+workDate(end)+'?'))
+    workLog({start,end,mode,note,confirm:true});
+};
 function progress(job){
   const names={idle:'Нет заданий',ready:'Готово к запуску',waiting:'Проверка',stopped:'Остановлено',done:'Завершено'};
   $('#progress').textContent=[names[job.phase],job.tag,job.routers?.[job.index]].filter(Boolean).join(' · ');
@@ -51,10 +99,11 @@ function progress(job){
   $('#stop').disabled=!$('#deploy').disabled;
 }
 function logout(){
-  clearInterval(timer);token='';epoch++;seq++;
+  clearInterval(timer);token='';epoch++;seq++;workSeq++;
+  $('#workForm').hidden=true;$('#workForm').reset();
   $('#board').hidden=$('#exit').hidden=true;
   $('#login').hidden=false;$('#login').reset();
-  for(const id of ['device','targets','tables','totals','plot','progress','note'])$('#'+id).replaceChildren();
+  for(const id of ['device','targets','tables','totals','plot','progress','note','workList','workStatus'])$('#'+id).replaceChildren();
 }
 $('#login').onsubmit=async e=>{
   e.preventDefault();
@@ -68,6 +117,9 @@ $('#login').onsubmit=async e=>{
       item.append(n);
     }
     $('#fleet').hidden=!s.fleet;progress(s.job);
+    $('#workForm').hidden=!s.maintenance;
+    $('#workZone').textContent='Время браузера · '+Intl.DateTimeFormat().resolvedOptions().timeZone;
+    workLog();
     await report($('#month').value);
     timer=setInterval(async()=>{
       if(Date.now()-activity>900000)return logout();
@@ -78,7 +130,7 @@ $('#login').onsubmit=async e=>{
 };
 for(const event of ['keydown','pointerdown','submit']) document.addEventListener(event,()=>activity=Date.now());
 $('#exit').onclick=logout;
-$('#device').onchange=()=>report(period).catch(failure);
+$('#device').onchange=()=>{workLog();report(period).catch(failure)};
 $('#month').onchange=()=>report($('#month').value).catch(failure);
 $('#year').onclick=()=>report('year').catch(failure);
 $('#pdf').onclick=async()=>{

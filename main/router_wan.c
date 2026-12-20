@@ -35,6 +35,8 @@
 #include "rb_services.h"
 #include "rb_display.h"
 #include "rb27.h"
+#include "rb31_diag.h"
+#include "rb27_network.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "rb29_health.h"
@@ -289,6 +291,16 @@ static int dns_check(const probe_job_t *job)
         !(reply[2]&2) && !(reply[3]&15) && (reply[6] || reply[7]);
     close(fd);
     return ok;
+}
+
+int rb31_dns_time(uint32_t server)
+{
+    if (rb27_doh_enabled() || vpn_enabled || !rb27_dns_allowed()) return -3;
+    esp_netif_t *iface=esp_netif_get_default_netif();
+    if (!iface) return -1;
+    probe_job_t job={.netif=iface,.dns=server};
+    int64_t start=esp_timer_get_time();
+    return dns_check(&job)==1 ? (int)((esp_timer_get_time()-start+999)/1000) : -1;
 }
 
 static int connect_probe(int fd,uint32_t address,unsigned port)
@@ -782,6 +794,7 @@ static esp_err_t read_scan(scan_t *scan)
     wifi_country_t country;
     err=esp_wifi_get_country(&country);
     if (err!=ESP_OK) return err;
+    rb31_scan(load.cost);
     scan->channel=best_channel(&load,country.schan,country.nchan,current);
     scan->crowded=scan->channel && rb28_crowded(cost,load.cost[(scan->channel-1)/5]);
     return ESP_OK;
@@ -827,7 +840,12 @@ static void background_task(void *arg)
 {
     for (;;) {
         uint32_t commands=0;
-        xTaskNotifyWait(0,UINT32_MAX,&commands,portMAX_DELAY);
+        if (rb31_heartbeat(RB31_IO)) {
+            // Socket probes are single-use. Ask the owner for fresh jobs.
+            xTaskNotify(monitor,DIAGNOSE,eSetBits);
+            rb31_recovered(RB31_IO);
+        }
+        xTaskNotifyWait(0,UINT32_MAX,&commands,pdMS_TO_TICKS(10000));
         if (commands&SCAN_WIFI) scan_channels();
         if (commands&DIAGNOSE) {
             for (unsigned i=0;i<2;i++) {
@@ -855,6 +873,10 @@ static void monitor_task(void *arg)
     bool probing=false;
     for (;;) {
         int64_t now=esp_timer_get_time(), sec=now/1000000;
+        if (rb31_heartbeat(RB31_WAN)) {
+            probe_at=chart_at=modem_at=reconnect_at=0;
+            rb31_recovered(RB31_WAN);
+        }
         bool tick=sec!=last_tick;
         last_tick=sec;
         uint32_t work=commands&SCAN_WIFI;

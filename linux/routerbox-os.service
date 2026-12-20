@@ -6,6 +6,14 @@ After=systemd-udev-trigger.service network.target
 Type=exec
 ExecStart=/usr/bin/python3 -I -B /opt/routerbox-os/routerbox_os.py run /etc/routerbox-os/router.toml --credentials /etc/routerbox-os/ppp.toml --wireless-credentials /etc/routerbox-os/wireless.toml --move-ports
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Environment=KEA_DHCP_DATA_DIR=/var/lib/routerbox-os/kea KEA_LOCKFILE_DIR=/run/lock/kea
+StateDirectory=routerbox-os
+StateDirectoryMode=0700
+# Share only the numeric health file with management agents outside the private /run.
+RuntimeDirectory=routerbox-status
+RuntimeDirectoryMode=0755
+BindPaths=/run/routerbox-status
+SyslogIdentifier=routerbox-os
 # The namespace lasts only while members of this service hold a reference.
 KillMode=control-group
 TimeoutStopSec=12

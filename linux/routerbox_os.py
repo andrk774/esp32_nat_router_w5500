@@ -21,8 +21,10 @@ if sys.flags.isolated:
 
 from routerbox_features import (Options, check_capabilities, matches, number, options,
                                 radio_inventory, require, subnet, table, valid_port)
+from routerbox_monitor import Monitoring, Reporter, monitoring
 
 WORK = Path("/run/routerbox-os")
+KEA_STATE = Path("/var/lib/routerbox-os/kea")
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class Config:
     domains: tuple
     ethernet: str
     extra: Options
+    monitor: Monitoring = Monitoring()
 
 
 def parse(data):
@@ -59,7 +62,8 @@ def parse(data):
         table(data, ("lan", "mesh"), ("wifi",))
         table(data["lan"], ("port",), ("vlan",))
     else:
-        table(data, ("lan", "wan"), ("route", "wifi", "guest", "radius", "mesh", "sqm", "ha"))
+        table(data, ("lan", "wan"), ("route", "wifi", "guest", "radius", "mesh", "sqm", "ha",
+                                     "snmp", "syslog", "zabbix"))
         table(data["lan"], ("port", "address", "dns"), ("vlan",))
         require(isinstance(data["wan"], list) and 1 <= len(data["wan"]) <= 4, "Expected 1–4 WANs")
     lan = data["lan"]
@@ -118,7 +122,7 @@ def parse(data):
     upstreams = tuple(wans.values())
     extra = options(data, ports, address, dns, upstreams)
     return Config(tuple(ports), tuple(vlans), "rbbr" if extra.radios else local,
-                  address, dns, upstreams, tuple(domains.items()), local, extra)
+                  address, dns, upstreams, tuple(domains.items()), local, extra, monitoring(data, net, extra.guest))
 
 
 def firewall(cfg):
@@ -175,6 +179,8 @@ def firewall(cfg):
     if ha:
         rules += [f'  iifname "{lan}" ip saddr {ha.peer} ip daddr {ha.local} ip ttl 255 ip protocol 112 accept',
                   "  ip protocol 112 drop"]
+        if ha.sync_leases:
+            rules += [f'  iifname "{lan}" ip saddr {ha.peer} ip daddr {ha.local} tcp dport 8001 accept']
     rules += [
         "  ct state established,related accept",
         f'  iifname "{lan}" udp dport {{ 53, 67 }} accept',
@@ -273,8 +279,11 @@ def files(cfg, keys=None, wireless=None):
             f"dhcp-option=option:router,{addr.ip}", f"dhcp-option=option:dns-server,{','.join(cfg.dns)}", ""])
     dns = ["no-resolv", "no-hosts", "bind-dynamic", f"interface={cfg.lan}", "domain-needed",
            "pid-file=", "leasefile-ro", "max-cache-ttl=900", "max-ttl=900"]
-    dns += [f"dhcp-range={a},{b},{subnet.netmask},12h" for a, b in pools(cfg)]
-    dns += [f"dhcp-option=option:router,{cfg.address.ip}", f"dhcp-option=option:dns-server,{cfg.address.ip}"]
+    if cfg.extra.ha and cfg.extra.ha.sync_leases:
+        out["kea-dhcp4.conf"] = cfg.extra.ha.kea(cfg.lan, cfg.address)
+    else:
+        dns += [f"dhcp-range={a},{b},{subnet.netmask},12h" for a, b in pools(cfg)]
+        dns += [f"dhcp-option=option:router,{cfg.address.ip}", f"dhcp-option=option:dns-server,{cfg.address.ip}"]
     dns += [f"server={s}" for s in cfg.dns]
     dns += [f"nftset=/{domain}/4#inet#routerbox#d{i}" for i, (domain, _) in enumerate(cfg.domains)]
     if any(w.pd for w in cfg.wans):
@@ -445,6 +454,10 @@ def setup(cfg, generated):
 
     if not cfg.extra.ha:
         programs.append(dnsmasq())
+    elif cfg.extra.ha.sync_leases:
+        # Kea checks that the requested physical LAN address already exists.
+        call("kea-dhcp4", "-t", str(WORK / "kea-dhcp4.conf"))
+        programs.append(["kea-dhcp4", "-c", str(WORK / "kea-dhcp4.conf")])
     if "dhcpcd.conf" in generated:
         devices = [w.device for w in cfg.wans if w.mode == "dhcp"]
         programs.append(["dhcpcd", "-B", "-c", "/bin/true", "-f", str(WORK / "dhcpcd.conf"),
@@ -504,6 +517,7 @@ def failover(cfg, children, links, active):
 
 def supervise(cfg, programs):
     children = {}
+    report = Reporter(cfg) if cfg.monitor.files() else None
     try:
         for index, args in enumerate(programs):
             children[index] = start(args)
@@ -541,8 +555,12 @@ def supervise(cfg, programs):
             indexes = fresh
             if cfg.extra.ha:
                 failover(cfg, children, links, active)
+            if report:
+                report.observe(active, "dns" in children if cfg.extra.ha else bool(active))
             time.sleep(1 if cfg.extra.ha else 3)
     finally:
+        if report:
+            report.stop()
         for proc in reversed(children.values()):
             stop(proc)
 
@@ -556,6 +574,24 @@ def credentials(path):
         return tomllib.load(source)
 
 
+def prepare_kea():
+    for app in ("kea-dhcp4", "kea-lfc"):
+        require(shutil.which(app), f"Missing {app}")
+    for part in ("ca", "cert", "key"):
+        path = Path(f"/etc/kea/routerbox-{part}.pem")
+        info = path.lstat()
+        unsafe = 0o077 if part == "key" else 0o022
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & unsafe,
+                f"Check ownership and permissions on {path}")
+    require(os.environ.get("KEA_DHCP_DATA_DIR") == str(KEA_STATE), "Install the current RouterBox OS unit")
+    KEA_STATE.mkdir(mode=0o700, exist_ok=True)
+    info = KEA_STATE.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+            "Expected a private Kea state directory")
+    for name in ("/run/kea", "/run/lock/kea"):
+        Path(name).mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
 def run(cfg, secrets, wireless=None):
     require(os.geteuid() == 0 and hasattr(os, "unshare"), "Service requires root and Python 3.12+")
     require(os.environ.get("INVOCATION_ID"), "Start with routerbox-os.service")
@@ -565,6 +601,9 @@ def run(cfg, secrets, wireless=None):
     generated = files(cfg, keys, wifi_keys)
     WORK.mkdir(mode=0o700)
     write_files(WORK, generated)
+
+    if cfg.extra.ha and cfg.extra.ha.sync_leases:
+        prepare_kea()
 
     for enabled, program in ((cfg.extra.wifi, "hostapd"), (cfg.extra.mesh, "wpa_supplicant"),
                              (cfg.extra.sqm, "tc"), (cfg.extra.ha, "keepalived")):
@@ -617,14 +656,21 @@ def run(cfg, secrets, wireless=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "preview", "run"))
+    parser.add_argument("action", choices=("check", "preview", "export-monitor", "run"))
     parser.add_argument("config", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--credentials", type=Path)
     parser.add_argument("--wireless-credentials", type=Path)
     parser.add_argument("--move-ports", action="store_true")
     args = parser.parse_args(argv)
     with args.config.open("rb") as source:
         cfg = parse(tomllib.load(source))
+    require(bool(args.output) == (args.action == "export-monitor"), "Use --output only with export-monitor")
+    if args.action == "export-monitor":
+        require(cfg.monitor.files(), "No monitoring enabled")
+        args.output.mkdir(mode=0o700)
+        write_files(args.output, cfg.monitor.files())
+        return
     if args.action == "run":
         require(args.move_ports, "Missing --move-ports")
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -640,9 +686,11 @@ def main(argv=None):
         print("HA", cfg.extra.ha)
     if cfg.extra.sqm:
         print("SQM", cfg.extra.sqm)
+    if cfg.monitor.files():
+        print("Management host", ", ".join(cfg.monitor.files()))
     print("WANs", [(w.name, w.output, w.mark) for w in cfg.wans])
     if args.action == "preview":
-        for name, content in files(cfg).items():
+        for name, content in {**files(cfg), **cfg.monitor.files()}.items():
             print(f"\n--- {name} ---\n{content}")
         if cfg.wans:
             print("--- balance when all WANs are up ---")

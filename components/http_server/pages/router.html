@@ -685,6 +685,43 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
   .scale{gap:9px}
 }
 @media(max-width:490px){#wall{font-size:0}#wall .i{width:19px;height:19px}}
+/* Workspace profiles and local Wi-Fi survey */
+@media(min-width:1060px){
+ :root.rail31{--rail:82px}
+ .rail31 header>.wrap{padding:24px 12px}
+ .rail31 header .brand{font-size:0;padding:0;justify-content:center;gap:0}
+ .rail31 header nav a{justify-content:center}
+ .rail31 header nav a span,.rail31 .quickNav,.rail31 .navVersion{display:none!important}
+ .rail31 header>.wrap>.flex{margin-top:auto;flex-direction:column;gap:12px;padding-top:20px}
+ .rail31 header .lang button{padding:5px 4px}
+ .rail31 header .lang{display:flex}
+}
+@media(min-width:880px){
+ .grid>.card[data-width=wide]{grid-column:1/-1}
+ .grid>.card[data-width=normal]{grid-column:auto}
+ .grid>.card[data-width=normal] :is(.survey,.flow){grid-template-columns:minmax(0,1fr)}
+ .grid>.card[data-width=normal] .lenses{flex-wrap:wrap}
+ .grid>.card[data-width=normal] #gridWifi button{min-width:0;padding:1px}
+}
+#arrange select{width:min(10rem,32vw);font-size:13px;padding:7px;border-radius:10px}
+#arrange li{flex-wrap:wrap}
+#arrange li>div{margin-left:auto;flex-wrap:wrap}
+#arrange li span{flex:1 1 142px}
+.studio31{border:1px solid var(--line);background:var(--bg);border-radius:17px;padding:16px}
+.studio31 input:not([type=checkbox]),.studio31 select{max-width:100%;min-width:0}
+.studio31 .row{gap:12px}
+.studio31 input[type=text],#desks{flex:1 1 170px}
+.studio31 h3{margin:0}
+#gridWifi.withPlan{background:var(--bg) center / 100% 100% no-repeat;padding:6px;border-radius:12px}
+#gridWifi.withPlan button{opacity:.71;border:1px solid #33415555}
+#gridWifi.withPlan button[aria-pressed=true]{opacity:.96}
+#gridWifi button[data-shift=better]{box-shadow:inset 0 -4px #0ca177}
+#gridWifi button[data-shift=worse]{box-shadow:inset 0 -4px #e06342}
+#walk[aria-pressed=true]{background:#a33530;color:#fff}
+#walkLog{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#mapDiff{color:var(--text);font-weight:600}
+.hour31{display:grid;grid-template-columns:3.7em repeat(3,minmax(0,1fr));gap:6px;align-items:center;font-size:12px}
+.hour31 span{text-align:center;padding:3px 0;border-radius:5px;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -749,7 +786,7 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
   <p id="reverted" role="status" class="notice" hidden data-en="The router restored the previous settings.">Роутер вернул предыдущие настройки.</p>
   <p id="mobileWarning" role="status" class="notice" hidden></p>
   <p id="safeMode" class="notice" hidden data-en="Recovery mode. WAN and optional services are paused. Check settings before restarting.">Аварийный режим. WAN и дополнительные службы остановлены. Проверьте настройки перед перезапуском.</p>
-  <p id="quotaStop" class="notice" hidden data-en="Mobile data paused at the monthly limit. Open Tools to allow it temporarily.">Мобильный канал приостановлен по лимиту. В разделе «Ещё» можно разрешить его временно.</p>
+  <p id="quotaStop" class="notice" hidden data-en="Mobile data paused at the cycle limit. Open Tools to allow it temporarily.">Мобильный канал приостановлен по лимиту. В разделе «Ещё» можно разрешить его временно.</p>
   <section class="stack" data-page="tools" hidden>
     <p id="toolsNote" class="notice" hidden role="status"></p>
     <div id="toolsList" class="stack"></div>
@@ -914,13 +951,24 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
           <div>
             <div class="row"><strong data-en="Room grid">План помещения</strong><small>dBm</small></div>
             <div id="gridWifi"></div>
+            <div class="row wrapline">
+              <button id="addPlan" class="link" data-en="Load floor plan">Загрузить план</button>
+              <input type="file" id="planPhoto" accept="image/jpeg,image/png" hidden>
+              <button id="removePlan" class="link" hidden data-en="Remove photo">Убрать фото</button>
+              <button id="saveMap" class="link" data-en="Save baseline">Запомнить для сравнения</button>
+            </div>
+            <small id="planNote" data-en="JPG or PNG up to 5 MB. The plan stays on this tab.">JPG или PNG до 5 МБ. План остаётся в этой вкладке.</small>
+            <div id="mapDiff" class="small" role="status"></div>
+            <button class="link" id="dropMap" hidden data-en="Forget baseline">Забыть исходную карту</button>
             <div class="flex scale"><span data-en="Weak">Слабый</span><span data-en="Fair">Средний</span><span data-en="Strong">Сильный</span></div>
           </div>
           <div class="stack">
             <h3 id="spotName"></h3>
+            <div id="walkLog" class="small" aria-live="polite"></div>
             <p class="small" data-en="Stand at the selected spot. Test between your device and the router using 192 KiB of local traffic. Results stay in this browser.">Встаньте в выбранной точке. Тест между устройством и роутером передаст 192 КиБ по локальной сети. Результаты хранятся в этом браузере.</p>
             <div class="row wrapline">
               <button class="btn primary" id="measureLan" data-en="Measure here">Измерить здесь</button>
+              <button id="walk" class="btn soft" aria-pressed="false" data-en="Start walk">Начать обход</button>
               <button class="link" id="clearSpots" data-en="Clear map">Очистить карту</button>
             </div>
             <div id="measureResult" role="status"></div>
@@ -1055,6 +1103,26 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
           </label>
           <label class="row"><span data-en="Simple mode">Простой режим</span><input id="simple" type="checkbox"></label>
         </div>
+        <div class="studio31 stack">
+          <h3 data-en="Workspaces">Рабочие столы</h3>
+          <div class="row wrapline">
+            <input id="deskName" type="text" maxlength="32" aria-label="Имя / Name" placeholder="Дача · Home">
+            <button class="btn" id="saveDesk" data-en="Save layout">Сохранить вид</button>
+          </div>
+          <div class="row wrapline">
+            <select id="desks" aria-label="Рабочий стол / Workspace"></select>
+            <button class="btn soft" id="loadDesk" data-en="Apply">Применить</button>
+            <button class="link" id="deleteDesk" data-en="Remove">Удалить</button>
+          </div>
+          <label class="row"><span data-en="Compact desktop navigation">Компактное меню на компьютере</span><input type="checkbox" id="railMode"></label>
+          <div class="row wrapline">
+            <button class="link" id="exportDesk" data-en="Export appearance">Экспорт оформления</button>
+            <button class="link" id="importButton" data-en="Import JSON">Импорт JSON</button>
+            <input type="file" accept=".json,application/json" id="importDesk" hidden>
+          </div>
+          <small id="deskNote" role="status" data-en="Up to six layouts. Files contain appearance only.">До шести рабочих столов. В файле только оформление.</small>
+          <small id="displayHelp" data-en="For a read-only tablet join the home Wi-Fi, sign out, then open /display on the router.">Для планшета с доступом только для просмотра подключитесь к домашнему Wi-Fi, выйдите из панели и откройте /display на роутере.</small>
+        </div>
         <small data-en="Saved in this browser. Some widgets appear only when data is available.">Выбор сохранится в этом браузере. Некоторые виджеты появятся только при наличии данных.</small>
         <div class="pair">
           <label class="row"><span data-en="Traffic speed">Скорость трафика</span><input type="checkbox" data-widget="ratePlot" checked></label>
@@ -1130,7 +1198,7 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
             <small data-en="Use the APN from your carrier. Allowed characters are A–Z, a–z, digits, periods and hyphens.">Укажите APN оператора. Допустимы латинские буквы, цифры, точки и дефисы.</small>
           </label>
           <label class="row"><span data-en="Auto-restart modem on failure">Автоперезапуск модема при сбое</span><input name="watchdog" type="checkbox"></label>
-          <label id="capBox" hidden><span data-en="Monthly mobile data allowance, MiB">Месячный лимит мобильного трафика, МиБ</span>
+          <label id="capBox" hidden><span data-en="Mobile data allowance per cycle, MiB">Лимит мобильного трафика за период, МиБ</span>
             <input type="number" name="mobileLimit" min="0" max="2147483647" inputmode="numeric">
             <small data-en="Warn at 80% and 100%. Internet stays on. Set 0 to disable warnings.">Предупреждения появятся при расходе 80% и 100%. Интернет останется доступным. Укажите 0, чтобы отключить уведомления.</small>
           </label>
@@ -1892,6 +1960,7 @@ function language(lang) {
     el.setAttribute('aria-label',el.title);
   });
   board.arrange();
+  board.railMode($("#railMode").checked);
   all('.help').forEach(labelHelp);
   shortcuts();
   if(!$('#connection').hidden) connectionError();
@@ -2091,6 +2160,11 @@ function renderTemperature() {
 let readBoot,readID;
 try { [readBoot,readID]=JSON.parse(localStorage.getItem('router-notice-read')); } catch {}
 function noticeText(value) {
+  if(!english && typeof value==='string'){
+    if(value==='Repeated Wi-Fi disconnects')return 'Повторные обрывы Wi-Fi. Проверьте список в разделе «Память и связь».';
+    if(/^(GitHub|VK|Telegram) check failed$/.test(value))return value.split(' ')[0]+' не ответил на проверку.';
+    if(/^(GitHub|VK|Telegram) reachable$/.test(value))return value.split(' ')[0]+' снова доступен.';
+  }
   if(!english && value==='Low RAM: reduced dashboard')return 'Мало памяти. Включён облегчённый режим.';
   if(!english && value==='RAM recovered: full dashboard')return 'Память освободилась. Панель работает в обычном режиме.';
   if(!english || typeof value!=='string') return value;
@@ -2098,6 +2172,8 @@ function noticeText(value) {
     'Нет подключения к внешней сети':'Uplink disconnected',
     'DNS не отвечает':'DNS unavailable',
     'Интернет недоступен':'Internet unavailable',
+    'Лимит мобильного трафика за период исчерпан':'Mobile data allowance exhausted',
+    'Израсходовано 80% лимита мобильного трафика за период':'80% of mobile data allowance used',
     'Месячный лимит мобильного трафика исчерпан':'Mobile data allowance exhausted',
     'Израсходовано 80% месячного лимита мобильного трафика':'80% of mobile data allowance used',
     'Низкий заряд аккумулятора':'Low battery',
@@ -2211,7 +2287,7 @@ function renderUsage() {
   $('#mobile').hidden = t?.mobileBytes == null && t?.cycleMobile == null;
   if(!t) return;
   const used=t.cycleMobile??t.mobileBytes;
-  text('billingLabel',tr('За расчётный период с ','Billing period from day ')+(t.billingDay||1)+tr('-го числа',' of the month'));
+  text('billingLabel',t.fixedCycle ? tr('Период · ','Period · ')+t.cycleDays+tr(' дн.',' days') : tr('За расчётный период с ','Billing period from day ')+(t.billingDay||1)+tr('-го числа',' of the month'));
   text('forecast',forecast(state));
   $('#csv').disabled=!t.daily?.length;
   text('mobileUsed',bytes(used));
@@ -2391,8 +2467,8 @@ function render() {
   $('#mobileWarning').hidden = !s.traffic?.mobileWarning || !cfg.mobileLimit;
   if(!$('#mobileWarning').hidden) {
     const used = Math.floor((s.traffic.cycleMobile??s.traffic.mobileBytes)*100/(cfg.mobileLimit*1048576));
-    text('mobileWarning',tr('Израсходовано '+num(used)+'% месячного лимита мобильного трафика.',
-      num(used)+'% of the monthly mobile data allowance used.'));
+    text('mobileWarning',tr('Израсходовано '+num(used)+'% лимита мобильного трафика за период.',
+      num(used)+'% of the mobile data allowance used.'));
   }
   if(page === 'overview') {
     text('mode',link);
@@ -3113,6 +3189,8 @@ const board=(()=>{
   const read=key=>{try{return JSON.parse(localStorage.getItem(key))}catch{return null}};
   const initial=widgets.map(input=>input.dataset.widget);
   const saved=read('router-order');
+  let sizes=read('router-sizes')||{};
+  if(typeof sizes!=='object'||Array.isArray(sizes))sizes={};
   let order=[...new Set([...(Array.isArray(saved)?saved:[]),...initial])].filter(k=>initial.includes(k));
   const move=(key,to)=>{
     const from=order.indexOf(key);
@@ -3144,6 +3222,18 @@ const board=(()=>{
         button.setAttribute('aria-label',(down?tr('Вниз','Down'):tr('Вверх','Up'))+' · '+title);
         button.onclick=()=>move(key,to);
       });
+      const size=document.createElement('select');
+      size.dataset.size=key;
+      size.setAttribute('aria-label',tr('Ширина','Width')+' · '+title);
+      for(const [code,ru,en] of [['auto','Авто','Auto'],['normal','Обычная','Standard'],['wide','Во всю ширину','Full width']])
+        size.add(new Option(tr(ru,en),code));
+      size.value=['normal','wide'].includes(sizes[key])?sizes[key]:'auto';
+      card.dataset.width=size.value;
+      size.onchange=()=>{
+        card.dataset.width=sizes[key]=size.value;store('router-sizes',sizes);
+        if(state)charts(state.history);
+      };
+      item.lastChild.prepend(size);
       item.ondragstart=e=>{dragged=key;e.dataTransfer.setData('text/plain',key);item.classList.add('moving')};
       item.ondragend=()=>{dragged=null;item.classList.remove('moving')};
       item.ondragover=e=>{if(dragged)e.preventDefault()};
@@ -3175,12 +3265,209 @@ const board=(()=>{
   setInterval(scheduleTheme,30000);
   document.addEventListener('visibilitychange',scheduleTheme);
 
+  // A profile is an allowlist of presentation values. Never export network,
+  // peer, floor-plan or authentication data, even from a modified browser store.
+  const widths=['auto','normal','wide'], rail=$('#railMode'), desks=$('#desks');
+  function railMode(enable){
+    rail.checked=enable;
+    document.documentElement.classList.toggle('rail31',enable);
+    for(const a of all('header nav a')){
+      const label=a.querySelector('span').textContent;
+      a.setAttribute('aria-label',label);a.title=enable?label:'';
+    }
+  }
+  railMode(read('router-compact')===true);
+  rail.onchange=()=>{store('router-compact',rail.checked);railMode(rail.checked)};
+  function profile(){
+    return {version:1,order:order.slice(),widths:initial.map(k=>widths.includes(sizes[k])?sizes[k]:'auto'),
+      visible:widgets.map(t=>t.checked),palette:$('#palette').value,color:$('#accentColor').value,
+      compact:rail.checked,dark:document.documentElement.classList.contains('dark'),
+      automatic:auto.checked,start:from.value,end:until.value};
+  }
+  function valid(d){
+    return d && d.version===1 && Array.isArray(d.order) && d.order.length===initial.length &&
+      initial.every(k=>d.order.includes(k)) && Array.isArray(d.widths) && d.widths.length===initial.length &&
+      d.widths.every(v=>widths.includes(v)) && Array.isArray(d.visible) && d.visible.length===initial.length &&
+      [...d.visible,d.compact,d.dark,d.automatic].every(v=>typeof v==='boolean') &&
+      ['mint','indigo','amber','berry','ocean','custom'].includes(d.palette) &&
+      typeof d.color==='string' && /^#[0-9a-fA-F]{6}$/.test(d.color) &&
+      [d.start,d.end].every(t=>typeof t==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)) &&
+      (!d.automatic || d.start!==d.end);
+  }
+  function note(msg,bad=false){
+    text('deskNote',msg);
+    $('#deskNote').classList.toggle('error',bad);
+  }
+  let layouts=read('router-desks');
+  layouts=Array.isArray(layouts)?layouts.filter(d=>typeof d?.title==='string' && d.title.length<=32 && valid(d.data)).slice(0,6):[];
+  function showDesks(index=0){
+    desks.replaceChildren(...layouts.map((v,i)=>new Option(v.title,i)));
+    if(layouts.length)desks.selectedIndex=Math.min(index,layouts.length-1);
+    $('#loadDesk').disabled=$('#deleteDesk').disabled=desks.disabled=!layouts.length;
+  }
+  showDesks();
+  $('#saveDesk').onclick=()=>{
+    const title=$('#deskName').value.trim(),data=profile();
+    if(!title || !valid(data))return note(tr('Укажите имя и корректное время.','Enter a name and valid hours.'),true);
+    let index=layouts.findIndex(d=>d.title===title);
+    if(index>=0 && !confirm(tr('Заменить рабочий стол?','Replace this workspace?')))return;
+    if(index<0)index=layouts.length;
+    if(index>=6)return note(tr('Сначала удалите один из шести столов.','Remove one of the six layouts first.'),true);
+    const next=layouts.slice();next[index]={title,data};
+    try{localStorage.setItem('router-desks',JSON.stringify(next))}catch{
+      return note(tr('Не удалось сохранить в браузере.','Browser storage unavailable.'),true);
+    }
+    layouts=next;showDesks(index);
+    note(tr('Рабочий стол сохранён.','Layout saved.'));
+  };
+  $('#deleteDesk').onclick=()=>{
+    if(!confirm(tr('Удалить выбранный рабочий стол?','Remove selected workspace?')))return;
+    layouts.splice(desks.selectedIndex,1);store('router-desks',layouts);showDesks();
+    $('#deskName').value='';note(tr('Удалено.','Removed.'));
+  };
+  function applyProfile(d){
+    if(!valid(d))throw Error();
+    order=d.order.slice();
+    sizes=Object.fromEntries(initial.map((k,i)=>[k,d.widths[i]]));
+    const hidden=[];
+    widgets.forEach((el,i)=>{
+      el.checked=d.visible[i];
+      const k=initial[i];if(!el.checked)hidden.push(k);
+      $(k==='resources'?'.resources':'#'+k).closest('.card').classList.toggle('widgetOff',!el.checked);
+    });
+    store('router-order',order);store('router-sizes',sizes);store('router-widgets',hidden);
+    railMode(d.compact);store('router-compact',d.compact);
+    $('#palette').value=d.palette;$('#accentColor').value=d.color;
+    theme(d.dark);
+    try{localStorage.setItem('router-theme',d.dark?'dark':'light')}catch{}
+    auto.checked=d.automatic;from.value=d.start;until.value=d.end;saveHours();
+    arrange();changeAppearance();
+    if(state)charts(state.history);
+    note(tr('Оформление применено.','Appearance applied.'));
+  }
+  $('#loadDesk').onclick=()=>{
+    const saved=layouts[desks.selectedIndex];if(!saved)return;
+    $('#deskName').value=saved.title;applyProfile(saved.data);
+  };
+  $('#exportDesk').onclick=()=>{
+    const file=new Blob([JSON.stringify(profile())],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download='routerbox-layout.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  $('#importButton').onclick=()=>$('#importDesk').click();
+  $('#importDesk').onchange=async e=>{
+    const file=e.target.files[0];if(!file)return;
+    e.target.value='';
+    try{
+      if(file.size>8192)throw Error();
+      const d=JSON.parse(await file.text());
+      if(!valid(d))throw Error();
+      if(confirm(tr('Заменить текущее оформление?','Replace the current appearance?')))applyProfile(d);
+    }catch{note(tr('Проверьте формат файла оформления.','Invalid appearance file.'),true)}
+  };
+  $('#displayHelp').hidden=!!demo;
+
   let spot=0,points=[],scope,measuring=false,history=[],boot,lens='flow';
+  let planId=0;
+  $('#addPlan').onclick=()=>$('#planPhoto').click();
+  $('#removePlan').onclick=()=>{
+    planId++;$('#gridWifi').classList.remove('withPlan');$('#gridWifi').style.backgroundImage='';
+    $('#removePlan').hidden=true;text('planNote','');
+  };
+  $('#planPhoto').onchange=async e=>{
+    const file=e.target.files[0];if(!file)return;
+    e.target.value='';
+    const id=++planId;
+    let img;
+    try{
+      if(!['image/jpeg','image/png'].includes(file.type)||file.size>5*1024*1024)throw Error();
+      img=await createImageBitmap(file);
+      if(id!==planId)return;
+      if(!img.height || !img.width || img.width*img.height>24000000)throw Error();
+      const canvas=document.createElement('canvas');canvas.width=960;canvas.height=640;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,960,640);ctx.drawImage(img,0,0,960,640);
+      $('#gridWifi').style.backgroundImage='url('+canvas.toDataURL('image/jpeg',.85)+')';
+      $('#gridWifi').classList.add('withPlan');$('#removePlan').hidden=false;
+      text('planNote',tr('План растянут до размеров сетки.','Plan fitted to the grid.'));
+    }catch{if(id===planId)text('planNote',tr('Нужен JPG или PNG до 5 МБ и 24 Мп.','Use JPG or PNG up to 5 MB and 24 MP.'))}
+    finally{img?.close()}
+  };
+  let baseline=[],walking=false,walkId=0,timer31,lastSamples=[],walkingSince;
+  const sanitizeMap=arr=>Array.isArray(arr)?arr.slice(0,24).map(n=>Number.isInteger(n)&&n<0&&n>=-127?n:null):[];
+  $('#saveMap').onclick=()=>{
+    baseline=points.slice();if(!demo)store('router-reference',baseline);plotMap();
+  };
+  $('#dropMap').onclick=()=>{
+    baseline=[];if(!demo)store('router-reference',[]);plotMap();
+  };
+  function comparison(){
+    let sum=0,count=0;
+    all('[data-spot]').forEach((el,i)=>{
+      delete el.dataset.shift;
+      if(!baseline[i]||!points[i])return;
+      const delta=points[i]-baseline[i];sum+=delta;count++;
+      if(delta)el.dataset.shift=delta>0?'better':'worse';
+      el.title+=' · Δ '+(delta>0?'+':'')+delta+' dB';
+    });
+    const diff=count?Math.round(sum/count):0;
+    $('#dropMap').hidden=!baseline.some(Boolean);
+    $('#saveMap').disabled=!points.some(Boolean)||walking;
+    text('mapDiff',$('#dropMap').hidden?'':tr('Совпало точек','Matched points')+' · '+count+
+      (count?' · Δ '+(diff>0?'+':'')+diff+' dB':''));
+  }
+  function stopWalk(){
+    walking=false;clearTimeout(timer31);walkId++;
+    $('#walk').setAttribute('aria-pressed','false');
+    text('walk',tr('Начать обход','Start walk'));
+    $('#walkLog').textContent='';
+    plotMap();
+  }
+  async function sampleWalk(){
+    clearTimeout(timer31);
+    if(!walking)return;
+    if(Date.now()-walkingSince>=900000 || document.hidden || page!=='overview'||lens!=='coverage'||state?.lightMode)return stopWalk();
+    const id=++walkId,index=spot;
+    const abort=new AbortController(),deadline=setTimeout(()=>abort.abort(),4000);
+    try{
+      let value;
+      if(demo)value=-43-(index%6)*6-Math.floor(index/6)*5;
+      else{
+        const r=await fetch('/router/sample',{method:'POST',redirect:'error',cache:'no-store',signal:abort.signal,
+          headers:{'X-Router-Measure':'2'}});
+        if(!r.ok)throw Error();
+        value=(await r.json()).rssi;
+      }
+      if(!Number.isInteger(value)||value>=0||value< -127)throw Error();
+      if(id!==walkId)return;
+      lastSamples.push(value);if(lastSamples.length>5)lastSamples.shift();
+      const sorted=lastSamples.slice().sort((a,b)=>a-b);
+      points[index]=sorted[Math.floor(sorted.length/2)];
+      if(!demo)store(scope,points);
+      text('walkLog',tr('Коснитесь следующей точки. Замеры каждые 3 с.','Tap your next spot. Sampled every 3 s.')+
+        ' '+label(index)+' · '+lastSamples.join(' / ')+' dBm');
+      plotMap();timer31=setTimeout(sampleWalk,3000);
+    }catch{
+      if(id===walkId){
+        stopWalk();text('walkLog',tr('Нет сигнала. Проверьте Wi-Fi роутера.','No sample. Check the router Wi-Fi.'));
+      }
+    }finally{clearTimeout(deadline)}
+  }
+  $('#walk').onclick=()=>{
+    if(walking)return stopWalk();
+    walking=true;walkingSince=Date.now();lastSamples=[];
+    text('walk',tr('Остановить обход','Stop walk'));
+    $('#walk').setAttribute('aria-pressed','true');
+    plotMap();sampleWalk();
+  };
+  for(const ev of ['visibilitychange','pagehide','hashchange'])
+    window.addEventListener(ev,()=>{if(walking)stopWalk()});
+  for(const button of all('[data-lens]'))button.addEventListener('click',()=>{if(walking)stopWalk()});
   const label=n=>'ABCDEF'[n%6]+(1+Math.floor(n/6));
   for(let i=0;i<24;i++){
     const tile=document.createElement('button');
     tile.dataset.spot=i;
-    tile.onclick=()=>{spot=i;$('#measureResult').textContent='';plotMap()};
+    tile.onclick=()=>{spot=i;$('#measureResult').textContent='';lastSamples=[];plotMap();if(walking)sampleWalk()};
     $('#gridWifi').append(tile);
   }
   function plotMap(){
@@ -3200,8 +3487,10 @@ const board=(()=>{
       if(strongest<0 || n>points[strongest])strongest=i;
     });
     text('spotName',tr('Точка ','Spot ')+label(spot)+(points[spot]?' · '+points[spot]+' dBm':''));
-    $('#measureLan').disabled=measuring || !(demo || state?.adminSet) || !!state?.lightMode;
-    $('#clearSpots').disabled=measuring || weakest<0;
+    comparison();
+    $('#walk').disabled=measuring || (!walking && (!(demo || state?.adminSet) || !!state?.lightMode));
+    $('#measureLan').disabled=walking || measuring || !(demo || state?.adminSet) || !!state?.lightMode;
+    $('#clearSpots').disabled=walking || measuring || weakest<0;
     const low=points[weakest],range=points[strongest]-low;
     text('advice',points.filter(Boolean).length<2 ?
       tr('Отметьте хотя бы две точки в разных частях помещения.','Measure at least two spots in different parts of the room.') :
@@ -3378,6 +3667,7 @@ const board=(()=>{
     const key=demo?'demo':'router-coverage';
     if(scope!==key){
       scope=key;
+      baseline=demo?[]:sanitizeMap(read("router-reference"));
       const saved=demo?[-43,-46,-52,-55,-64,-71,-45,-51,-56,-57,-66,-75,-52,-54,-61,-66,-71,-79,-54,-59,-65,-69,-75,-83]:read(scope);
       points=Array.isArray(saved)?saved.slice(0,24).map(n=>Number.isInteger(n)&&n>=-127&&n<0?n:null):[];
       plotMap();
@@ -3387,7 +3677,7 @@ const board=(()=>{
     else if(lens==='coverage')plotMap();
     else timeline();
   }
-  return {arrange,scheduleTheme,update};
+  return {arrange,scheduleTheme,update,railMode};
 })();
 let lang = 'ru';
 let dark = false;

@@ -29,6 +29,8 @@ timezone = "Europe/Moscow"
 # users = []
 # notify = []
 # backups = []
+# quiet_hours = "22:00-08:00"
+# quiet_timezone = "Europe/Moscow"  # UTC by default
 
 # [vk]
 # group_id = 0
@@ -37,6 +39,13 @@ timezone = "Europe/Moscow"
 # users = []
 # notify = []
 # backups = []
+# quiet_hours = "22:00-08:00"
+# quiet_timezone = "Europe/Moscow"
+
+# [incidents]
+# Requires events = true and the listed messengers. Replace these private IDs.
+# on_call = { home = ["telegram/123456789", "vk/987654321"] }
+# escalate_after = 300  # seconds, 60 to 86400
 
 # [ntfy]
 # url = "https://ntfy.home.arpa/routerbox"
@@ -45,6 +54,7 @@ timezone = "Europe/Moscow"
 
 # [ops]
 # fleet = false
+# maintenance = true  # enable the local log of planned work on providers' links
 # monthly_pdf = true
 # alerts = false
 # spike_mib = 100

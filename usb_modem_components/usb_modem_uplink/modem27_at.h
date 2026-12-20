@@ -14,6 +14,14 @@ static bool s_automatic, s_fallback;
 static const char *s_context;
 static const modem30_profile_t *s_profiles;
 static unsigned s_default_slot=1, s_dial_slot;
+static const uint32_t *s_watch_salt;
+
+void usb_modem_watch(const uint32_t *salt)
+{
+    static uint32_t stored[4];
+    if (salt) memcpy(stored,salt,sizeof(stored));
+    s_watch_salt=salt ? stored : NULL;
+}
 // At most one automatic re-enumeration per slot and boot. A candidate is
 // recomputed on the new session, never sent blindly to a replacement SIM.
 static struct { bool used; const char *failed; } s_retry[2];
@@ -97,6 +105,7 @@ static void modem27_rx(usbh_cdc_port_handle_t port, void *unused)
         }
     }
     xSemaphoreGive(s_serial);
+    if (s_watch_salt) mbedtls_platform_zeroize(buf,sizeof(buf));
 }
 
 static void modem27_attach(usbh_cdc_device_event_data_t *data, const usb_modem_id_t *id)
@@ -262,6 +271,41 @@ static void modem29_read(modem27_radio_t *info, at_reply_t *r)
     if (modem27_query(session,"AT+QTEMP\r",r,false)==ESP_OK) modem29_temperature(r->data,info);
 }
 
+// Keep private card data inside the read worker. Read at most once a
+// minute during antenna alignment, and again after a slot/session change.
+static uint64_t modem31_card(const modem27_radio_t *info, at_reply_t *r, uint64_t prior)
+{
+    static TickType_t last;
+    static unsigned session, slot;
+    if (!s_watch_salt || info->sim!=SIM_READY || info->slot_pending) {
+        session=0;
+        return 0;
+    }
+    TickType_t now=xTaskGetTickCount();
+    if (session==info->session && slot==info->slot && now-last<pdMS_TO_TICKS(60000)) return prior;
+    last=now;
+    session=info->session;
+    slot=info->slot;
+    xSemaphoreTake(s_serial,portMAX_DELAY);
+    bool quectel=s_quectel;
+    xSemaphoreGive(s_serial);
+    uint64_t tag=0;
+    if (modem27_query(session,quectel ? "AT+QCCID\r" : "AT+CCID\r",r,false)==ESP_OK) {
+        const char *id=modem31_iccid(r->data);
+        if (id) {
+            uint8_t input[16+20], digest[32];
+            size_t n=strspn(id,"0123456789");
+            memcpy(input,s_watch_salt,16);
+            memcpy(input+16,id,n);
+            if (!mbedtls_sha256(input,16+n,digest,0)) memcpy(&tag,digest,sizeof(tag));
+            mbedtls_platform_zeroize(input,sizeof(input));
+            mbedtls_platform_zeroize(digest,sizeof(digest));
+        }
+    }
+    mbedtls_platform_zeroize(r,sizeof(*r));
+    return tag;
+}
+
 static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char *network, size_t net_len)
 {
     modem27_radio_t info;
@@ -269,6 +313,7 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
     unsigned session = info.session;
     uint8_t prior_slot=info.slot, prior_spn=info.spn;
     int prior_sim=info.sim;
+    uint64_t prior_card=info.card;
     at_reply_t r;
     int rssi;
     info = (modem27_radio_t){.session=session, .registration=-1, .rssi=-999,
@@ -315,8 +360,9 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
         }
     }
     modem29_read(&info,&r);
+    info.card=modem31_card(&info,&r,prior_card);
     if (info.sim==SIM_READY && modem30_mode(&info)==PROFILE30_AUTO) {
-        if (prior_sim==SIM_READY && prior_slot==info.slot) info.spn=prior_spn;
+        if (prior_sim==SIM_READY && prior_slot==info.slot && prior_card==info.card) info.spn=prior_spn;
         else if (modem27_query(session,"AT+CRSM=176,28486,0,0,17\r",&r,false)==ESP_OK)
             info.spn=modem30_spn(r.data);
     }

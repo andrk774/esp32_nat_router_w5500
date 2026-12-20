@@ -8,16 +8,19 @@ typedef struct {
     uint8_t version, gps, share_gps, contact, rtu, slave, function, leak;
     uint16_t reg;
     uint8_t esp[6], ble[6];
+    uint8_t ds, pms;
 } sensor_cfg_t;
+#define SENSOR_V2_SIZE offsetof(sensor_cfg_t, ds)
+_Static_assert(SENSOR_V2_SIZE == 22, "legacy sensor layout changed");
 
 static inline sensor_cfg_t sensor_defaults(void)
 {
-    return (sensor_cfg_t){.version = 2, .slave = 1, .function = 4};
+    return (sensor_cfg_t){.version = 3, .slave = 1, .function = 4};
 }
 
 static inline uint64_t sensor_pins(const sensor_cfg_t *cfg)
 {
-    return (cfg->gps ? SENSOR_GPS : 0) | (cfg->contact ? SENSOR_CASE : 0) |
+    return (cfg->gps || cfg->pms ? SENSOR_GPS : 0) | (cfg->ds ? SENSOR_DS : 0) | (cfg->contact ? SENSOR_CASE : 0) |
            (cfg->rtu ? SENSOR_RTU : 0) | (cfg->leak ? SENSOR_LEAK : 0);
 }
 
@@ -29,7 +32,9 @@ static inline bool sensor_mac_set(const uint8_t mac[6])
 static inline bool sensor_valid(const sensor_cfg_t *cfg)
 {
     // Byte 7 was reserved and always zero on 2.9.
-    return ((cfg->version == 1 && !cfg->leak) || (cfg->version == 2 && cfg->leak <= 1)) &&
+    return ((cfg->version == 1 && !cfg->leak) || (cfg->version >= 2 && cfg->version <= 3 && cfg->leak <= 1)) &&
+           (cfg->version == 3 || (!cfg->ds && !cfg->pms)) &&
+           cfg->ds <= 1 && cfg->pms <= 1 && !(cfg->gps && cfg->pms) &&
            cfg->gps <= 1 &&
            cfg->share_gps <= cfg->gps && cfg->contact <= 1 && cfg->rtu <= 1 &&
            cfg->slave && cfg->slave <= 247 && (cfg->function == 3 || cfg->function == 4) &&
@@ -63,6 +68,11 @@ static inline bool sensor_mac(const char *s, uint8_t mac[6])
 static inline bool sensor_parse(const cJSON *in, sensor_cfg_t *cfg)
 {
     *cfg = sensor_defaults();
+    const cJSON *ds = cJSON_GetObjectItemCaseSensitive(in, "ds");
+    const cJSON *pms = cJSON_GetObjectItemCaseSensitive(in, "pms");
+    if ((ds || pms) && (!cJSON_IsBool(ds) || !cJSON_IsBool(pms))) return false;
+    cfg->ds = cJSON_IsTrue(ds);
+    cfg->pms = cJSON_IsTrue(pms);
     const cJSON *leak = cJSON_GetObjectItemCaseSensitive(in, "leak");
     if (leak && !cJSON_IsBool(leak)) return false;
     cfg->leak = cJSON_IsTrue(leak);
@@ -252,6 +262,38 @@ static inline bool sensor_ad(const uint8_t *p, size_t n, sensor_env_t *out)
             return sensor_bthome(p+3, len-3, out);
         n -= len+1;
         p += len;
+    }
+    return false;
+}
+
+// Plantower active-mode frame. Keep possible partial headers on a bad
+// checksum or truncated frame. Report the atmospheric values, not CF=1.
+typedef struct { uint8_t data[32], used; } pms_t;
+
+static inline bool sensor_pm(pms_t *p, uint8_t byte, uint16_t pm[3])
+{
+    static const uint8_t header[] = {0x42, 0x4d, 0, 28};
+    uint8_t *data = p->data;
+    data[p->used++] = byte;
+    while (p->used) {
+        size_t n = p->used < sizeof(header) ? p->used : sizeof(header);
+        if (!memcmp(data,header,n)) {
+            if (p->used < sizeof(p->data)) return false;
+            int sum = 0;
+            for (int i = 0; i < 30; i++) sum += data[i];
+            if (!data[29] && sum == (data[30] << 8 | data[31])) {
+                p->used = 0;
+                unsigned a = data[10] << 8 | data[11], b = data[12] << 8 | data[13];
+                unsigned c = data[14] << 8 | data[15];
+                if (a > b || b > c || c == UINT16_MAX) return false;
+                pm[0] = a;
+                pm[1] = b;
+                pm[2] = c;
+                return true;
+            }
+        }
+        --p->used;
+        memmove(data,data+1,p->used);
     }
     return false;
 }

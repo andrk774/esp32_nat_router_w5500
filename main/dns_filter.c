@@ -16,6 +16,7 @@
 #include "dns_filter_core.h"
 #include "rb27_network.h"
 #include "rb27.h"
+#include "rb31_diag.h"
 #include "rb28_rules.h"
 #include "rb27_family.h"
 #include "router_control.h"
@@ -382,9 +383,11 @@ static void dns_task(void *arg)
     for (;;) {
         last_pass=xTaskGetTickCount();
         dns_live=true;
-        if (atomic_exchange(&reopen,false) || consecutive_errors>=10) {
+        bool stale=rb31_heartbeat(RB31_DNS);
+        if (atomic_exchange(&reopen,false) || consecutive_errors>=10 || stale) {
             dns_live=false;
             rebuild_sockets(relay,doh);
+            if (stale) rb31_recovered(RB31_DNS);
             max_fd=relay->listener > relay->resolver ? relay->listener : relay->resolver;
             consecutive_errors=0;
         }

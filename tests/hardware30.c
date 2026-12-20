@@ -7,7 +7,7 @@
 static void configuration(void)
 {
     hw_config_t c = hw_defaults();
-    assert(c.version == 4 && HW_V3_SIZE == 42 && !hw_pins(&c));
+    assert(c.version == 5 && HW_V3_SIZE == 42 && !hw_pins(&c));
     assert(!c.shed && !c.pwm && !c.ota_guard && !c.co2 && !c.eink);
     uint8_t old[42] = {3,1,0,0,0,0,0,0,10,0,0,0,0,0,40,20};
     memcpy(&c, old, sizeof(old));

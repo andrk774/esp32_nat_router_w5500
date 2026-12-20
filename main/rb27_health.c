@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "recovery.h"
 #include "rb29_health.h"
+#include "rb31_diag.h"
 
 typedef struct { char ip[2][16]; } probes_t;
 typedef struct { unsigned boots,crashes,reset[8],run,duration,elapsed,low,peak,offline; } log_t;
@@ -209,11 +210,14 @@ void rb27_health_status(cJSON *out)
     cJSON_AddStringToObject(out,"secondary",probes.ip[1]);
     cJSON_AddNumberToObject(out,"failbackMinutes",rb30_failback_minutes());
     rb29_wan_status(out);
+    rb31_diagnostics(out);
 }
 
 esp_err_t rb27_health_action(const char *op,const cJSON *in,cJSON *out)
 {
     if (!ready || rb27_safe_mode()) return ESP_ERR_INVALID_STATE;
+    if (!strcmp(op,"monitor")) return rb27_mini() ? ESP_ERR_INVALID_STATE : rb31_configure(in);
+    if (!strcmp(op,"reopen")) return rb31_reopen(in);
     if (!strcmp(op,"dns")) return rb29_reopen_dns() ? ESP_OK : ESP_ERR_INVALID_STATE;
     if (!strcmp(op,"failback")) {
         const cJSON *m=cJSON_GetObjectItemCaseSensitive(in,"minutes");

@@ -29,6 +29,10 @@ int main(void)
     }
     assert(recovery_version(3,false)!=ESP_OK);
     nvs_set_str(SETTINGS,"web_password","revision");
+    unsigned items=0;
+    assert(recovery_rehearse(0,&items)==ESP_OK && items==2);
+    assert(!strcmp((char*)lookup(SETTINGS,"web_password")->data,"revision"));
+    assert(!recovery_pending() && recovery_rehearse(3,&items)!=ESP_OK);
     fail_key="copy1";
     assert(recovery_version(0,false)!=ESP_OK);
     assert(recovery_version(0,true)==ESP_OK);
@@ -53,6 +57,7 @@ int main(void)
     stored=fopen(temp,"wb");
     assert(fwrite(cipher,1,n,stored)==n && !fclose(stored));
     assert(write_marker("copy3",(UINT64_C(1)<<32)|esp_crc32_le(0,cipher,n))==ESP_OK);
+    assert(recovery_rehearse(2,&items)!=ESP_OK && !recovery_pending());
     assert(recovery_version(2,true)!=ESP_OK && !recovery_pending());
     assert(recovery_has_ota_backup() && !recovery_allow_format());
     assert(!recovery_pending() && !access(path_a, F_OK));

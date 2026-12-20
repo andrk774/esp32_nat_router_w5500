@@ -251,6 +251,12 @@ esp_err_t rb27_maintenance_action(const char *op,const cJSON *in,cJSON *out)
             return ESP_ERR_INVALID_STATE;
         return write_plan(NULL);
     }
+    if (!strcmp(op,"rehearse")) {
+        unsigned count;
+        esp_err_t result=recovery_rehearse(integer(in,"slot",2),&count);
+        if (result==ESP_OK) cJSON_AddNumberToObject(out,"restored",count);
+        return result;
+    }
     if (!strcmp(op,"compare")) {
         recovery_patch_t unused;
         return recovery_prepare(integer(in,"from",RECOVERY_LIVE),integer(in,"slot",2),NULL,out,&unused);

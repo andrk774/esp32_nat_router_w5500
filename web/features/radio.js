@@ -30,6 +30,15 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     <strong data-radio="live"></strong>
     <small data-radio="status" role="status"></small>
     <strong data-radio="limited" role="status"></strong>
+    <small data-radio="card" role="status"></small>
+    <div class="tile stack" data-radio="changed" hidden>
+      <strong data-radio="reviewHint" role="status"></strong>
+      <small>${tr('Проверьте тариф и APN. Пока карта не подтверждена, автосмена SIM и аварийные SMS приостановлены. Счётчики сохраняются.',
+        'Review the plan and APN. Automatic SIM changes and outage SMS are paused until you confirm the card. Counters stay in place.')}</small>
+      ${button('match','')}
+      ${button('editPlan',tr('Выбрать тариф','Choose a plan'))}
+      ${button('review',tr('Оставить сохранённый тариф','Keep the saved plan'))}
+    </div>
     ${button('select','')}
     <small>${tr('Смена SIM доступна на модемах Quectel с QDSIM и двумя подключёнными слотами. Проверьте APN и PIN обеих карт.',
       'Switching requires a Quectel modem with QDSIM and two wired slots. Check the APN and PIN for both cards.')}</small>
@@ -38,12 +47,24 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
       'EC25 compares connectivity, RSRP range and average within one network. It needs at least three samples on each of two bands. The mask takes effect on the next modem boot.')}</small>
     ${button('load',tr('Показать тарифы и историю','Show plans and history'))}
     <div class="stack" style="overflow-wrap:anywhere" data-radio="details" hidden>
-      <strong>${tr('Пакеты на расчётный месяц','Billing cycle allowances')}</strong>
+      <strong>${tr('Пакеты на расчётный период','Billing cycle allowances')}</strong>
       <small data-radio="clock"></small>
+      <label>${tr('Обновление пакетов и лимитов','Allowance and cap renewal')}
+        <select data-radio="cycleDays">
+          <option value="0">${tr('Ежемесячно','Monthly')}</option>
+          <option value="28">${tr('Каждые 28 дней','Every 28 days')}</option>
+          <option value="30">${tr('Каждые 30 дней','Every 30 days')}</option>
+        </select>
+      </label>
+      <label data-radio="fixed" hidden>${tr('Дата одного из обновлений','A renewal date')}
+        <input data-radio="anchor" type="date" min="2024-01-01" max="2099-12-31" required disabled>
+      </label>
+      <small>${tr('Укажите дату обновления у оператора по времени роутера. Для ежемесячного периода действует день из настроек обслуживания. При смене периода расход SIM сохраняется до следующей границы.',
+        'Use a carrier renewal date in router local time. Monthly cycles use the day in Maintenance. Changing the cycle keeps SIM usage until the next renewal.')}</small>
       <small>${tr('В расчётной стоимости каждый ГиБ учитывается по заданной цене. Нулевой пакет отключает автопереход. Общий лимит роутера сохраняется.',
         'Estimated cost uses your rate for every GiB. A zero allowance disables automatic switching. The router’s global cap still applies.')}</small>
       <strong data-radio="combined"></strong>
-      ${number('budget',tr('Предел расходов обеих SIM за месяц, ₽','Monthly spending cap for both SIMs, ₽'),1000000,.01)}
+      ${number('budget',tr('Предел расходов обеих SIM за период, ₽','Spending cap for both SIMs per cycle, ₽'),1000000,.01)}
       <small>${tr('0 отключает предел. Укажите обе цены. При достижении суммы роутер блокирует мобильный канал до следующего периода. Это оценка по трафику без абонплаты, SMS и округления оператора.',
         '0 disables the cap. Set both rates. The router blocks mobile data at the cap until the next cycle. This traffic estimate excludes fixed fees, SMS and carrier rounding.')}</small>
       <small data-radio="important"></small>
@@ -51,6 +72,8 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
         'Set the MAC list in Internet access and Wi-Fi. On any mobile uplink only listed devices can use the last share of each nonzero allowance. 0 disables the reserve.')}</small>
       <small>${tr('Для отдельных APN оставьте APN в настройках сети пустым. Нужен PPP с отдельным портом AT. Профиль выбирает QDSIM, иначе укажите слот ниже.',
         'For separate APNs, leave the Network APN blank. PPP with a dedicated AT port is required. QDSIM selects the slot, otherwise choose it below.')}</small>
+      <small>${tr('Рекомендация на сутки делит остаток пакета поровну на оставшиеся дни, включая сегодня. Общие лимиты могут быть ниже.',
+        'The daily recommendation divides each remaining allowance over the days left, including today. Combined limits may be lower.')}</small>
       ${slotForm(1)}${slotForm(2)}
       <label>${tr('Профиль SIM без QDSIM','SIM profile without QDSIM')}${select('slot')}</label>
       <div class="pair">
@@ -58,8 +81,14 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
         ${number('end',tr('До, ч','Until, h'),23)}
       </div>
       <small>${tr('Время роутера. Одинаковые часы оставляют только дневной пакет.','Router local time. Equal hours use only the day allowance.')}</small>
-      ${checkbox('rollover',tr('Переносить остаток на следующий месяц','Carry unused data into the next cycle'))}
+      ${checkbox('rollover',tr('Переносить остаток на следующий период','Carry unused data into the next cycle'))}
       ${checkbox('autoSim',tr('При исчерпании пакета менять SIM один раз за период','Switch SIM once per cycle when data runs out'))}
+      ${checkbox('qualitySim',tr('Менять SIM при ухудшении связи','Switch SIM when quality drops'))}
+      <small>${tr('Сначала проверьте обе карты по очереди. Нужны три замера на каждом слоте. При трёх сбоях или слабом сигнале роутер может перейти на проверенную SIM. Пауза между сменами от 30 минут.',
+        'Test both cards in turn. Each slot needs three readings. Three failures or persistent weak signal can trigger a switch to a proven SIM. Changes are at least 30 minutes apart.')}</small>
+      ${checkbox('simWatch',tr('Предлагать выбор тарифа при замене SIM','Suggest a plan when the SIM changes'))}
+      <small>${tr('Нужен модем с отдельным портом AT и поддержкой чтения ICCID. Роутер хранит только локальный отпечаток карты. Без подтверждения карты автоматические смены SIM и аварийные SMS приостановлены.',
+        'Requires a dedicated AT port and ICCID support. Only a local card fingerprint is stored. Automatic switching and outage SMS pause while the card is unverified.')}</small>
       ${checkbox('alerts',tr('Платное SMS после трёх минут без интернета','Billable SMS after three minutes offline'))}
       <label data-radio="recipient">${tr('Номер получателя','Recipient')}
         <input type="tel" autocomplete="off" data-radio="phone" pattern="[+][1-9][0-9]{7,14}" maxlength="16" placeholder="+79001234567">
@@ -92,8 +121,8 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     unregistered:tr('Нет регистрации','Unregistered'),searching:tr('Поиск сети','Searching'),
     denied:tr('Сеть отказала','Registration denied'),upstream:tr('Нет доступа в интернет','Upstream failure')
   };
-  const jobs=['',tr('Смена SIM','SIM change'),tr('Автосмена SIM','Automatic SIM change'),tr('Диапазон LTE','LTE band'),'SMS'];
-  let state={},loaded=false,important=0;
+  const jobs=['',tr('Смена SIM','SIM change'),tr('Автосмена SIM','Automatic SIM change'),tr('Диапазон LTE','LTE band'),'SMS',tr('Смена SIM по качеству','Quality-based SIM change')];
+  let state={},loaded=false,important=0,savedPlans=[];
   for(const i of [1,2]){
     const mode=el('apnMode'+i),input=el('apn'+i);
     mode.onchange=()=>{
@@ -119,6 +148,8 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
       const title=k==='day'?tr('День','Day'):tr('Ночь','Night');
       node(target,'small',title+' · '+mib(used)+(limit?' / '+mib(limit):'')+
         (remaining?tr(' · перенос ',' · carried ')+mib(remaining):''));
+      if(Number.isFinite(p[k+'Daily'])) node(target,'small',
+        tr('Рекомендация на сутки · ','Recommended per day · ')+mib(p[k+'Daily']));
       if(limit){
         const meter=node(target,'meter','');
         meter.setAttribute('aria-label',title);
@@ -127,6 +158,8 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
         meter.style.width='100%';
       }
     }
+    if(Number.isInteger(p.qualitySamples)) node(target,'small',
+      tr('Замеры для автосмены · ','Quality readings · ')+p.qualitySamples+' / 3');
     node(target,'small',tr('За всё время ','All time ')+mib(p.total));
     node(target,'strong',tr('Расход ','Cost ')+money(p.cost)+tr(' · пополнения ',' · top-ups ')+money(p.credit));
   }
@@ -139,8 +172,10 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
   function show(report){
     if(!report?.plans || report.plans.length!==2) return;
     el('details').hidden=false;
+    savedPlans=report.plans;
     el('load').textContent=tr('Обновить показатели','Refresh readings');
-    el('clock').textContent=report.synced?'':tr('Ожидается синхронизация часов.','Waiting for clock synchronization.');
+    el('clock').textContent=!report.synced?tr('Проверьте часы и счётчики.','Check the clock and counters.'):
+      report.daysLeft?tr('Дней до обновления, включая сегодня · ','Days left, including today · ')+report.daysLeft:'';
     el('credit').disabled=!report.synced;
     important=report.important||0;
     el('important').textContent=tr('Важных устройств в списке · ','Important devices listed · ')+important;
@@ -149,8 +184,11 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     if(!loaded){
       loaded=true;
       el('budget').value=(report.budget||0)/100;
+      el('cycleDays').value=report.cycleDays||0;
+      if(report.anchor) el('anchor').value=String(report.anchor).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+      el('cycleDays').onchange();
       for(const id of ['slot','start','end']) el(id).value=report[id];
-      for(const id of ['rollover','autoSim','alerts']) el(id).checked=!!report[id];
+      for(const id of ['rollover','autoSim','qualitySim','simWatch','alerts']) el(id).checked=!!report[id];
       el('phone').required=!report.alerts;
       el('phoneHint').textContent=report.alerts?tr('Оставьте пустым, чтобы сохранить прежний номер.','Leave blank to keep the saved number.'):'';
       el('alerts').onchange();
@@ -194,6 +232,31 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
   }
   const read=async()=>show(await send('report'));
   el('load').onclick=read;
+  el('cycleDays').onchange=()=>{ el('fixed').hidden=el('anchor').disabled=el('cycleDays').value==='0'; };
+  el('editPlan').onclick=async()=>{
+    if(!loaded) await read();
+    if(loaded && state.review) el('day'+state.slot).focus();
+  };
+  el('match').onclick=async()=>{
+    const {slot,matchSlot,review}=state;
+    if(!matchSlot || !review) return;
+    if(!loaded) await read();
+    if(!loaded || state.review!==review || state.slot!==slot || state.matchSlot!==matchSlot) return;
+    if(!confirm(tr('Подставить пакеты и цену из другого слота? Проверьте значения и APN перед сохранением.',
+      'Fill in allowances and rate from the other slot? Check the values and APN before saving.'))) return;
+    const p=savedPlans[matchSlot-1];
+    el('day'+slot).value=p.day;
+    el('night'+slot).value=p.night;
+    el('rate'+slot).value=p.rate/100;
+    el('day'+slot).focus();
+  };
+  el('review').onclick=()=>{
+    const {slot,session,review}=state;
+    if(review && confirm('SIM '+slot+' · '+tr(
+      'Подтвердить замену карты и применить сохранённый тариф? Изменения в форме не сохранятся. Автоматические действия возобновятся.',
+      'Confirm this card and keep the saved plan? Form edits will stay unsaved. Automatic actions will resume.')))
+      send('review',{confirm:true,slot,session,review});
+  };
   el('select').onclick=()=>{
     const slot=3-state.slot;
     if(confirm(tr('Связь PPP прервётся. Возможны расходы. Перейти на SIM ','PPP will drop. Charges may apply. Switch to SIM ')+slot+'?'))
@@ -212,9 +275,10 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     for(const input of el('details').querySelectorAll('input')){
       if(input!==el('amount') && !input.reportValidity()) return;
     }
-    const opts={confirm:true,budget:Math.round(el('budget').value*100)};
+    const opts={confirm:true,budget:Math.round(el('budget').value*100),
+      cycleDays:+el('cycleDays').value,anchor:el('anchor').disabled?0:Number(el('anchor').value.replace(/-/g,''))};
     for(const key of ['slot','start','end']) opts[key]=Number(el(key).value);
-    for(const key of ['rollover','autoSim','alerts']) opts[key]=el(key).checked;
+    for(const key of ['rollover','autoSim','qualitySim','simWatch','alerts']) opts[key]=el(key).checked;
     opts.phone=el('phone').value;
     opts.plans=[1,2].map(i=>({day:+el('day'+i).value,night:+el('night'+i).value,
       rate:Math.round(el('rate'+i).value*100),reserve:+el('reserve'+i).value,
@@ -237,7 +301,7 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
         return;
       }
     }
-    if(opts.autoSim && opts.plans.some(p=>!p.day)){
+    if((opts.autoSim||opts.qualitySim) && opts.plans.some(p=>!p.day)){
       alert(tr('Для автосмены задайте дневные пакеты обеих SIM.','Set both day allowances to enable automatic switching.'));
       return;
     }
@@ -245,7 +309,7 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
       'Save plans and reboot? Confirm settings after restart.');
     if(opts.plans.some(p=>p.apnMode)) message+=tr('\nНастройка APN меняет профиль модема. При автоподборе возможен один повтор с перезапуском USB на слот за загрузку.',
       '\nAPN setup changes the modem profile. Automatic selection can restart USB once per slot per boot.');
-    if(opts.autoSim) message+=tr('\nСмена SIM прервёт PPP и может привести к расходам.','\nSIM changes interrupt PPP and can incur charges.');
+    if(opts.autoSim||opts.qualitySim) message+=tr('\nСмена SIM прервёт PPP и может привести к расходам.','\nSIM changes interrupt PPP and can incur charges.');
     if(opts.alerts) message+=tr('\nРазрешить платные SMS на ','\nAllow billable SMS to ')+(opts.phone||tr('прежний номер','the existing number'))+'?';
     if(confirm(message) && (await send('save',opts))?.ok) el('phone').value='';
   };
@@ -270,6 +334,15 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
       'Mobile data blocked. Check the spending cap, clock and statistics.'):state.reserving?
       tr('Резерв активен. Мобильный интернет доступен только важным устройствам.',
         'Reserve active. Only important devices can use mobile data.'):'';
+    el('card').textContent=state.cardRead===false?tr(
+      'Карта не опознана. Автосмена SIM и аварийные SMS приостановлены.',
+      'Card unverified. Automatic SIM changes and outage SMS are paused.'):'';
+    el('changed').hidden=!state.review;
+    el('reviewHint').textContent=state.review?tr('Замена карты в слоте SIM ','Card changed in slot SIM ')+state.slot:'';
+    el('match').hidden=!state.matchSlot;
+    if(state.matchSlot) el('match').textContent=tr('Карта знакома · подставить тариф SIM ',
+      'Card recognized · use plan from SIM ')+state.matchSlot;
+    el('review').disabled=demo||!!state.busy||!state.review;
     el('pick').disabled=demo||!!state.busy||!state.pick;
     el('select').disabled=demo||!!state.busy||!state.dual;
     el('select').textContent=state.dual?tr('Перейти на SIM ','Switch to SIM ')+(3-state.slot):
@@ -279,8 +352,9 @@ RB.add('radio','LTE и тарифы SIM','LTE and SIM plans',(box,{tr,send,demo}
     if(demo && data.report) show(data.report);
   };
 },{slot:1,dual:true,band:3,pick:3,ca:[3,7],temperature:45,report:{
-  slot:1,start:23,end:7,rollover:true,synced:true,budget:75000,important:1,
+  slot:1,start:23,end:7,rollover:true,synced:true,budget:75000,important:1,daysLeft:18,
   plans:[1,2].map(i=>({day:10240,night:4096,dayUsed:i*1850000000,nightUsed:45000000,
+    dayDaily:Math.floor((10240*1048576+520000000-i*1850000000)/18),nightDaily:Math.floor((4096*1048576-45000000)/18),
     apnMode:i===1?2:1,reserve:10*i,dayCarry:520000000,nightCarry:0,rate:5500,cost:9707*i,total:32000000000*i,credit:30000})),
   carriers:[{name:'25001',samples:68,good:65,rsrp:-92,spread:9},{name:'25002',samples:24,good:20,rsrp:-105,spread:16}],
   bands:[{name:'25001',band:3,samples:47,good:46,rsrp:-90,spread:7},{name:'25001',band:7,samples:21,good:19,rsrp:-96,spread:9}],

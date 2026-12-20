@@ -1,6 +1,7 @@
 """Optional RouterBox OS radio, shaping and gateway failover settings."""
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
+import json
 import re
 
 PRIVATE = [IPv4Network(x) for x in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
@@ -95,6 +96,37 @@ class Failover:
     vrid: int
     local: IPv4Address
     peer: IPv4Address
+    sync_leases: bool = False
+
+    def kea(self, lan, vip):
+        # Kea runs on both physical addresses independently of VIP ownership.
+        net = vip.network
+        peers = [{"name": f"rb{i}", "role": role, "auto-failover": True,
+                  "url": f"https://{vip.ip + i}:8001/"}
+                 for i, role in enumerate(("primary", "standby"), 1)]
+        pair = {
+            "this-server-name": f"rb{self.node}", "mode": "hot-standby", "peers": peers,
+            "send-lease-updates": True, "sync-leases": True,
+            "heartbeat-delay": 10000, "max-response-delay": 60000, "max-ack-delay": 10000,
+            "max-unacked-clients": 1, "restrict-commands": True, "require-client-certs": True,
+            "trust-anchor": "/etc/kea/routerbox-ca.pem", "cert-file": "/etc/kea/routerbox-cert.pem",
+            "key-file": "/etc/kea/routerbox-key.pem",
+            "multi-threading": {"enable-multi-threading": True, "http-dedicated-listener": True},
+        }
+        dhcp = {
+            "interfaces-config": {"interfaces": [f"{lan}/{self.local}"], "service-sockets-require-all": True},
+            "multi-threading": {"enable-multi-threading": True, "thread-pool-size": 2, "packet-queue-size": 64},
+            "lease-database": {"type": "memfile", "name": "kea-leases4.csv", "persist": True},
+            "hooks-libraries": [{"library": "libdhcp_lease_cmds.so"},
+                                {"library": "libdhcp_ha.so", "parameters": {"high-availability": [pair]}}],
+            "valid-lifetime": 43200,
+            "subnet4": [{
+                "id": 1, "subnet": str(net),
+                "pools": [{"pool": f"{vip.ip + 3} - {net.broadcast_address - 1}", "client-class": "HA_rb1"}],
+                "option-data": [{"name": name, "data": str(vip.ip)} for name in ("routers", "domain-name-servers")],
+            }],
+        }
+        return json.dumps({"Dhcp4": dhcp}, indent=2) + "\n"
 
     def config(self, lan, vip):
         return f"""vrrp_instance ROUTERBOX {{
@@ -229,11 +261,13 @@ def options(data, ports, address, dns, wans):
                 "Use a dedicated RADIUS host on the trusted LAN and a valid UDP port")
     if "ha" in data:
         spec = data["ha"]
-        table(spec, ("node", "vrid"))
+        table(spec, ("node", "vrid"), ("sync_leases",))
         node = spec["node"]
+        sync = spec.get("sync_leases", False)
+        require(type(sync) is bool, "Expected a boolean for sync_leases")
         require(number(node, 1, 2) and number(spec["vrid"], 1, 255), "Expected HA node 1–2 and VRID 1–255")
         require(not (wifi or mesh or any(w.pd for w in wans)), "HA requires a wired IPv4 router")
-        ha = Failover(node, spec["vrid"], address.ip + node, address.ip + (3 - node))
+        ha = Failover(node, spec["vrid"], address.ip + node, address.ip + (3 - node), sync)
     sqm = []
     entries = data.get("sqm", [])
     require(isinstance(entries, list) and len(entries) <= len(wans), "Use one SQM profile per WAN")

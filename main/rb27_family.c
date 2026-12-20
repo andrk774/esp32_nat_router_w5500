@@ -37,16 +37,30 @@ typedef struct {
     uint8_t ask;
 } calendar30_t;
 typedef struct {
+    uint16_t weekly, start, end;
+    uint8_t alternate, days; // The original window applies to odd ISO weeks.
+    char task[33];
+} plan31_t;
+typedef struct {
     uint32_t version, portal;
     char logo[LOGO_HEX+1]; // 40 x 40 one-bit logo. No markup or external URLs.
     profile29_t profile[PROFILES];
     calendar30_t calendar[PROFILES]; // v2 extension, absent on a 2.9 router
+    plan31_t plan[PROFILES]; // v3 extension
 } family29_t;
 typedef struct {
     uint64_t bytes;
     uint32_t serial,date;
     uint16_t used,bonus;
 } usage29_t;
+typedef struct {
+    uint16_t week;
+    uint8_t done;
+} quota31_t;
+typedef struct {
+    usage29_t daily[PROFILES];
+    quota31_t quota[PROFILES];
+} counters31_t;
 typedef struct {
     uint64_t minute_end;
     policy_bucket_t rate[2];
@@ -62,23 +76,38 @@ typedef struct {
     uint16_t minutes;
     uint8_t hash[32];
 } voucher29_t;
+typedef struct {
+    voucher29_t rows[VOUCHERS]; // original unmetered format
+    uint32_t cap[VOUCHERS]; // optional MiB per slot
+} passes31_t;
 
 #define FAMILY_V1_SIZE offsetof(family29_t,calendar)
 _Static_assert(FAMILY_V1_SIZE==1340,"2.9 family format");
-_Static_assert(sizeof(family29_t)<1536,"family NVS budget");
+#define FAMILY_V2_SIZE offsetof(family29_t,plan)
+_Static_assert(FAMILY_V2_SIZE==1468,"3.0 family format");
+_Static_assert(sizeof(family29_t)==1804,"3.1 family format");
+_Static_assert(sizeof(counters31_t)==224,"3.1 family counters");
+_Static_assert(sizeof(passes31_t)==352,"3.1 guest vouchers");
+_Static_assert(POLICY_HEADER_LEN==RB31_GUEST_MIN_FRAME,"guest minimum charge");
 static family29_t family;
 static usage29_t usage[PROFILES];
+static quota31_t quota[PROFILES];
 static runtime29_t runtime[PROFILES];
 static signal29_t signals[8];
 static uint8_t dns_owner[256]; // zero = no ingress record, 1..8 = group, 9 = unrestricted
-static policy_time_t clock29;
+typedef struct {
+    policy_time_t time;
+    uint16_t monday; // day number of this ISO week's Monday
+    uint8_t week, previous;
+} period31_t;
+static period31_t current_period;
 static uint32_t next_sample;
 static bool bad_config,bad_usage,active,dirty,urgent,save_error;
 static StaticSemaphore_t lock_storage;
 static SemaphoreHandle_t usage_lock;
 static struct {
     uint8_t joined[6];
-    struct { uint8_t mac[6]; uint32_t deadline; } grants[VOUCHERS];
+    struct { uint8_t mac[6]; uint32_t deadline; uint64_t remaining; } grants[VOUCHERS];
     uint32_t peer,attempt_start,failed;
 } portal;
 
@@ -126,12 +155,53 @@ static bool valid_date(uint32_t date)
            d<=lengths[m]+(m==2 && y%4==0);
 }
 
+// 1999-12-27 is Monday zero. All dates in the supported range, including
+// the preceding Sunday, are after 2000. Avoid time zone/DST conversions.
+static unsigned january(unsigned year)
+{
+    unsigned n=year-2000;
+    return 5+365*n+(n+3)/4;
+}
+
+static unsigned iso_start(unsigned year)
+{
+    unsigned jan4=january(year)+3;
+    return jan4-jan4%7;
+}
+
+static unsigned week_number(unsigned monday,unsigned year)
+{
+    if (monday<iso_start(year)) --year;
+    else if (monday>=iso_start(year+1)) ++year;
+    return 1+(monday-iso_start(year))/7;
+}
+
+static period31_t period(uint32_t date,uint16_t minute)
+{
+    static const unsigned offsets[]={0,0,31,59,90,120,151,181,212,243,273,304,334};
+    if (!valid_date(date)) return (period31_t){0};
+    unsigned year=date/10000, month=date/100%100;
+    unsigned day=january(year)+offsets[month]+(month>2 && year%4==0)+date%100-1;
+    unsigned monday=day-day%7;
+    return (period31_t){.time={date,minute,day%7},.monday=monday,
+        .week=week_number(monday,year),.previous=week_number(monday-7,year)};
+}
+
 static bool valid_family(const family29_t *c)
 {
-    if ((c->version!=1 && c->version!=2) || !valid_logo(c->logo)) return false;
+    if (c->version<1 || c->version>3 || !valid_logo(c->logo)) return false;
     for (int i=0;i<PROFILES;i++) {
         const profile29_t *p=&c->profile[i];
         const calendar30_t *v=&c->calendar[i];
+        const plan31_t *w=&c->plan[i];
+        if (w->weekly>10080 || w->alternate>1 || w->days>127 || w->start>=1440 || w->end>=1440 ||
+            ((w->weekly || w->alternate || w->task[0]) && !p->count)) return false;
+        if (w->task[0]) {
+            if (!p->child || !p->minutes || p->minutes>1410 || !memchr(w->task,0,sizeof(w->task)) ||
+                strspn(w->task," ")==strlen(w->task)) return false;
+            for (const unsigned char *s=(const unsigned char *)w->task;*s;s++)
+                if (*s<32 || *s==127) return false;
+        }
         if (v->ask>1 || (v->ask && (!p->count || !p->child || !p->minutes || p->minutes>1410)))
             return false;
         if ((v->first || v->last || v->start || v->end) &&
@@ -161,10 +231,14 @@ static bool valid_family(const family29_t *c)
 
 static bool load_family(family29_t *dst)
 {
-    if (rb27_load_record(FAMILY_KEY,dst,sizeof(*dst))) return dst->version==2;
+    if (rb27_load_record(FAMILY_KEY,dst,sizeof(*dst))) return dst->version==3;
+    memset(dst,0,sizeof(*dst));
+    if (rb27_load_record(FAMILY_KEY,dst,FAMILY_V2_SIZE)) return dst->version==2;
     memset(dst,0,sizeof(*dst));
     return rb27_load_record(FAMILY_KEY,dst,FAMILY_V1_SIZE) && dst->version==1;
 }
+
+static esp_err_t write29(const char *ns,const char *key,const void *data,size_t size);
 
 void rb27_family_init(void)
 {
@@ -178,9 +252,10 @@ void rb27_family_init(void)
     memset(runtime,0,sizeof(runtime));
     memset(dns_owner,0,sizeof(dns_owner));
     memset(usage,0,sizeof(usage));
+    memset(quota,0,sizeof(quota));
     dirty=urgent=save_error=bad_config=bad_usage=active=false;
     next_sample=30;
-    clock29=(policy_time_t){0};
+    current_period=(period31_t){0};
     if (rb27_safe_mode()) return; // guest activation is already inhibited in safe mode
     if (!load_family(&family) || !valid_family(&family)) {
         bad_config=!rb28_record_absent(FAMILY_KEY);
@@ -193,15 +268,32 @@ void rb27_family_init(void)
         if (family.profile[i].count) active=true;
         if (family.calendar[i].ask) child_page=true;
     }
-    if (!active) return;
-    if (!rb27_load_record(USAGE_KEY,usage,sizeof(usage))) {
+    counters31_t saved;
+    bool extended=rb27_load_record(USAGE_KEY,&saved,sizeof(saved));
+    if (!active) {
+        // Deleting the last profile leaves no active periodic checkpoint.
+        // Drop its obsolete counters in a format older firmware can read.
+        if (extended) save_error=write29(PARAM_NAMESPACE,USAGE_KEY,usage,sizeof(usage))!=ESP_OK;
+        return;
+    }
+    if (extended) {
+        memcpy(usage,saved.daily,sizeof(usage));
+        memcpy(quota,saved.quota,sizeof(quota));
+        // Return to the original counter format after disabling v3 rules.
+        if (family.version<3) dirty=urgent=true;
+    } else if (!rb27_load_record(USAGE_KEY,usage,sizeof(usage))) {
         bad_usage=!rb28_record_absent(USAGE_KEY);
         memset(usage,0,sizeof(usage));
     }
     for (unsigned i=0;i<PROFILES;i++) {
         usage29_t *u=&usage[i];
-        if (u->serial!=family.profile[i].serial) *u=(usage29_t){.serial=family.profile[i].serial};
-        if (u->used>1440 || u->bonus>1440 || u->bytes>INT32_MAX*POLICY_MIB) bad_usage=true;
+        if (u->serial!=family.profile[i].serial) {
+            *u=(usage29_t){.serial=family.profile[i].serial};
+            quota[i]=(quota31_t){0};
+        }
+        if (!extended && family.plan[i].weekly) quota[i].week=u->used;
+        if (u->used>1440 || u->bonus>1440 || u->bytes>INT32_MAX*POLICY_MIB ||
+            quota[i].week>10080 || quota[i].done>1) bad_usage=true;
     }
 }
 
@@ -209,50 +301,89 @@ bool rb29_family_active(void) { return active; }
 bool rb29_portal_enabled(void) { return router_guest_active() && (family.portal || bad_config); }
 const char *rb29_portal_logo(void) { return rb29_portal_enabled()?family.logo:""; }
 
-static bool guest_allowed(uint32_t sec)
+static int guest_grant(uint32_t sec,uint16_t bytes)
 {
-    if (!policy_valid_mac(portal.joined)) return false;
+    if (!policy_valid_mac(portal.joined)) return -1;
     for (int i=0;i<VOUCHERS;i++)
-        if (portal.grants[i].deadline>sec && !memcmp(portal.grants[i].mac,portal.joined,6))
-            return true;
-    return false;
+        if (portal.grants[i].deadline>sec && portal.grants[i].remaining>=bytes &&
+            !memcmp(portal.grants[i].mac,portal.joined,6)) return i;
+    return -1;
 }
 
-static bool on_holiday(const calendar30_t *v)
+static bool on_holiday(const calendar30_t *v,uint32_t date)
 {
-    return v->first && v->first<=clock29.date && clock29.date<=v->last;
+    return v->first && v->first<=date && date<=v->last;
 }
 
-static const char *family_block(int i,uint64_t now_us,uint16_t bytes)
+static bool in_schedule(int i,period31_t when,bool holiday)
+{
+    const calendar30_t *v=&family.calendar[i];
+    const profile29_t *p=&family.profile[i];
+    const plan31_t *w=&family.plan[i];
+    if (holiday) {
+        policy_rule_t window={.days=127,.start=v->start,.end=v->end};
+        return policy_in_window(&window,when.time);
+    }
+    bool even=w->alternate && !(when.week&1);
+    policy_rule_t window=even ? (policy_rule_t){.days=w->days,.start=w->start,.end=w->end} :
+        (policy_rule_t){.days=p->days,.start=p->start,.end=p->end};
+    if (!w->alternate || when.time.weekday || !window.days)
+        return policy_in_window(&window,when.time);
+    // After midnight on Monday only the previous week's Sunday can spill
+    // over. ISO week 53 and the following week 1 are both odd.
+    bool last_even=!(when.previous&1);
+    unsigned days=last_even?w->days:p->days;
+    unsigned start=last_even?w->start:p->start;
+    unsigned end=last_even?w->end:p->end;
+    if ((days&64) && start>end && when.time.minute<end) return true;
+    if (!(window.days&1)) return false;
+    window.days=1;
+    return policy_in_window(&window,when.time);
+}
+
+// The packet path uses the cached local period. Preview uses counters only
+// from matching periods and never advances a timer or rolls over the clock.
+static const char *family_block(int i,uint64_t now_us,uint16_t bytes,period31_t when,bool preview)
 {
     const profile29_t *p=&family.profile[i];
     const calendar30_t *v=&family.calendar[i];
+    const plan31_t *w=&family.plan[i];
     const usage29_t *u=&usage[i];
-    if (bad_usage && (p->minutes || p->daily)) return "storage";
-    if ((!clock29.date && (p->days || v->first)) ||
-        ((p->minutes || p->daily) && (!clock29.date || u->date!=clock29.date))) return "clock";
-    if (p->minutes && runtime[i].minute_end<=now_us &&
-        (u->used>=1440 || u->used>=p->minutes+u->bonus)) return "minutes";
-    if (p->daily && u->bytes>p->daily*POLICY_MIB-bytes) return "data";
-    bool holiday=on_holiday(v);
-    policy_rule_t window=holiday ? (policy_rule_t){.days=127,.start=v->start,.end=v->end} :
-        (policy_rule_t){.days=p->days,.start=p->start,.end=p->end};
-    if (!policy_in_window(&window,clock29)) return holiday?"holiday":"groupHours";
+    bool timed=p->minutes || w->weekly || p->daily;
+    if (bad_usage && timed) return "storage";
+    bool today=u->date==when.time.date;
+    if ((!when.time.date && (p->days || v->first || w->alternate || timed)) ||
+        (!preview && timed && !today)) return "clock";
+    bool current=!preview || (when.time.date==current_period.time.date &&
+                              when.time.minute==current_period.time.minute);
+    if (!current || runtime[i].minute_end<=now_us) {
+        if (p->minutes && today && (u->used>=1440 || u->used>=p->minutes+u->bonus)) return "minutes";
+        if (w->weekly && quota[i].week>=w->weekly &&
+            (!preview || period(u->date,0).monday==when.monday)) return "weekly";
+    }
+    if (p->daily && today && u->bytes>p->daily*POLICY_MIB-bytes) return "data";
+    bool holiday=on_holiday(v,when.time.date);
+    if (!in_schedule(i,when,holiday)) return holiday?"holiday":"groupHours";
     return NULL;
+}
+
+static const char *family_reason(int i,uint64_t now_us,period31_t when,bool preview)
+{
+    if (bad_config) return "storage";
+    if (i<0) return NULL;
+    const char *block=family_block(i,now_us,1,when,preview);
+    if (block) return block;
+    const profile29_t *p=&family.profile[i];
+    if (p->daily && usage[i].date==when.time.date && usage[i].bytes+1536>p->daily*POLICY_MIB)
+        return "dataLow";
+    policy_rule_t rate={.days=127,.start=p->from,.end=p->until};
+    if ((p->up || p->down) && (!when.time.date || policy_in_window(&rate,when.time))) return "groupSpeed";
+    return p->categories ? "dns" : NULL;
 }
 
 const char *rb30_family_reason(const uint8_t mac[6],uint64_t now_us)
 {
-    if (bad_config) return "storage";
-    int i=lookup(&family,mac,NULL);
-    if (i<0) return NULL;
-    const char *block=family_block(i,now_us,1);
-    if (block) return block;
-    const profile29_t *p=&family.profile[i];
-    if (p->daily && usage[i].bytes+1536>p->daily*POLICY_MIB) return "dataLow";
-    policy_rule_t rate={.days=127,.start=p->from,.end=p->until};
-    if ((p->up || p->down) && (!clock29.date || policy_in_window(&rate,clock29))) return "groupSpeed";
-    return p->categories ? "dns" : NULL;
+    return family_reason(lookup(&family,mac,NULL),now_us,current_period,false);
 }
 
 // Executed with the existing packet spinlock held. No I/O, JSON or allocation.
@@ -260,16 +391,21 @@ bool rb29_prepare(rb29_ticket_t *t,const uint8_t mac[6],bool down,uint16_t bytes
 {
     t->index=-1;
     if (bad_config) return false;
-    if (router_guest_active())
-        return !rb29_portal_enabled() || (guest_allowed(now_us/1000000) &&
-               !memcmp(portal.joined,mac,6));
+    if (router_guest_active()) {
+        if (!rb29_portal_enabled()) return true;
+        int slot=guest_grant(now_us/1000000,bytes);
+        if (slot<0 || memcmp(portal.joined,mac,6)) return false;
+        t->index=PROFILES+slot;
+        t->bytes=bytes;
+        return true;
+    }
     int i=lookup(&family,mac,NULL);
     if (i<0) return true;
-    if (family_block(i,now_us,bytes)) return false;
+    if (family_block(i,now_us,bytes,current_period,false)) return false;
     const profile29_t *p=&family.profile[i];
     policy_rule_t window={.days=127,.start=p->from,.end=p->until};
     uint32_t rate=down?p->down:p->up;
-    if (clock29.date && !policy_in_window(&window,clock29)) rate=0;
+    if (current_period.time.date && !policy_in_window(&window,current_period.time)) rate=0;
     *t=(rb29_ticket_t){i,down,bytes,now_us,runtime[i].rate[down]};
     return policy_take(&t->bucket,rate,bytes,now_us);
 }
@@ -278,6 +414,11 @@ void rb29_commit(const rb29_ticket_t *t)
 {
     int i=t->index;
     if (i<0) return;
+    if (i>=PROFILES) {
+        uint64_t *left=&portal.grants[i-PROFILES].remaining;
+        if (*left!=UINT64_MAX) *left-=t->bytes;
+        return;
+    }
     const profile29_t *p=&family.profile[i];
     usage29_t *u=&usage[i];
     runtime[i].rate[t->download]=t->bucket;
@@ -286,9 +427,11 @@ void rb29_commit(const rb29_ticket_t *t)
         if (u->bytes+1536>p->daily*POLICY_MIB) urgent=true;
         dirty=true;
     }
-    if (p->minutes && runtime[i].minute_end<=t->now_us) {
+    uint16_t weekly=family.plan[i].weekly;
+    if ((p->minutes || weekly) && runtime[i].minute_end<=t->now_us) {
         runtime[i].minute_end=t->now_us+60000000;
-        if (++u->used>=p->minutes+u->bonus) urgent=true;
+        if (p->minutes && ++u->used>=p->minutes+u->bonus) urgent=true;
+        if (weekly && ++quota[i].week>=weekly) urgent=true;
         dirty=true;
     }
 }
@@ -348,10 +491,10 @@ int rb29_family_dns(uint32_t peer)
     rb29_policy_enter();
     int result=0;
     if (router_guest_active()) {
-        if (!guest_allowed(now/1000000) || peer!=portal.peer) result=RB29_CAPTIVE;
+        if (guest_grant(now/1000000,POLICY_HEADER_LEN)<0 || peer!=portal.peer) result=RB29_CAPTIVE;
     } else {
         int owner=dns_owner[((unsigned char *)&peer)[3]];
-        if (!owner || (owner<=PROFILES && family_block(owner-1,now,1))) result=RB29_NO_DNS;
+        if (!owner || (owner<=PROFILES && family_block(owner-1,now,1,current_period,false))) result=RB29_NO_DNS;
         else if (owner<=PROFILES) result=family.profile[owner-1].categories;
     }
     rb29_policy_exit();
@@ -373,31 +516,35 @@ static esp_err_t write29(const char *ns,const char *key,const void *data,size_t 
 static bool can_bonus(int i)
 {
     const profile29_t *p=&family.profile[i];
-    return !bad_usage && p->minutes && clock29.date && usage[i].date==clock29.date &&
-           usage[i].bonus+p->minutes+30<=1440;
+    return !bad_usage && p->minutes && current_period.time.date && usage[i].date==current_period.time.date &&
+           usage[i].bonus+p->minutes+30<=1440 &&
+           (!family.plan[i].weekly || quota[i].week<family.plan[i].weekly);
 }
 
 static bool pending_request(int i,uint32_t now)
 {
     const request30_t *r=&requests[i];
-    return r->state==RB30_WAITING && r->date==clock29.date && now<r->expires && can_bonus(i);
+    return r->state==RB30_WAITING && r->date==current_period.time.date && now<r->expires && can_bonus(i);
 }
 
 // usage_lock serializes flash writers. While writing, packets continue to
 // update RAM and set dirty again. Bonuses become effective only after commit.
-static esp_err_t checkpoint(int bonus,bool all,bool answer)
+static esp_err_t checkpoint(int bonus,bool all,bool answer,uint32_t task_date)
 {
     if (router_guest_active() || !active || bad_usage || bad_config || !usage_lock)
         return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(usage_lock,pdMS_TO_TICKS(100))!=pdTRUE) return ESP_ERR_INVALID_STATE;
-    usage29_t snapshot[PROFILES];
+    counters31_t snapshot;
     uint32_t now=seconds29();
     rb29_policy_enter();
     bool save=dirty && (all || urgent);
     if (bonus>=0) save=can_bonus(bonus) && (!answer || pending_request(bonus,now));
+    if (save && task_date) save=!quota[bonus].done && task_date==current_period.time.date;
     if (save) {
-        memcpy(snapshot,usage,sizeof(snapshot));
-        if (bonus>=0) snapshot[bonus].bonus+=30;
+        memcpy(snapshot.daily,usage,sizeof(usage));
+        memcpy(snapshot.quota,quota,sizeof(quota));
+        if (bonus>=0) snapshot.daily[bonus].bonus+=30;
+        if (task_date) snapshot.quota[bonus].done=1;
         dirty=urgent=false;
     }
     rb29_policy_exit();
@@ -409,9 +556,13 @@ static esp_err_t checkpoint(int bonus,bool all,bool answer)
         bool current=saved && load_family(saved) &&
                      !memcmp(saved,&family,sizeof(*saved));
         free(saved);
-        if (current) err=write29(PARAM_NAMESPACE,USAGE_KEY,snapshot,sizeof(snapshot));
+        if (current) err=write29(PARAM_NAMESPACE,USAGE_KEY,&snapshot,
+                                 family.version==3 ? sizeof(snapshot) : sizeof(usage));
         rb29_policy_enter();
-        if (err==ESP_OK && bonus>=0) usage[bonus].bonus=snapshot[bonus].bonus;
+        if (err==ESP_OK && bonus>=0) {
+            usage[bonus].bonus=snapshot.daily[bonus].bonus;
+            if (task_date) quota[bonus].done=1;
+        }
         save_error=err!=ESP_OK;
         if (save_error) dirty=true;
         rb29_policy_exit();
@@ -420,7 +571,7 @@ static esp_err_t checkpoint(int bonus,bool all,bool answer)
     return err;
 }
 
-void rb29_family_checkpoint(void) { checkpoint(-1,true,false); }
+void rb29_family_checkpoint(void) { checkpoint(-1,true,false,0); }
 
 static void sample_signal(uint32_t sec)
 {
@@ -454,20 +605,24 @@ void rb29_family_tick(policy_time_t now,bool all)
     if (router_guest_active() || rb27_safe_mode()) return;
     sample_signal(seconds29());
     if (!active || bad_usage || bad_config) return;
+    period31_t local=period(now.date,now.minute);
     xSemaphoreTake(usage_lock,portMAX_DELAY);
     rb29_policy_enter();
-    clock29=now;
+    current_period=local;
     for (int i=0;i<PROFILES;i++) {
         usage29_t *u=&usage[i];
-        if (u->serial && u->date<now.date) {
-            if (u->bytes || u->used || u->bonus) dirty=urgent=true;
-            *u=(usage29_t){.serial=u->serial,.date=now.date};
+        if (u->serial && u->date<local.time.date) {
+            bool reset=quota[i].week && period(u->date,0).monday!=local.monday;
+            if (u->bytes || u->used || u->bonus || quota[i].done || reset) dirty=urgent=true;
+            if (reset) quota[i].week=0;
+            quota[i].done=0;
+            *u=(usage29_t){.serial=u->serial,.date=local.time.date};
             runtime[i].minute_end=0;
         }
     }
     rb29_policy_exit();
     xSemaphoreGive(usage_lock);
-    checkpoint(-1,all,false);
+    checkpoint(-1,all,false,0);
 }
 
 void rb29_family_event(const uint8_t mac[6],bool joined)
@@ -512,23 +667,33 @@ void rb29_vouchers_reset(void)
 
 // Independent of settings snapshots. Restoring a backup must never revive a
 // consumed voucher. Only the HTTP task issues, revokes or consumes passes.
-static bool read_passes(voucher29_t rows[VOUCHERS])
+static bool read_passes(passes31_t *passes)
 {
     nvs_handle_t h;
-    size_t n=sizeof(*rows)*VOUCHERS;
-    memset(rows,0,n);
+    size_t n=sizeof(*passes);
+    memset(passes,0,n);
     esp_err_t err=nvs_open(VOUCHER_NS,NVS_READONLY,&h);
     if (err==ESP_ERR_NVS_NOT_FOUND) return true;
     if (err!=ESP_OK) return false;
-    err=nvs_get_blob(h,"v1",rows,&n);
+    err=nvs_get_blob(h,"v1",passes,&n);
     nvs_close(h);
     if (err==ESP_ERR_NVS_NOT_FOUND) return true;
-    if (err!=ESP_OK || n!=sizeof(*rows)*VOUCHERS) return false;
+    if (err!=ESP_OK || (n!=sizeof(*passes) && n!=sizeof(passes->rows))) return false;
     for (int i=0;i<VOUCHERS;i++) {
-        if (rows[i].serial!=family.portal) rows[i]=(voucher29_t){0};
-        if (rows[i].minutes>1440) return false;
+        if (passes->rows[i].serial!=family.portal) {
+            passes->rows[i]=(voucher29_t){0};
+            passes->cap[i]=0;
+        }
+        if (passes->rows[i].minutes>1440 || passes->cap[i]>INT32_MAX) return false;
     }
     return true;
+}
+
+static esp_err_t save_passes(const passes31_t *passes)
+{
+    size_t n=sizeof(passes->rows);
+    for (int i=0;i<VOUCHERS;i++) if (passes->cap[i]) n=sizeof(*passes);
+    return write29(VOUCHER_NS,"v1",passes,n);
 }
 
 // Version 1-M fits 16 base32 characters. The QR contains just the code,
@@ -552,11 +717,12 @@ static bool code_qr(const char *code,char *hex)
     return ok;
 }
 
-static esp_err_t issue_pass(uint32_t minutes,uint32_t count,cJSON *out)
+static esp_err_t issue_pass(uint32_t minutes,uint32_t count,uint32_t cap,cJSON *out)
 {
     if (!family.portal || bad_config) return ESP_ERR_INVALID_STATE;
-    voucher29_t rows[VOUCHERS];
-    if (!read_passes(rows)) return ESP_FAIL;
+    passes31_t passes;
+    if (!read_passes(&passes)) return ESP_FAIL;
+    voucher29_t *rows=passes.rows;
     uint32_t available=0;
     for (int i=0;i<VOUCHERS;i++) if (!rows[i].minutes) available++;
     if (available<count) return ESP_ERR_INVALID_STATE;
@@ -574,6 +740,7 @@ static esp_err_t issue_pass(uint32_t minutes,uint32_t count,cJSON *out)
         if (mbedtls_sha256((const unsigned char *)code,16,v->hash,0)) goto done;
         for (unsigned j=0;j<VOUCHERS;j++)
             if (rows[j].minutes && !memcmp(v->hash,rows[j].hash,sizeof(v->hash))) goto done;
+        passes.cap[slot]=cap;
         v->minutes=minutes;
         v->serial=family.portal;
         char *line=batch+i*(PASS_LINE+1);
@@ -587,7 +754,7 @@ static esp_err_t issue_pass(uint32_t minutes,uint32_t count,cJSON *out)
     bool ok=count==1 ? cJSON_AddNumberToObject(out,"id",slot+1) &&
         cJSON_AddStringToObject(out,"code",code) && cJSON_AddStringToObject(out,"qr",batch+19) :
         cJSON_AddStringToObject(out,"batch",batch)!=NULL;
-    err=ok ? write29(VOUCHER_NS,"v1",rows,sizeof(rows)) : ESP_ERR_NO_MEM;
+    err=ok ? save_passes(&passes) : ESP_ERR_NO_MEM;
     if (err!=ESP_OK) {
         cJSON *entry;
         cJSON_ArrayForEach(entry,out)
@@ -611,6 +778,18 @@ bool rb29_portal_peer(uint32_t ip)
     return ok;
 }
 
+bool rb31_guest_balance(uint32_t ip,uint64_t *remaining)
+{
+    if (!rb29_portal_enabled() || !ip || !remaining || bad_config) return false;
+    uint32_t now=seconds29();
+    rb29_policy_enter();
+    int i=ip==portal.peer ? guest_grant(now,0) : -1;
+    bool capped=i>=0 && portal.grants[i].remaining!=UINT64_MAX;
+    if (capped) *remaining=portal.grants[i].remaining;
+    rb29_policy_exit();
+    return capped;
+}
+
 bool rb29_redeem(const char *code,uint32_t ip)
 {
     if (!code || strlen(code)!=16 || !rb29_portal_peer(ip)) return false;
@@ -624,21 +803,29 @@ bool rb29_redeem(const char *code,uint32_t ip)
     uint8_t mac[6],hash[32];
     rb29_policy_enter();
     memcpy(mac,portal.joined,6);
-    bool busy=guest_allowed(sec);
+    // Permit replacement when the residual balance cannot carry a full
+    // frame, even if a smaller frame would still fit.
+    bool busy=guest_grant(sec,RB31_GUEST_FULL_FRAME)>=0;
     rb29_policy_exit();
     if (busy || mbedtls_sha256((const unsigned char *)code,16,hash,0)) return false;
-    voucher29_t rows[VOUCHERS];
-    if (!read_passes(rows)) return false;
+    passes31_t passes;
+    if (!read_passes(&passes)) return false;
+    voucher29_t *rows=passes.rows;
     for (int i=0;i<VOUCHERS;i++) {
         if (!rows[i].minutes || memcmp(rows[i].hash,hash,sizeof(hash))) continue;
         uint32_t deadline=sec+rows[i].minutes*60;
+        uint64_t remaining=passes.cap[i] ? passes.cap[i]*POLICY_MIB : UINT64_MAX;
         rows[i]=(voucher29_t){0};
-        if (write29(VOUCHER_NS,"v1",rows,sizeof(rows))!=ESP_OK) return false;
+        passes.cap[i]=0;
+        if (save_passes(&passes)!=ESP_OK) return false;
         rb29_policy_enter();
         bool ok=ip==portal.peer && !memcmp(portal.joined,mac,6);
         if (ok) {
             // Each voucher occupies its original slot until guest reboot.
             // Reconnecting a station does not invalidate other paid intervals.
+            for (int j=0;j<VOUCHERS;j++) if (!memcmp(portal.grants[j].mac,mac,6))
+                portal.grants[j].deadline=0;
+            portal.grants[i].remaining=remaining;
             memcpy(portal.grants[i].mac,mac,6);
             portal.grants[i].deadline=deadline;
             portal.failed=0;
@@ -677,6 +864,35 @@ static bool calendar_read(const cJSON *body,calendar30_t *v)
         !integer29(range,"start",1439,&start) || !integer29(range,"end",1439,&end)) return false;
     v->start=start;
     v->end=end;
+    return true;
+}
+
+static bool plan_read(const cJSON *body,plan31_t *w)
+{
+    uint32_t n;
+    if (cJSON_GetObjectItemCaseSensitive(body,"weekly")) {
+        if (!integer29(body,"weekly",10080,&n)) return false;
+        w->weekly=n;
+    }
+    const cJSON *even=cJSON_GetObjectItemCaseSensitive(body,"even");
+    if (cJSON_IsNull(even)) {
+        w->alternate=w->days=w->start=w->end=0;
+    } else if (even) {
+        uint32_t days,start,end;
+        if (!cJSON_IsObject(even) || !integer29(even,"days",127,&days) ||
+            !integer29(even,"start",1439,&start) || !integer29(even,"end",1439,&end)) return false;
+        w->alternate=1;
+        w->days=days;
+        w->start=start;
+        w->end=end;
+    }
+    const cJSON *task=cJSON_GetObjectItemCaseSensitive(body,"task");
+    if (task) {
+        const char *name=cJSON_GetStringValue(task);
+        if (!name || strlen(name)>=sizeof(w->task)) return false;
+        memset(w->task,0,sizeof(w->task));
+        strcpy(w->task,name);
+    }
     return true;
 }
 
@@ -734,7 +950,7 @@ bool rb30_child(uint32_t ip,uint16_t port,uint16_t local_port,bool ask,rb30_chil
     int i=lookup(&family,mac,NULL);
     bool eligible=i>=0 && family.calendar[i].ask;
     bool allowed=eligible && can_bonus(i);
-    uint32_t date=clock29.date;
+    uint32_t date=current_period.time.date;
     rb29_policy_exit();
     if (!eligible) return false;
     out->reason=rb30_restriction(mac);
@@ -773,11 +989,37 @@ static esp_err_t answer_request(const cJSON *body)
         rb29_policy_exit();
         if (!valid) return ESP_ERR_INVALID_STATE;
         // On flash failure leave the pending request available for a retry.
-        esp_err_t err=approve ? checkpoint(i,true,true) : ESP_OK;
+        esp_err_t err=approve ? checkpoint(i,true,true,0) : ESP_OK;
         if (err==ESP_OK) r->state=approve ? RB30_GRANTED : RB30_DECLINED;
         return err;
     }
     return ESP_ERR_INVALID_STATE;
+}
+
+static esp_err_t preview(int i,const cJSON *body,cJSON *out)
+{
+    uint32_t date,minute;
+    const profile29_t *p=&family.profile[i];
+    if (!p->count || !integer29(body,"date",20991231,&date) || !valid_date(date) ||
+        !integer29(body,"minute",1439,&minute)) return ESP_ERR_INVALID_ARG;
+    period31_t when=period(date,minute);
+    uint64_t now=esp_timer_get_time();
+    rb29_policy_enter();
+    const char *reason=family_reason(i,now,when,true);
+    rb29_policy_exit();
+    cJSON *rows=cJSON_AddArrayToObject(out,"reasons");
+    if (!rows || !cJSON_AddNumberToObject(out,"week",when.week) ||
+        !cJSON_AddBoolToObject(out,"holiday",on_holiday(&family.calendar[i],date)))
+        return ESP_ERR_NO_MEM;
+    for (unsigned j=0;j<p->count;j++) {
+        const char *why=rb31_preview_reason(p->mac[j],when.time,reason);
+        cJSON *value=cJSON_CreateString(why);
+        if (!cJSON_AddItemToArray(rows,value)) {
+            cJSON_Delete(value);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    return ESP_OK;
 }
 
 esp_err_t rb27_family_action(const char *op,const cJSON *body,cJSON *out)
@@ -786,19 +1028,22 @@ esp_err_t rb27_family_action(const char *op,const cJSON *body,cJSON *out)
         rb28_temporary_wifi() || rb_trial_pending()) return ESP_ERR_INVALID_STATE;
     uint32_t id;
     if (!strcmp(op,"issue")) {
-        uint32_t minutes,count=1;
+        uint32_t minutes,count=1,cap=0;
         if (!integer29(body,"minutes",1440,&minutes) || !minutes ||
             (cJSON_GetObjectItemCaseSensitive(body,"count") &&
              (!integer29(body,"count",VOUCHERS,&count) || !count))) return ESP_ERR_INVALID_ARG;
-        return issue_pass(minutes,count,out);
+        if (cJSON_GetObjectItemCaseSensitive(body,"cap") && !integer29(body,"cap",INT32_MAX,&cap))
+            return ESP_ERR_INVALID_ARG;
+        return issue_pass(minutes,count,cap,out);
     }
     if (!strcmp(op,"answer")) return answer_request(body);
     if (!strcmp(op,"revoke")) {
         if (!integer29(body,"id",VOUCHERS,&id) || !id) return ESP_ERR_INVALID_ARG;
-        voucher29_t rows[VOUCHERS];
-        if (!read_passes(rows)) return ESP_FAIL;
-        rows[id-1]=(voucher29_t){0};
-        return write29(VOUCHER_NS,"v1",rows,sizeof(rows));
+        passes31_t passes;
+        if (!read_passes(&passes)) return ESP_FAIL;
+        passes.rows[id-1]=(voucher29_t){0};
+        passes.cap[id-1]=0;
+        return save_passes(&passes);
     }
     family29_t next=family;
     if (!strcmp(op,"portal")) {
@@ -811,11 +1056,24 @@ esp_err_t rb27_family_action(const char *op,const cJSON *body,cJSON *out)
         strcpy(next.logo,logo);
     } else {
         if (!integer29(body,"id",PROFILES,&id) || !id) return ESP_ERR_INVALID_ARG;
-        if (!strcmp(op,"bonus")) {
-            esp_err_t err=checkpoint(id-1,true,false);
+        if (!strcmp(op,"preview")) return preview(id-1,body,out);
+        plan31_t *w=&next.plan[id-1];
+        if (!strcmp(op,"bonus") || !strcmp(op,"task")) {
+            uint32_t date=0;
+            if (!strcmp(op,"task")) {
+                const char *name=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body,"task"));
+                if (!w->task[0] || !name || strcmp(name,w->task) ||
+                    !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body,"approve")) ||
+                    !integer29(body,"date",20991231,&date) || !valid_date(date))
+                    return ESP_ERR_INVALID_ARG;
+            }
+            esp_err_t err=checkpoint(id-1,true,false,date);
             if (err==ESP_OK && requests[id-1].state==RB30_WAITING) requests[id-1].state=RB30_GRANTED;
             return err;
         }
+        // An older client cannot see v3 fields. Require an explicit
+        // zero, null or empty string to turn off the corresponding rule.
+        if (!strcmp(op,"remove")) *w=(plan31_t){0};
         calendar30_t *v=&next.calendar[id-1];
         *v=(calendar30_t){0};
         profile29_t *p=&next.profile[id-1];
@@ -823,15 +1081,23 @@ esp_err_t rb27_family_action(const char *op,const cJSON *body,cJSON *out)
         *p=(profile29_t){0};
         if (!strcmp(op,"save")) {
             p->serial=serial ? serial : esp_random()|1u;
-            if (!profile_read(body,p) || !calendar_read(body,v)) return ESP_ERR_INVALID_ARG;
+            if (!profile_read(body,p) || !calendar_read(body,v) || !plan_read(body,w))
+                return ESP_ERR_INVALID_ARG;
         } else if (strcmp(op,"remove")) return ESP_ERR_INVALID_ARG;
     }
     next.version=1;
-    for (int i=0;i<PROFILES;i++)
+    for (int i=0;i<PROFILES;i++) {
+        const plan31_t *w=&next.plan[i];
+        if (w->weekly || w->alternate || w->task[0]) {
+            next.version=3;
+            break;
+        }
         if (next.calendar[i].ask || next.calendar[i].first) next.version=2;
+    }
     if (!valid_family(&next)) return ESP_ERR_INVALID_ARG;
     rb29_family_checkpoint();
-    return rb27_save_record(FAMILY_KEY,&next,next.version==1 ? FAMILY_V1_SIZE : sizeof(next));
+    size_t size=next.version==1 ? FAMILY_V1_SIZE : next.version==2 ? FAMILY_V2_SIZE : sizeof(next);
+    return rb27_save_record(FAMILY_KEY,&next,size);
 }
 
 static const char *vendor29(const uint8_t mac[6])
@@ -876,8 +1142,11 @@ void rb27_family_status(cJSON *out)
     cJSON_AddStringToObject(out,"logo",family.logo);
     rb29_policy_enter();
     bool error=save_error || bad_config || bad_usage;
+    period31_t when=current_period;
     rb29_policy_exit();
     cJSON_AddBoolToObject(out,"error",error);
+    cJSON_AddNumberToObject(out,"date",when.time.date);
+    cJSON_AddNumberToObject(out,"minute",when.time.minute);
     cJSON *pending=cJSON_AddArrayToObject(out,"requests");
     cJSON *rows=cJSON_AddArrayToObject(out,"profiles");
     char addr[18];
@@ -890,7 +1159,9 @@ void rb27_family_status(cJSON *out)
         uint32_t sec=seconds29();
         rb29_policy_enter();
         usage29_t u=usage[i];
-        bool holiday=on_holiday(v),waiting=pending_request(i,sec);
+        quota31_t balance=quota[i];
+        bool bonus=can_bonus(i);
+        bool holiday=on_holiday(v,current_period.time.date),waiting=pending_request(i,sec);
         rb29_policy_exit();
         if (waiting && pending) {
             cJSON *q=new_row(pending);
@@ -901,6 +1172,24 @@ void rb27_family_status(cJSON *out)
                 cJSON_AddNumberToObject(q,"left",requests[i].expires-sec);
             }
         }
+        const plan31_t *w=&family.plan[i];
+        if (w->weekly) {
+            cJSON_AddNumberToObject(r,"weekly",w->weekly);
+            cJSON_AddNumberToObject(r,"weekUsed",balance.week);
+        }
+        if (w->task[0]) {
+            cJSON_AddStringToObject(r,"task",w->task);
+            cJSON_AddBoolToObject(r,"done",balance.done);
+        }
+        if (w->alternate) {
+            cJSON *even=cJSON_AddObjectToObject(r,"even");
+            if (even) {
+                cJSON_AddNumberToObject(even,"days",w->days);
+                cJSON_AddNumberToObject(even,"start",w->start);
+                cJSON_AddNumberToObject(even,"end",w->end);
+            }
+        }
+        cJSON_AddBoolToObject(r,"canBonus",bonus);
         cJSON_AddBoolToObject(r,"ask",v->ask);
         if (v->first) {
             cJSON *range=cJSON_AddObjectToObject(r,"vacation");
@@ -961,13 +1250,14 @@ void rb27_family_status(cJSON *out)
         cJSON_AddStringToObject(r,"history",history);
     }
     rows=cJSON_AddArrayToObject(out,"vouchers");
-    voucher29_t passes[VOUCHERS];
-    if (family.portal && rows && read_passes(passes)) {
-        for (int i=0;i<VOUCHERS;i++) if (passes[i].minutes) {
+    passes31_t passes;
+    if (family.portal && rows && read_passes(&passes)) {
+        for (int i=0;i<VOUCHERS;i++) if (passes.rows[i].minutes) {
             cJSON *r=new_row(rows);
             if (!r) break;
             cJSON_AddNumberToObject(r,"id",i+1);
-            cJSON_AddNumberToObject(r,"minutes",passes[i].minutes);
+            cJSON_AddNumberToObject(r,"minutes",passes.rows[i].minutes);
+            if (passes.cap[i]) cJSON_AddNumberToObject(r,"cap",passes.cap[i]);
         }
     }
 }

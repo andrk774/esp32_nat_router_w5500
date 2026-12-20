@@ -63,6 +63,22 @@ static inline bool hw_parse_settings(const cJSON *in, hw_config_t *next)
             limit->valueint < 600 || limit->valueint > 5000) return false;
         next->co2_limit = limit->valueint;
     }
+    const cJSON *tach = cJSON_GetObjectItemCaseSensitive(in, "tach");
+    const cJSON *ppr = cJSON_GetObjectItemCaseSensitive(in, "ppr");
+    const cJSON *check = cJSON_GetObjectItemCaseSensitive(in, "tfCheck");
+    const cJSON *aging = cJSON_GetObjectItemCaseSensitive(in, "aging");
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(in, "batteryId");
+    if (tach || ppr || check || aging || id) {
+        if (!cJSON_IsBool(tach) || !cJSON_IsBool(check) || !cJSON_IsBool(aging) ||
+            !cJSON_IsNumber(ppr) || ppr->valueint != ppr->valuedouble || ppr->valueint < 1 || ppr->valueint > 4 ||
+            !cJSON_IsNumber(id) || id->valueint != id->valuedouble || id->valueint < 1 || id->valueint > 255)
+            return false;
+        next->tach = cJSON_IsTrue(tach);
+        next->tf_check = cJSON_IsTrue(check);
+        next->aging = cJSON_IsTrue(aging);
+        next->battery_id = id->valueint;
+        next->ppr = ppr->valueint;
+    }
     return hw_valid(next);
 }
 

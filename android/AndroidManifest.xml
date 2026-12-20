@@ -1,5 +1,17 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.routerbox.s3" android:versionName="3.0.0-rc1" android:versionCode="30001">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.routerbox.s3" android:versionName="3.1.0-rc1" android:versionCode="30101">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+    <uses-feature android:name="android.hardware.location" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.network" android:required="false"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.NFC"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
@@ -13,6 +25,16 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".Scanner" android:exported="false"/>
+        <activity android:name=".WifiSettings" android:exported="false"/>
+        <activity android:name=".AlertHistory" android:exported="false"/>
+        <activity android:name=".WidgetOpen" android:exported="false" android:noHistory="true"/>
+        <activity android:name=".WidgetConfigure" android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".WidgetRefresh" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <activity android:name=".Admin" android:exported="false"/>
         <activity android:name=".RouterMap" android:exported="false"/>
         <service android:name=".StatusTile" android:exported="true"

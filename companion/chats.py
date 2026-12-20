@@ -7,8 +7,10 @@ import secrets
 import threading
 import time
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
-from router import chart, diagnosis, endpoint, flag, mac, report, request, require, secret, totals, weekly_report
+from incidents import ACCEPT, INBOX, private_id
+from router import chart, diagnosis, endpoint, flag, mac, report, request, require, secret, support_file, totals
 
 
 MENU = {
@@ -16,7 +18,13 @@ MENU = {
     "Модем": "modem", "Баланс": "balance", "Настройки": "settings", "Журнал": "log",
     "Проверить связь": "check", "Перезапуск модема": "reset", "Перезагрузка": "reboot",
     "Снять лимит": "allow", "Копия": "backup", "Роутеры": "routers",
-    "Почему нет интернета?": "why", "За неделю": "weekly"
+    "Почему нет интернета?": "why", "За неделю": "weekly", "Для поддержки": "support",
+    "Сеть": "network", "Отчёты": "reports", "Управление": "actions", INBOX: "incidents"
+}
+SECTIONS = {
+    "network": [["WAN", "Модем"], ["Клиенты", "Настройки"], ["Проверить связь", "Баланс"]],
+    "reports": [["График", "За неделю"], ["Журнал", "Для поддержки"]],
+    "actions": [["Перезапуск модема", "Перезагрузка"], ["Снять лимит"]]
 }
 FOLLOWUP = {"Только у меня": "mine", "На всех устройствах": "all"}
 FAMILY = "Запросы детей"
@@ -26,8 +34,24 @@ WARN = {
     "reset": "Перезапустить модем? Связь может прерваться.",
     "allow": "Снять лимит до перезагрузки или нового расчётного периода? Возможны расходы.",
     "backup": "Отправить зашифрованную копию с секретами через мессенджер? Файл останется у сервиса.",
+    "support": ("Создать обезличенный JSON с версией, состоянием каналов, сигналом, питанием и "
+                "числом сбоев? Файл поступит только в этот чат. Проверьте его перед передачей."),
     "block": "Заблокировать доступ в интернет для", "unblock": "Разблокировать доступ для"
 }
+
+
+def pages(items, command, arg):
+    page = int(arg) if re.fullmatch("[1-9][0-9]{0,2}", arg) else 1
+    offset = 8 * (page - 1)
+    if offset >= len(items):
+        page, offset = 1, 0
+    links = []
+    if page > 1:
+        links.append(f"/{command} {page-1}")
+    if offset + 8 < len(items):
+        links.append(f"/{command} {page+1}")
+    shown = items[offset:offset+8]
+    return shown, [[label] for label in shown] + ([links] if links else []) + [["Меню"]]
 
 
 def multipart(data, field, filename, content, media):
@@ -150,7 +174,7 @@ def describe(command, router):
     s = router.state
     if command == "weekly":
         day = dt.datetime.fromtimestamp(time.time(), router.zone).date()
-        return weekly_report(s, day, router.zone)
+        return router.weekly_text(s, day)
     if not s["online"]:
         return "Роутер недоступен."
     if command == "status":
@@ -158,12 +182,6 @@ def describe(command, router):
     if command == "wan":
         return (f"Основной {s['primary']} · резерв {s['backup']} · активный {s['mode']}\n"
                 f"Интернет {flag(s['internet'])} · мобильная связь заблокирована {flag(s['blocked'])}")
-    if command == "clients":
-        lines = ["Клиенты Wi-Fi · /block MAC или /unblock MAC"]
-        for addr, client in s["clients"].items():
-            info = totals(client) if client["connected"] else "вне сети"
-            lines.append(addr + " · " + info + (" · блок" if client["blocked"] else ""))
-        return "\n".join(lines)
     if command == "settings":
         cfg = s["settings"]
         return (f"Автовосстановление {flag(cfg['watchdog'])} · фильтр DNS {flag(cfg['adblock'])}\n"
@@ -183,10 +201,21 @@ def describe(command, router):
 class Bot:
     """Private administrator contexts and independent parent grants per router."""
 
-    def __init__(self, transport, config, routers):
+    def __init__(self, transport, config, routers, incidents=None):
         self.transport, self.routers = transport, routers
+        self.incidents = incidents
+        self.staff = incidents.staff[transport.name] if incidents else set()
+        self.hours = None
+        if "quiet_hours" in config:
+            value = config["quiet_hours"]
+            clock = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+            require(isinstance(value, str) and re.fullmatch(clock + "-" + clock, value)
+                    and value[:5] != value[6:], "Invalid quiet_hours")
+            self.hours = value.split("-")
+            self.zone = ZoneInfo(config.get("quiet_timezone", "UTC"))
+
         def allowlist(ids):
-            require(isinstance(ids, list) and all(type(u) is int and 0 < u < 2**52 for u in ids),
+            require(isinstance(ids, list) and all(private_id(transport.name, u) for u in ids),
                     "Invalid private chat allowlist")
             return set(ids)
 
@@ -197,12 +226,30 @@ class Bot:
         require(isinstance(parents, dict) and parents.keys() <= routers.keys(), "Invalid parents mapping")
         self.parents = {name: allowlist(ids) for name, ids in parents.items()}
         self.guardians = set().union(*self.parents.values())
-        require((self.users or self.guardians) and self.backups <= self.users and self.notify <= self.users,
+        require((self.users or self.guardians or self.staff)
+                and self.backups <= self.users and self.notify <= self.users,
                 "Invalid notification or backup recipients")
         self.since = int(time.time())
         self.selected, self.pending, self.last = {}, {}, {}
         self.prompts = {}
         self.prompt_lock = threading.Lock()
+
+    def muted(self, stamp):
+        if not self.hours:
+            return False
+        start, end = self.hours
+        at = dt.datetime.fromtimestamp(stamp, self.zone).strftime("%H:%M")
+        return start <= at < end if start < end else at >= start or at < end
+
+    def menu(self, user, selected=True):
+        rows = []
+        if selected and user in self.users:
+            rows.extend([["Статистика", "Сеть"], ["Отчёты", "Управление"],
+                         ["Почему нет интернета?"], ["Роутеры"]])
+        roles = [label for label, group in ((FAMILY, self.guardians), (INBOX, self.staff)) if user in group]
+        if roles:
+            rows.append(roles)
+        return rows
 
     def announce(self, recipient=None):
         """Push once per parent, or redisplay their own active requests on /family."""
@@ -270,7 +317,7 @@ class Bot:
 
     def receive(self, user, message_id, msg):
         date, text = msg.get("date"), msg.get("text")
-        if (type(user) is not int or (user not in self.users and user not in self.guardians)
+        if (type(user) is not int or (user not in self.users and user not in self.guardians and user not in self.staff)
                 or type(date) is not int
                 or type(message_id) is not int or message_id <= self.last.get(user, 0)
                 or date < self.since or not 0 <= time.time()-date <= 60
@@ -281,26 +328,48 @@ class Bot:
         text = text.strip()
         pending = self.pending.pop(user, None)
         cmd, _, arg = MENU.get(text, FOLLOWUP.get(text, text.removeprefix("/"))).partition(" ")
+        if user in self.staff and cmd in ("incidents", "ack", ACCEPT):
+            contact = f"{self.transport.name}/{user}"
+            reply, rows = self.incidents.reply(contact, None if cmd == "incidents" else arg)
+            return self.transport.send(user, reply, rows)
         if user in self.guardians:
             if cmd in DECISIONS:
                 return self.answer(user, arg, DECISIONS[cmd])
-            if cmd == "family" or text == FAMILY or user not in self.users:
+            if cmd == "family" or text == FAMILY or (user not in self.users and user not in self.staff):
                 return self.announce(user)
+        if user not in self.users:
+            return self.transport.send(user, "Выберите раздел.", self.menu(user))
         if cmd == "use":
             selection = self.selected[user] = arg if arg in self.routers else None
             cmd = "status"
         if not selection or cmd == "routers":
-            return self.transport.send(user, "Выберите роутер командой /use имя\n" + "\n".join(self.routers),
-                                       [["/use " + name] for name in list(self.routers)[:8]])
+            _, choices = pages(["/use " + name for name in self.routers], "routers", arg)
+            return self.transport.send(user, "Выберите роутер или отправьте /use имя.",
+                                       choices if selection else choices[:-1] + self.menu(user, False))
+        rows = self.menu(user)
         router = self.routers[selection]
         prefix = selection + " · "
-        labels = [k for k, v in MENU.items() if v != "backup" or (router.password and user in self.backups)]
-        if user in self.guardians:
-            labels.append(FAMILY)
-        rows = [labels[i:i+2] for i in range(0, len(labels), 2)]
         file = None
         try:
-            if cmd == "ok":
+            if cmd in SECTIONS:
+                rows = SECTIONS[cmd].copy()
+                if cmd == "actions" and router.password and user in self.backups:
+                    rows.append(["Копия"])
+                rows.append(["Меню"])
+                result = "Выберите действие."
+            elif cmd == "clients" and router.state["online"]:
+                clients = router.state["clients"]
+                buttons = [("/unblock " if item["blocked"] else "/block ") + addr
+                           for addr, item in clients.items()]
+                shown, rows = pages(buttons, cmd, arg)
+                lines = ["Клиенты Wi-Fi · /block для блокировки, /unblock для снятия"]
+                for button in shown:
+                    addr = button.split()[1]
+                    client = clients[addr]
+                    info = totals(client) if client["connected"] else "вне сети"
+                    lines.append(addr + " · " + info + (" · блок" if client["blocked"] else ""))
+                result = "\n".join(lines) if shown else "Нет клиентов."
+            elif cmd == "ok":
                 require(pending and time.monotonic() < pending[0] and pending[1] == selection
                         and secrets.compare_digest(arg, pending[2]))
                 _, _, _, action, addr = pending
@@ -308,6 +377,10 @@ class Bot:
                     require(user in self.backups and router.password)
                     file = (selection + ".enc.json", router.execute(action), "application/json")
                     result = "Зашифрованная копия"
+                elif action == "support":
+                    file = ("diagnostics.json", support_file(router.state), "application/json")
+                    prefix = ""
+                    result = "Диагностика RouterBox"
                 else:
                     result = router.execute(action, addr)
             elif cmd in WARN:

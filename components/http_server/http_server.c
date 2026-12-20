@@ -4265,12 +4265,16 @@ extern void router_wan_public(cJSON *root, bool observer);
 
 static esp_err_t public_status(httpd_req_t *req)
 {
+    bool display=!strcmp(req->uri,"/display");
     bool observer=!strcmp(req->uri,"/observer");
     bool json=!strcmp(req->uri,"/router/public");
     httpd_resp_set_hdr(req,"Cache-Control","no-store");
     httpd_resp_set_hdr(req,"X-Frame-Options","DENY");
     if (router_guest_active() || (!observer && !ap_request(req)))
         return api_error(req,"403 Forbidden","{\"error\":\"Local network only\"}");
+    if (display && (!password_required() || request_role(req)!=RB_NONE ||
+                    httpd_req_get_hdr_value_len(req,"Authorization")))
+        return api_error(req,"403 Forbidden","{\"error\":\"Set an admin password and sign out before opening /display\"}");
     rb_role_t role=observer ? request_role(req) : RB_NONE;
     if (observer && role==RB_NONE) {
         httpd_resp_set_status(req,"303 See Other");
@@ -4315,7 +4319,16 @@ static esp_err_t public_status(httpd_req_t *req)
     format_uptime(uptime,clock,sizeof(clock));
     httpd_resp_set_type(req,"text/html; charset=utf-8");
     httpd_resp_set_hdr(req,"Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
-    SEND_CHUNK(req,status_head,HTTPD_RESP_USE_STRLEN);
+    if (display) {
+        SEND_CHUNK(req,"<!doctype html><html><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'>"
+            "<meta http-equiv=refresh content=30><title>RouterBox S3</title>"
+            "<style>*{box-sizing:border-box}body{margin:0;background:#0d1830;color:#abbfde;font:500 clamp(18px,2.4vw,40px) system-ui}"
+            "main{width:min(94%,1400px);margin:5vh auto}h1{font-size:1em;color:white;margin:1.5em 0}article{display:grid;"
+            "grid-template-columns:repeat(auto-fit,minmax(min(100%,max(240px,27%)),1fr));gap:.65em}"
+            "div{background:#162747;border-radius:.9em;padding:1em}b{color:white;display:block;font-size:1.28em;margin-top:.3em;"
+            "overflow-wrap:anywhere}.ok{color:#62ecc3}.bad{color:#ff977e}.unknown{color:#ffdb87}p{font-size:.8em}</style>"
+            "<main><h1>RouterBox S3 · ",HTTPD_RESP_USE_STRLEN);
+    } else SEND_CHUNK(req,status_head,HTTPD_RESP_USE_STRLEN);
     SEND_CHUNK(req,observer?(ru?"Наблюдатель":"Observer"):(ru?"Состояние сети":"Network status"),HTTPD_RESP_USE_STRLEN);
     SEND_CHUNK(req,"</h1><article>",HTTPD_RESP_USE_STRLEN);
     for (int i=0;i<3;i++) {
@@ -4606,6 +4619,7 @@ static const httpd_uri_t router_pages[] = {
     {.uri="/router/app.svg",.method=HTTP_GET,.handler=router_handler},
     {.uri="/router/sample",.method=HTTP_POST,.handler=router_handler},
     {.uri="/router/sample",.method=HTTP_GET,.handler=router_handler},
+    {.uri="/display",.method=HTTP_GET,.handler=public_status},
     {.uri="/status",.method=HTTP_GET,.handler=public_status},
     {.uri="/router/public",.method=HTTP_GET,.handler=public_status},
     {.uri="/observer",.method=HTTP_GET,.handler=public_status},

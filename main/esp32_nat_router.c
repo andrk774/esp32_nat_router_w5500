@@ -42,6 +42,7 @@
 #include "router_runtime.h"
 #include "rb_services.h"
 #include "rb27.h"
+#include "rb31_diag.h"
 #include "rb27_family.h"
 #include "rb27_routes.h"
 #include "rb27_hardware_pins.h"
@@ -656,6 +657,7 @@ static void wifi_ap_event_handler(void* arg, esp_event_base_t event_base,
         if (client_stats_on_disconnect(event->mac) && connect_count > 0) {
             connect_count--;
 #if CONFIG_ROUTER_UNIVERSAL
+            rb31_disconnect(event->mac);
             rb27_client_event(event->mac,false);
             rb29_family_event(event->mac,false);
 #endif
@@ -1079,6 +1081,9 @@ static esp_err_t setup_ethernet(const char *static_ip, const char *subnet_mask, 
         ESP_LOGE(TAG, "W5500 MAC/PHY create failed (mac=%p phy=%p) - check SPI wiring/pins", mac, phy);
         CHECK_PHY(ESP_FAIL);
     }
+#if CONFIG_ROUTER_UNIVERSAL
+    rb31_track_mac(mac);
+#endif
 #else
     // Power on LAN8720 PHY via GPIO16 before EMAC init (WT32-ETH01)
 #if CONFIG_ETH_PHY_POWER_GPIO >= 0
@@ -1110,6 +1115,9 @@ static esp_err_t setup_ethernet(const char *static_ip, const char *subnet_mask, 
 
     esp_eth_config_t config = ETH_DEFAULT_CONFIG(mac, phy);
     CHECK_PHY(esp_eth_driver_install(&config, &eth_handle));
+#if CONFIG_ROUTER_UNIVERSAL && CONFIG_ETH_PHY_SPI_W5500
+    rb31_ethernet(eth_handle);
+#endif
 
 #if CONFIG_ETH_PHY_SPI_W5500
     // SPI Ethernet chips have no factory-programmed MAC - without this the

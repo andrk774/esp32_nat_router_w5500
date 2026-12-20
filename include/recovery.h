@@ -37,6 +37,7 @@ esp_err_t recovery_restore_ota_backup(void);
 
 bool recovery_has_version(unsigned i);
 esp_err_t recovery_version(unsigned i, bool load);
+esp_err_t recovery_rehearse(unsigned slot,unsigned *items);
 
 // The order and width of these numeric fields are part of the v1 job format.
 // Selector 3 is the live source for a comparison, or a manual target for edits.

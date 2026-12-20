@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 testroot=$(mktemp -d)
 trap 'rm -rf "$testroot"' EXIT
 mkdir -p "$testroot/repo/android"
-cp -R AndroidManifest.xml build.sh test.sh src res test "$testroot/repo/android"
+cp -R AndroidManifest.xml build.sh test.sh zxing.sh assets src res test "$testroot/repo/android"
 cd "$testroot/repo/android"
 unset ROUTERBOX_KEYSTORE ROUTERBOX_KEY_ALIAS ROUTERBOX_CERT_SHA256
 if sh build.sh release > "$testroot/release.log" 2>&1; then
@@ -17,8 +17,15 @@ if sh build.sh typo > "$testroot/typo.log" 2>&1; then
     echo 'Unknown build mode accepted' >&2
     exit 1
 fi
+if ZXING_JAR=assets/zxing.txt sh zxing.sh "$testroot/invalid.jar" > "$testroot/hash.log" 2>&1; then
+    echo 'Unverified ZXing JAR accepted' >&2
+    exit 1
+fi
+grep -q 'Unexpected ZXing Core digest' "$testroot/hash.log"
+sh zxing.sh "$testroot/core.jar"
+export ZXING_JAR="$testroot/core.jar"
 sh build.sh
-test -s out/routerbox-3.0.0-rc1-test.apk
+test -s out/routerbox-3.1.0-rc1-test.apk
 # Temporary test certificate. Exercise a first install and a subsequent build with the same signer.
 export ROUTERBOX_KEYSTORE="$testroot/fixture.p12" ROUTERBOX_KEY_ALIAS=fixture
 keytool -genkeypair -keystore "$ROUTERBOX_KEYSTORE" -storepass android -storetype PKCS12 \
@@ -30,7 +37,7 @@ if printf 'android\n' | sh build.sh release > "$testroot/pin.log" 2>&1; then
     exit 1
 fi
 grep -q 'certificate mismatch' "$testroot/pin.log" || { cat "$testroot/pin.log" >&2; exit 1; }
-apk=out/routerbox-3.0.0-rc1-release.apk
+apk=out/routerbox-3.1.0-rc1-release.apk
 test ! -e "$apk"
 ROUTERBOX_CERT_SHA256=$(sha256sum "$testroot/test.der" | cut -d ' ' -f 1)
 for run in 1 2; do

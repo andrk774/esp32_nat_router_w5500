@@ -6,6 +6,7 @@
 #include "esp_wifi.h"
 #include "mbedtls/platform_util.h"
 #include "rb27.h"
+#include "rb32_guard.h"
 #include "rb27_network.h"
 #include "rb28_rules.h"
 #include "router_control.h"
@@ -149,9 +150,18 @@ static atomic_uint expires;
 static uint32_t change_at, duration;
 static char requested[64];
 static esp_timer_handle_t guard;
+static atomic_bool ap_failure;
+bool rb32_ap_failed(void) { return ap_failure; }
+static void restore_failed(void)
+{
+    ap_failure=true;
+    rb27_reboot();
+    ap_failure=false;
+}
+
 static void deadline(void *arg)
 {
-    if (atomic_load(&sleeping) || atomic_load(&expires)) rb27_reboot();
+    if (atomic_load(&sleeping) || atomic_load(&expires)) restore_failed();
 }
 
 static bool arm(uint32_t seconds)
@@ -194,7 +204,7 @@ static bool change_password(const char *password,bool restoring)
     if (esp_wifi_deauth_sta(0)!=ESP_OK) {
         // Keep the QR gate closed if a temporary client may still be associated.
         if (restoring) return false;
-        rb27_reboot();
+        restore_failed();
     }
     return true;
 }
@@ -213,7 +223,7 @@ static void password_tick(int state,uint32_t sec)
     } else if ((state==TEMPORARY && sec>=atomic_load(&expires)) || state==CANCEL) {
         if (!change_password(ap_passwd,true)) {
             atomic_store(&password_error,true);
-            rb27_reboot();
+            restore_failed();
             return;
         }
         atomic_store(&expires,0);

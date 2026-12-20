@@ -13,7 +13,7 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
     if(['/ops.js','/ops.css','/panel.css','/ops.html'].includes(uri)) return r.fulfill({path:path.join(__dirname,uri.slice(1))});
     if(!uri.startsWith('/ops/')) return r.abort();
     assert.equal(r.request().headers().authorization,'Bearer '+'a'.repeat(40));
-    if(uri==='/ops/status')return r.fulfill({json:{fleet:true,maintenance:true,names:['home','garden'],job:{phase:'idle'}}});
+    if(uri==='/ops/status')return r.fulfill({json:{fleet:true,approval:true,maintenance:true,names:['home','garden'],job:{phase:'idle'}}});
     if(uri.startsWith('/ops/report/'))return r.fulfill({json:{seen:3600,down:120,excluded:30,clients:[],history:[],versions:[],alerts:[],weekdays:[],providers:[{mode:'ETHTEST',seen:3600,down:120,excluded:30,latency:20}]}});
     if(uri==='/ops/maintenance/home'){
      if(r.request().method()==='POST'){
@@ -24,7 +24,8 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
      }
      return r.fulfill({json:work});
     }
-    calls.push(r.request().postDataJSON());return r.fulfill({json:{phase:'ready'}});
+    calls.push(r.request().postDataJSON());
+    return r.fulfill({json:{phase:uri==='/ops/stop'?'stopped':'approval'}});
    });
    await p.goto('http://127.0.0.1:8787/ops.html');
    await p.fill('#token','a'.repeat(40));await p.click('#login button');
@@ -42,7 +43,12 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
    await p.getByText('Отменено',{exact:false}).waitFor();
    await p.check('#targets input[value=home]');await p.fill('#tag','v2.9.1');
    await p.click('#deploy');
+   await p.locator('#progress').filter({hasText:'Telegram'}).waitFor();
+   assert(await p.locator('#deploy').isDisabled());
    assert.deepEqual(calls,[{routers:['home'],tag:'v2.9.1',confirm:true}]);
+   await p.click('#stop');
+   await p.locator('#progress').filter({hasText:'Остановлено'}).waitFor();
+   assert(await p.locator('#deploy').isEnabled());
    await p.click('#exit');
    assert.equal(await p.locator('#workList').textContent(),'');
    assert.equal(await p.locator('#token').inputValue(),'');

@@ -36,6 +36,7 @@
 #include "rb_display.h"
 #include "rb27.h"
 #include "rb31_diag.h"
+#include "rb32_guard.h"
 #include "rb27_network.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
@@ -55,6 +56,7 @@
 #define READ_MODEM 4u
 #define SCAN_WIFI 8u
 #define PROBES_DONE 16u
+#define USB_ONLY 32u
 #define SCAN_NETWORKS 12
 
 typedef struct {
@@ -756,11 +758,14 @@ static void publish_status(int index, unsigned epoch, const link_quality_t quali
     if (tick) { rb27_tick(rssi); rb_monitor_tick(mode,link_state(l),rx,tx); }
 }
 
+static atomic_bool modem_link_up;
+
 static void modem_read(void)
 {
     char op[48]={0},network[32]={0};
     int rssi=-999;
     usb_modem_info(op,sizeof(op),&rssi,network,sizeof(network));
+    rb32_usb_check(modem_link_up);
     portENTER_CRITICAL(&stats_lock);
     memcpy(snapshot.operator_name,op,sizeof(op));
     memcpy(snapshot.network,network,sizeof(network));
@@ -865,7 +870,7 @@ static void background_task(void *arg)
             xTaskNotify(monitor,PROBES_DONE,eSetBits);
         }
         if ((commands&RESTART_MODEM) && !rb_trial_pending() && !rb30_mobile_link_blocked()) {
-            esp_err_t err=usb_modem_restart();
+            esp_err_t err=usb_modem_restart(!(commands&USB_ONLY));
             ESP_LOGI(TAG,"USB re-enumeration: %s",esp_err_to_name(err));
         } else if (commands&READ_MODEM) modem_read();
     }
@@ -988,10 +993,17 @@ static void monitor_task(void *arg)
         }
         if (usb_ready) {
             link_t *modem=&links[usb_slot];
+            modem_link_up=modem->up;
             rb27_modem_link(modem->up,modem->internet,modem->dns_ok);
+            // An opted-in PPP guard owns automatic supply switching even
+            // during detach. Keep manual restarts and USB-only APN retries.
+            bool guarded=rb32_power_enabled() &&
+                (router_profile.backup ? router_profile.backup : router_profile.mode)==WAN_PPP;
             if (rb27_modem_restart_due(sec,modem->up && modem->probes.failures<3,
-                    router_profile.watchdog || rb27_industrial(),commands&RESTART_MODEM)) {
+                    (router_profile.watchdog || rb27_industrial()) && !guarded,
+                    commands&RESTART_MODEM)) {
                 work|=RESTART_MODEM;
+                if (guarded && !(commands&RESTART_MODEM)) work|=USB_ONLY;
                 modem_at=sec+20;
             } else if (sec>=modem_at || rb27_modem_poll_due(sec) || (commands&DIAGNOSE)) {
                 work|=READ_MODEM;

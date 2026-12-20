@@ -624,14 +624,14 @@ nav a .i{width:21px;height:21px}
 #arrange li.moving{opacity:.55}
 #arrange button{border-radius:8px;background:var(--paper);border:1px solid var(--line);height:36px;width:38px}
 #arrange li>span:before{content:'⠿';margin-right:10px;color:var(--grey)}
-#networkView{gap:18px}
+#networkView{gap:18px;container-type:inline-size}
 .lenses{padding:4px;gap:0;background:var(--bg);border-radius:12px}
 .lenses button{padding:8px 14px;border-radius:9px;font-weight:600;color:var(--grey)}
 .lenses button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 5px #1620441c;color:var(--green)}
-.flowTree{display:grid;grid-template-columns:28% 1fr;align-items:center;margin:4px 0 12px}
+.flowTree{display:grid;grid-template-columns:22% 23% 1fr;align-items:center;margin:16px 0}
 .flowSource{display:grid;justify-items:center;gap:5px;background:var(--mint);border:1px solid var(--line);border-radius:16px;padding:20px 5px;text-align:center}
 .flowSource .i{width:32px;height:32px;color:var(--green)}
-.deviceFlow{position:relative;margin-left:16%;padding:12px 16px;border:1px solid var(--line);border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:9px}
+.deviceFlow{position:relative;width:84%;margin-left:16%;padding:12px 16px;border:1px solid var(--line);border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:9px;text-align:left}
 .deviceFlow+.deviceFlow{margin-top:9px}
 .deviceFlow svg{position:absolute;right:100%;width:19.1%;height:20px;overflow:visible;pointer-events:none}
 .deviceFlow path{vector-effect:non-scaling-stroke;fill:none}
@@ -662,22 +662,13 @@ nav a .i{width:21px;height:21px}
 #eventList>div:before{content:'';position:absolute;left:-6px;top:16px;width:10px;height:10px;border-radius:50%;background:var(--green)}
 #eventList>div[data-kind=network]:before{background:var(--purple)}
 #eventList time{color:var(--grey);font-size:13px}
-.simple :is(#networkView,#wall,#appPair),body.wall :is(header,footer,#widgets,#shortcuts,#wall,#find,#bell,.help,#appPair,#share,#healthDetail,.lenses,#refresh){display:none!important}
+.simple :is(#wall,#appPair,#favourites,#healthDetail,#networkView .lenses,#playback,#mapAction),body.wall :is(header,footer,#widgets,#shortcuts,#wall,#find,#bell,.help,#appPair,#share,#healthDetail,.lenses,#refresh,#simpleBar,#playback,#mapAction){display:none!important}
 body.wall{padding:0!important}
 body.wall main.wrap{width:min(96%,1600px);margin:auto}
 body.wall [data-page=overview]{pointer-events:none}
 body.wall .metric{font-size:clamp(26px,3vw,54px)}
 @media(max-width:700px){
   .survey{grid-template-columns:1fr;gap:18px}
-  .flowTree{grid-template-columns:1fr;gap:12px}
-  .flowSource{display:flex;justify-content:center;gap:10px;padding:12px}
-  .deviceFlow{padding:9px;margin-left:10%}
-  .deviceFlow svg{width:11%}
-  #flowList{position:relative}
-  #flowList:has(.deviceFlow):before{content:"";position:absolute;inset:-12px auto 25px 0;border-left:2px solid var(--line)}
-  .deviceFlow span:nth-child(2){display:block}
-  .deviceFlow span:nth-child(2):before{display:none}
-  .deviceFlow strong{font-size:12px}
   #eventList>div{grid-template-columns:1fr;gap:3px}
   .lenses{width:100%}
   .lenses button{padding:9px 2px;flex:1 1 auto;font-size:12px}
@@ -722,6 +713,63 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
 #mapDiff{color:var(--text);font-weight:600}
 .hour31{display:grid;grid-template-columns:3.7em repeat(3,minmax(0,1fr));gap:6px;align-items:center;font-size:12px}
 .hour31 span{text-align:center;padding:3px 0;border-radius:5px;font-variant-numeric:tabular-nums}
+#simpleBar .lenses{width:auto;background:var(--line);padding:3px}
+#simpleBar .lenses button{font-size:13px;padding:7px 12px}
+#simpleBar{gap:7px}
+#simpleBar .link{gap:5px;padding:8px 2px}
+#finder .lenses button{flex:1}
+#results .row{gap:3px}
+#results button{min-height:42px}
+#results [data-move]{width:31px}
+#flowLinks button{position:relative;margin-right:20%;display:grid;gap:3px;padding:11px 5px;border-radius:14px;border:1px solid var(--line)}
+#flowLinks button:after{content:'';position:absolute;left:100%;top:50%;width:25%;border-top:2px dashed var(--border)}
+#flowLinks .active:after{border-top:2px solid var(--ok)}
+#flowLinks .active small{color:var(--ok);font-weight:600}
+.flowTree button:hover,.flowTree [aria-pressed=true]{border-color:var(--green)!important;background:var(--mint)}
+.flowTree [aria-pressed=true]{box-shadow:0 0 0 2px var(--mint)}
+#mapEmpty{padding:12px;text-align:center}
+#mapInfo,#playback{padding:13px;border-radius:15px;background:var(--bg);margin-bottom:12px}
+#mapInfo{scroll-margin-bottom:calc(8px + var(--bottom))}
+#mapInfo .link{min-height:40px}
+.impact{padding:14px 16px;border-radius:14px;background:var(--bg);border-left:3px solid var(--green)}
+.impact ul{list-style:disc;padding-left:18px;margin:6px 0 0;font-size:13px}
+.impact li+li{margin-top:5px}
+#impact{background:var(--paper)}
+#impact .danger{margin-top:6px}
+#mapStatus{gap:4px}
+#mapStatus strong{font-size:14px}
+#mapTime{flex:1 1 168px;background:var(--paper);min-height:40px;font-size:14px}
+#mapCursor{padding:0;min-height:30px;margin:2px 0;accent-color:var(--green);cursor:pointer}
+#playback .link{font-size:13px;min-height:30px}
+#playback .btn{min-height:40px}
+#mapLive[aria-pressed=true]{color:var(--ok);background:var(--ok-bg)}
+.replaying #mapClock{color:var(--purple)}
+.replaying .deviceFlow path.active{animation:none}
+@container(max-width:666px){
+  .flowTree{grid-template-columns:1fr;gap:12px}
+  .flowSource{display:flex;justify-content:center;gap:10px;padding:12px}
+  #flowLinks{grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+  #flowLinks button{margin:0;padding:8px 0}
+  #flowLinks button:after{left:50%;top:100%;height:13px;width:0;border-top:none;border-left:2px dashed var(--border)}
+  #flowLinks .active:after{border-top:none;border-left:2px solid var(--ok)}
+  .deviceFlow{padding:9px;margin-left:10%;width:90%}
+  .deviceFlow svg{width:11%}
+  #flowList{position:relative}
+  #flowList:has(.deviceFlow):before{content:"";position:absolute;inset:-12px auto 25px 0;border-left:2px solid var(--line)}
+  .deviceFlow span:nth-child(2){display:block}
+  .deviceFlow span:nth-child(2):before{display:none}
+  .deviceFlow strong{font-size:13px}
+}
+@container(max-width:480px){
+  #mapTime{order:-1;flex-basis:100%}
+  #playback .btn{flex:auto;padding-inline:7px}
+  #mapInfo,#playback{padding:11px}
+  #mapInfo .link{min-height:32px}
+}
+@media(max-width:380px){
+ #simpleBar .lenses button{padding-inline:8px}
+ #simpleBar .link{font-size:13px}
+}
 </style>
 </head>
 <body>
@@ -770,9 +818,13 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
     </div>
   </div>
   <div id="ramAlert" class="notice" role="status" hidden data-en="Low memory. History and optional tools are temporarily limited.">Мало памяти. Объём истории и дополнительные инструменты временно ограничены.</div>
-  <div id="simpleBar" class="row wrapline notice ok" hidden>
-    <strong data-en="Simple mode">Простой режим</strong>
-    <button id="advanced" class="link" data-en="Full dashboard">Все функции</button>
+  <div id="simpleBar" class="row wrapline">
+    <div class="flex lenses" role="group" data-title="Режим интерфейса|Interface mode">
+      <button id="beginner" data-en="Beginner">Новичок</button>
+      <button id="advanced" data-en="Expert">Эксперт</button>
+    </div>
+    <small id="modeHint" data-en="Check connectivity and devices. For settings, choose Expert.">Проверьте интернет и устройства. Настройки доступны в режиме «Эксперт».</small>
+    <button id="favourites" class="link flex" aria-haspopup="dialog"><i data-icon="star"></i><span data-en="Favourites">Избранное</span></button>
   </div>
   <div id="connection" class="notice row wrapline" role="alert" hidden>
     <span></span><a class="link" href="/" data-en="Open admin page">Открыть панель управления</a>
@@ -787,11 +839,11 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
   <p id="mobileWarning" role="status" class="notice" hidden></p>
   <p id="safeMode" class="notice" hidden data-en="Recovery mode. WAN and optional services are paused. Check settings before restarting.">Аварийный режим. WAN и дополнительные службы остановлены. Проверьте настройки перед перезапуском.</p>
   <p id="quotaStop" class="notice" hidden data-en="Mobile data paused at the cycle limit. Open Tools to allow it temporarily.">Мобильный канал приостановлен по лимиту. В разделе «Ещё» можно разрешить его временно.</p>
+  <div id="shortcuts" class="flex wrapline" hidden></div>
   <section class="stack" data-page="tools" hidden>
     <p id="toolsNote" class="notice" hidden role="status"></p>
     <div id="toolsList" class="stack"></div>
   </section>
-  <div id="shortcuts" class="flex wrapline" hidden></div>
   <section class="grid" data-page="overview">
     <div class="card hero">
       <!-- Router illustration. Local coordinates for each visible face. -->
@@ -940,11 +992,32 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
         </div>
       </div>
       <div data-lens-page="flow">
-        <div class="flowTree">
-          <div class="flowSource"><i data-icon="wifi"></i><strong>RouterBox S3</strong><small id="flowWan"></small></div>
-          <div id="flowList"></div>
+        <div id="playback">
+          <div class="flex wrapline">
+            <button id="mapLive" class="btn soft" data-en="Live">Сейчас</button>
+            <select id="mapTime" data-title="Снимок по времени браузера|Snapshot in local browser time"></select>
+            <button id="mapPlay" class="btn" disabled></button>
+          </div>
+          <input id="mapCursor" type="range" min="0" max="0" value="0" data-title="Выбрать снимок сети|Select network snapshot">
+          <div class="row wrapline small"><span id="mapPeriod"></span>
+            <button class="link" id="mapClear" data-en="Clear history">Очистить историю</button>
+          </div>
+          <small id="mapNote" data-en="Up to 120 snapshots in this tab. Playback affects this map only.">До 120 снимков в этой вкладке. Воспроизведение меняет только карту.</small>
         </div>
-        <small data-en="The arrows show transfer directions. Live rates appear after two samples.">Стрелки показывают направление передачи. Скорость появится после двух замеров.</small>
+        <div class="row wrapline" id="mapStatus">
+          <strong id="mapClock"></strong><span id="mapHealth"></span>
+        </div>
+        <div class="flowTree">
+          <div id="flowLinks" class="stack"></div>
+          <button class="flowSource" id="mapRouter"><i data-icon="wifi"></i><strong>RouterBox S3</strong><small id="flowWan"></small></button>
+          <div id="flowList"></div>
+          <small id="mapEmpty" data-en="No clients connected">Нет подключённых устройств</small>
+        </div>
+        <div id="mapInfo" class="row wrapline">
+          <div><strong id="mapName"></strong><p id="mapDetail" class="small"></p></div>
+          <button id="mapAction" class="link"></button>
+        </div>
+        <small data-en="Select a link, the router or a client for details. Rates appear after two samples.">Выберите канал, роутер или устройство, чтобы узнать подробности. Скорость появится после двух замеров.</small>
       </div>
       <div data-lens-page="coverage" hidden>
         <div class="survey">
@@ -1101,7 +1174,7 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
           <label class="row" id="accentBox" hidden><span data-en="Accent color">Акцент</span>
             <input type="color" id="accentColor" value="#007960">
           </label>
-          <label class="row"><span data-en="Simple mode">Простой режим</span><input id="simple" type="checkbox"></label>
+          <label class="row"><span data-en="Beginner mode">Режим «Новичок»</span><input id="simple" type="checkbox"></label>
         </div>
         <div class="studio31 stack">
           <h3 data-en="Workspaces">Рабочие столы</h3>
@@ -1268,6 +1341,11 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
           </fieldset>
         </div>
       </div>
+      <div class="wide impact" id="impact" hidden>
+        <h3 data-en="What will change">Что изменится</h3>
+        <ul id="impactList"></ul>
+        <p id="impactConflict" class="danger" data-en="Save other changes separately before starting guest mode." hidden>Перед запуском гостевой сети сохраните остальные изменения отдельно.</p>
+      </div>
       <div class="card wide row wrapline">
         <p class="small" id="saving"></p>
         <div class="flex wrapline">
@@ -1358,8 +1436,13 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
       <h2 id="findHeading" data-en="Search and favourites">Поиск и избранное</h2>
       <button class="plain close" data-title="Закрыть|Close"><i data-icon="close"></i></button>
     </div>
+    <div class="flex lenses" role="group" data-title="Показать разделы|Show sections">
+      <button id="allTopics" data-en="All sections">Все разделы</button>
+      <button id="onlyPinned" data-en="Favourites">Избранное</button>
+    </div>
     <input type="search" id="query" data-title="Найти настройку или инструмент|Find a setting or tool" maxlength="90" autofocus autocomplete="off" spellcheck="false">
-    <small data-en="Star sections for quick access in this browser.">Нажмите звезду, чтобы закрепить раздел в этом браузере.</small>
+    <small id="pinHint" data-en="Star sections for quick access in this browser.">Нажмите звезду, чтобы закрепить раздел в этом браузере.</small>
+    <small id="orderHint" data-en="Use the arrows to reorder shortcuts. Choose All sections to add more.">Стрелки меняют порядок кнопок. Чтобы добавить ещё, откройте «Все разделы».</small>
     <small id="indexNote" role="status" hidden></small>
     <div id="results"></div>
     <p id="emptySearch" role="status" class="empty" data-en="No matching sections" hidden>Разделы не найдены</p>
@@ -1429,6 +1512,10 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
       </fieldset>
       <label>APN · PPP<input name="wizardApn" maxlength="63" pattern="[a-zA-Z0-9.\-]*" placeholder="internet" spellcheck="false" autocapitalize="off"></label>
       <p class="notice private" data-en="After reboot, join your new Wi-Fi, sign in and confirm the settings within 3 minutes. Otherwise, the previous settings will return.">После перезагрузки подключитесь к новой сети Wi-Fi, войдите и подтвердите настройки в течение 3 минут. Иначе роутер вернёт предыдущие настройки.</p>
+      <div class="impact">
+        <h3 data-en="What will change">Что изменится</h3>
+        <ul id="wizardImpact"></ul>
+      </div>
       <p class="notice error" id="wizardError" role="alert" hidden></p>
       <div class="actions flex">
         <button type="button" id="wizardBack" class="btn" data-en="Back">Назад</button>
@@ -1478,6 +1565,7 @@ body.wall .metric{font-size:clamp(26px,3vw,54px)}
     </div>
     <small data-en="Choose days to restrict access. Equal times allow the whole selected day. Overnight access starts on the selected day.">Без выбранных дней доступ постоянный. Одинаковое время разрешает доступ на весь выбранный день. Ночной интервал начинается в выбранный день.</small>
     <p id="unsynced" class="notice" data-en="Scheduled clients have no Internet access until the router clock synchronizes.">До синхронизации времени клиенты с расписанием останутся без интернета.</p>
+    <p id="policyImpact" class="impact small"></p>
     <p id="policyError" role="alert" class="notice error" hidden></p>
     <div class="actions flex">
       <button type="button" id="removePolicy" class="btn danger" data-en="Delete rule">Удалить правило</button>
@@ -1555,7 +1643,7 @@ const tips={
   quality:['Если растут задержка или потери, сравните основной и резервный каналы. Прочерк означает отсутствие замеров.','When latency or loss rises, compare the primary and backup links. A dash means there are no measurements.','ping пинг'],
   mobile:['Счётчик учитывает оба направления. Сверьте день обновления пакета с тарифом оператора.','Usage includes both directions. Check your renewal day against the carrier’s plan.','тариф SIM forecast прогноз'],
   usage:['Сравните два периода одинаковой длины. Выберите последние дни A и B включительно. Пропущенные дни нельзя считать нулевыми.','Compare two equal periods. Select the last day of each, inclusive. Missing days are unknown.','csv сравнение статистика история traffic history'],
-  widgets:['Отключите ненужные виджеты. Для возврата из простого режима нажмите «Все функции».','Hide unused widgets. Choose Full dashboard to leave simple mode.','палитра тема theme'],
+  widgets:['Отключите ненужные виджеты. В режиме «Новичок» видны состояние сети и клиенты. Чтобы вернуть все настройки, нажмите «Эксперт».','Hide unused widgets. Beginner mode shows network status and clients. Choose Expert to restore all settings.','палитра тема theme'],
   clients:['Выберите устройство, чтобы ограничить скорость, задать квоту или расписание. Правило привязано к MAC-адресу.','Select a client to set a speed limit, quota or schedule. Rules use its MAC address.','блокировка клиент устройства policy'],
   offline:['Правило действует при повторном подключении с тем же MAC. Откройте его для изменения или удаления.','Rules resume when the same MAC reconnects. Open a rule to edit or delete it.'],
   wan:['Для резерва выберите Ethernet основным каналом и укажите режим USB-модема. После смены сети заново откройте панель.','To use a backup, select Ethernet as primary and choose a USB modem mode. Reopen the dashboard after changing networks.','WAN PPP ECM RNDIS W5500'],
@@ -1571,7 +1659,7 @@ const tips={
   outages:['Сопоставьте начало сбоя со сменой канала. Журнал использует часовой пояс браузера.','Match outage times to link changes. The log uses the browser’s time zone.','log журнал'],
   advanced:['Перед сменой адреса точки доступа сохраните настройки и запишите новый адрес панели.','Back up settings and note the new dashboard address before changing the access point IP.','VPN firewall'],
   install:['Для установки откройте панель по HTTPS. В iOS используйте меню «Поделиться».','Open the dashboard over HTTPS to install. On iOS use the Share menu.','PWA'],
-  topology:['Для замера подключитесь к Wi-Fi роутера. В разделе «Покрытие» выберите своё положение на сетке.','Connect to the router Wi-Fi. Choose your position on the coverage grid.','сигнал тепловая карта RSSI скорость события потоки heatmap placement'],
+  topology:['Выберите время снимка и нажмите на канал или устройство. Кнопка «Сейчас» вернёт текущие данные. Для замера покрытия подключитесь к Wi-Fi роутера.','Choose a snapshot and select a link or device. Live returns to the current state. Connect to the router Wi-Fi to measure coverage.','сигнал тепловая карта RSSI скорость события потоки воспроизведение история сети heatmap placement replay history'],
   'tool-system':['Выберите устройство на карте сети, чтобы дать ему имя или приоритет. Смена MAC создаёт другую запись.','Select a device on the network map to assign a name or priority. Changing its MAC creates a different entry.','карта календарь история подключений приоритет трафик calendar history 4G'],
   'tool-modem':['Проверьте поддержку AT-команд перед запросом баланса или SMS. Оператор может взимать плату.','Check AT command support before balance or SMS requests. Carrier charges may apply.','USSD RSRP SINR band диапазоны'],
   'tool-network':['Перед включением DNS-over-HTTPS проверьте часы. Если защищённый сервер недоступен, запросы DNS завершатся ошибкой.','Check the clock before enabling DNS-over-HTTPS. DNS requests fail when the secure server is unreachable.','DoH DuckDNS DDNS Wake-on-LAN WOL родительский контроль parental controls Cloudflare Quad9'],
@@ -1582,7 +1670,9 @@ const tips={
   'tool-access':['Храните резервные коды TOTP отдельно от телефона. Перед включением списка разрешённых IP добавьте свой адрес.','Keep TOTP recovery codes away from your phone. Include your own IP before enabling the allowlist.','HTTPS TLS сертификат сеансы сотрудники пароль наблюдатель ключ сервера token staff sessions observer password certificate fleet'],
   'tool-rules':['При ограничении доступа через резервный канал укажите MAC всех нужных устройств, включая свой.','When restricting the backup link, include the MAC of every device you need, including your own.','временный пароль гостевая скорость 4G guest temporary password'],
   'tool-maintenance':['Проверьте результаты диагностики запуска перед восстановлением локальной копии.','Review startup diagnostics before restoring a local backup.','поиск неполадок ночная установка обновление billing day troubleshooting night installation'],
-  'tool-health':['Сравните минимум свободной памяти и заполнение NAT под нагрузкой. Проверка скорости расходует трафик.','Compare minimum free memory and NAT usage under load. Speed tests consume data.','MTU Отдача Upload failover captive portal Wi-Fi вход в отель RAM PSRAM DNS jitter speed latency стабильность скорость задержка сброс'],
+  'tool-health':['Сравните минимум свободной памяти и заполнение NAT под нагрузкой. Проверка скорости расходует трафик.','Compare minimum free memory and NAT usage under load. Speed tests consume data.','MTU Отдача Upload failover captive portal Wi-Fi вход в отель RAM PSRAM DNS jitter speed latency стабильность скорость задержка сброс USB питание отчёты сбои утечка crash report'],
+  'tool-quality32':['Смотрите показатели активного канала. Недостающие замеры появятся после проверок связи.','Inspect the active link. Missing measurements appear after connection checks.','качество интернета рейтинг резерв задержка пинг диагностика internet score failover latency ping'],
+  'tool-radio32':['Сравните прогноз с условиями тарифа. При выборе места для антенны учитывайте и сигнал, и скорость.','Compare the forecast with your plan. Check signal and speed together when placing the antenna.','цена тариф 30 дней температура скорость история сигнал прогноз антенна plans history temperature speed signal antenna forecast'],
   'tool-radio':['Сверьте тариф и счётчики каждой SIM с данными оператора. Проверьте поддержку модемом перед переключением.','Check each SIM plan and usage against carrier records. Verify modem support before switching.','MVNO APN рубли бюджет резерв LTE-A CA оператор соты баланс cell carrier roaming USSD SMS'],
   'tool-family':['Проверьте часы роутера и MAC-адреса детей перед применением семейного расписания.','Check the router clock and children’s MAC addresses before applying a family schedule.','ваучер дети группы родительский контроль лимит vouchers groups parental controls quota'],
   'tool-sensors':['Перед подключением сверьте выводы платы и напряжение датчиков. Обесточьте плату для монтажа.','Check board pins and sensor voltage. Disconnect power before wiring.','GPS ГЛОНАСС GLONASS BLE ESP-NOW Modbus RS-485 батарея контакты GPIO']
@@ -1600,6 +1690,9 @@ function pinLabel(key) {
 function togglePin(key) {
   if(pins.has(key)) pins.delete(key);
   else pins.add(key);
+  savePins();
+}
+function savePins(){
   try {localStorage.setItem('router-favourites',JSON.stringify([...pins]));} catch {}
   shortcuts();
 }
@@ -1699,9 +1792,10 @@ function focusTopic() {
 function results() {
   const list=$('#results'),words=normalize($('#query').value).split(' ');
   list.replaceChildren();
-  const matches=[...topics].filter(([,item])=>words.every(word=>item.index.includes(word)));
+  const matches=pinnedOnly?[...pins].filter(key=>topics.has(key)).map(key=>[key,topics.get(key)]):
+    [...topics].filter(([,item])=>words.every(word=>item.index.includes(word)));
   const rank=([key,item])=>Number(pins.has(key))+2*Number(words.every(word=>item.title.includes(word)));
-  matches.sort((a,b)=>rank(b)-rank(a));
+  if(!pinnedOnly)matches.sort((a,b)=>rank(b)-rank(a));
   for(const [key,item] of matches) {
     const row=document.createElement('div'),open=openButton(key),pin=document.createElement('button');
     row.className='row';
@@ -1716,24 +1810,61 @@ function results() {
       pin.setAttribute('aria-label',pin.title+' · '+tr(...item.names));
       pin.setAttribute('aria-pressed',pins.has(key));
     };
-    pin.onclick=()=>{togglePin(key);update();};
+    pin.onclick=()=>{togglePin(key);if(pinnedOnly)results();else update();};
     update();
-    row.append(open,pin);
+    row.append(open);
+    if(pinnedOnly){
+      const i=matches.findIndex(([k])=>k===key);
+      for(const direction of [-1,1]){
+        const move=document.createElement('button');
+        move.className='plain';
+        move.dataset.move=direction;
+        move.innerHTML=icon(direction<0?'up':'down');
+        move.title=direction<0?tr('Выше','Move up'):tr('Ниже','Move down');
+        move.setAttribute('aria-label',move.title+' · '+tr(...item.names));
+        move.disabled=!matches[i+direction];
+        move.onclick=()=>{
+          const order=[...pins],from=order.indexOf(key),to=order.indexOf(matches[i+direction][0]);
+          [order[from],order[to]]=[order[to],order[from]];
+          pins=new Set(order);
+          savePins();
+          results();
+          const row=list.children[i+direction];
+          (row.querySelector('[data-move="'+direction+'"]:enabled')||row.querySelector('[data-open]')).focus();
+        };
+        row.append(move);
+      }
+    }
+    row.append(pin);
     list.append(row);
   }
   $('#emptySearch').hidden=!!list.childElementCount;
 }
+let pinnedOnly=false;
+function showTopics(only){
+  pinnedOnly=only;
+  $('#allTopics').setAttribute('aria-pressed',!only);
+  $('#onlyPinned').setAttribute('aria-pressed',only);
+  $('#query').hidden=$('#pinHint').hidden=only;
+  $('#orderHint').hidden=!only;
+  results();
+  $('#results').scrollTop=0;
+  if($('#finder').open && !only)$('#query').focus();
+}
+$('#allTopics').onclick=()=>showTopics(false);
+$('#onlyPinned').onclick=()=>showTopics(true);
 $('#query').oninput=results;
 $('#query').onkeydown=e=>{
   if(e.key==='Enter' && !e.isComposing) $('#results [data-open]')?.click();
 };
-$('#find').onclick=async()=>{
+$('#find').onclick=()=>openFinder(false);
+$('#favourites').onclick=()=>openFinder(pins.size>0);
+async function openFinder(only){
   if(authRequired || document.body.classList.contains('wall') || $('#simple').checked || $('dialog[open]')) return;
   $('#query').value='';
   $('#query').placeholder=tr('Например, DNS или VPN','Try DNS or VPN');
   $('#indexNote').hidden=true;
-  results();
-  $('#results').scrollTop=0;
+  showTopics(only);
   $('#finder').showModal();
   if(!demo && !state?.adminSet) return;
   try {
@@ -1744,7 +1875,7 @@ $('#find').onclick=async()=>{
     text('indexNote',tr('Не удалось загрузить инструменты.','Could not load tools.'));
     $('#indexNote').hidden=false;
   }
-};
+}
 document.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey) && e.code==='KeyK' && !authRequired && !$('#simple').checked && !$('dialog[open]')) {
     e.preventDefault();
@@ -1756,8 +1887,8 @@ document.addEventListener('keydown',e=>{
 // rendering code inline, but cannot send device actions.
 const modules27 = new Map();
 const RB = window.RB = {
-  add:(name,ru,en,mount,sample={}) => {
-    modules27.set(name,{ru,en,mount,sample});
+  add:(name,ru,en,mount,sample={},source=name) => {
+    modules27.set(name,{ru,en,mount,sample,source});
     const key='tool-'+name;
     if(tips[key]) indexTopic(key,{name,page:'tools',names:[ru,en]});
   }
@@ -1781,7 +1912,7 @@ function lockTools() {
   for(const view of toolViews.values()) {
     const help=view.details.querySelector('.help');
     if(help) help.disabled=!!locked;
-    view.fields.disabled=!!locked || (demo && view.name!=='system');
+    view.fields.disabled=!!locked || (demo && !['system','radio32','quality32'].includes(view.name));
   }
 }
 async function sendTool(module,op,fields={}) {
@@ -1827,7 +1958,8 @@ async function renderTools() {
     await featureScript();
     const data=demo ? Object.fromEntries([...modules27].map(([k,v])=>[k,v.sample])) : await api('extra');
     if(page!=='tools' || epoch!==toolsEpoch || busy || authRequired) return;
-    const available=[...modules27].filter(([key])=>data[key]!==undefined);
+    // Multiple panels may use the same firmware module. Simulator panels supply their own fixtures.
+    const available=[...modules27].filter(([key,mod])=>data[demo?key:mod.source]!==undefined);
     const signature=available.map(([k])=>k).join(',');
     if(toolsLanguage!==english || toolSignature!==signature) {
       const open=[...toolViews].filter(([,v])=>v.details.open).map(([name])=>name);
@@ -1839,7 +1971,7 @@ async function renderTools() {
         details.className='card tool';
         details.dataset.module=name;
         const title=document.createElement('summary');
-        const glyph={network:'wan',system:'cpu',health:'activity',routes:'sliders',family:'clients',hardware:'ram',
+        const glyph={network:'wan',system:'cpu',health:'activity',quality32:'activity',radio32:'signal',routes:'sliders',family:'clients',hardware:'ram',
           access:'filter',update:'down',maintenance:'clock',telegram:'bell',modem:'signal',radio:'signal',rules:'filter',sensors:'activity'};
         title.textContent=tr(mod.ru,mod.en);
         const mark=document.createElement('span');
@@ -1854,14 +1986,14 @@ async function renderTools() {
         details.append(title,fields);
         details.open=open.length ? open.includes(name) : name==='system';
         (name==='system' ? $('#toolsList') : other).append(details);
-        const update=mod.mount(box,{tr,send:(op,fields)=>sendTool(name,op,fields),
+        const update=mod.mount(box,{tr,send:(op,fields)=>sendTool(mod.source,op,fields),
           refresh:()=>later(250),demo,state:()=>state});
-        toolViews.set(name,{details,fields,update,name});
+        toolViews.set(name,{details,fields,update,name,source:demo?name:mod.source});
       }
       if(other.childElementCount) $('#toolsList').append(other);
       toolsLanguage=english; toolSignature=signature;
     }
-    for(const view of toolViews.values()) view.update?.(data[view.name]);
+    for(const view of toolViews.values()) view.update?.(data[view.source],data);
     focusTopic();
     if(demo) all('#toolsList input[type=password]').forEach(input=>input.disabled=true);
     note.hidden=!demo && !state.updating;
@@ -1918,7 +2050,9 @@ function appearance() {
   }
   const simple=$('#simple').checked;
   root.classList.toggle('simple',simple);
-  $('#simpleBar').hidden=!simple;
+  $('#modeHint').hidden=!simple;
+  $('#advanced').setAttribute('aria-pressed',!simple);
+  $('#beginner').setAttribute('aria-pressed',simple);
 }
 function changeAppearance() {
   appearance();
@@ -1933,6 +2067,12 @@ function changeAppearance() {
 $('#accentColor').oninput=appearance;
 $('#accentColor').onchange=$('#palette').onchange=$('#simple').onchange=changeAppearance;
 $('#advanced').onclick=()=>{$('#simple').checked=false;changeAppearance();};
+$('#beginner').onclick=()=>{
+  if($('body.wall')||authRequired)return;
+  if(page!=='clients'&&page!=='overview')location.hash='overview';
+  $('#simple').checked=true;
+  changeAppearance();
+};
 function navigate() {
   let hash = location.hash.slice(1);
   if($('#simple').checked && hash!=='clients') hash='overview';
@@ -2390,6 +2530,7 @@ function renderUpdate() {
 }
 function renderNetwork() {
   const cfg = state.settings, scan = state.wifiScan;
+  previewSettings();
   $('#channels').hidden = !scan;
   if(scan) {
     const list = $('#networks');
@@ -2452,6 +2593,7 @@ function render() {
   $('#navCount').hidden=!Array.isArray(s.clients);
   text('navCount',s.clients?.length);
   board.update();
+  if($('#wizard').open)previewWizard();
   renderNotices();
   $('#safeMode').hidden=!s.safeMode;
   $('#quotaStop').hidden=!s.mobileBlocked;
@@ -2663,7 +2805,16 @@ const days = () => all('.days :checked').reduce((mask,day) => mask | Number(day.
 function schedule() {
   $('#window').hidden = !days();
   $('#unsynced').hidden = state.clock || !days();
+  const effects=[];
+  if(rule.blocked.checked)effects.push(tr('Интернет для этого устройства будет заблокирован.','Internet access for this device will be blocked.'));
+  else{
+    if(days())effects.push(tr('Доступ только по расписанию роутера.','Access only during scheduled hours.'));
+    if(+rule.down.value||+rule.up.value)effects.push(tr('Скорость будет ограничена.','Rate limits will apply.'));
+    if(+rule.daily.value||+rule.monthly.value)effects.push(tr('По исчерпании квоты доступ приостановится.','Internet will pause when the quota is used up.'));
+  }
+  text('policyImpact',effects.join(' ')||tr('Правило не ограничит доступ к интернету.','This rule will allow unrestricted access.'));
 }
+$('#policyForm').oninput=schedule;
 $('.days').onchange = schedule;
 function edit(mac) {
   const p = clientRule(mac) || {};
@@ -2719,6 +2870,7 @@ function wizardDependencies() {
   setup.wizardPassword.required = !state.settings.wifiSsid || state.settings.wifiOpen || state.settings.wifiSsid !== setup.wizardSsid.value;
   setup.wizardApn.disabled = setup.wizardApn.parentElement.hidden = mode !== 'ppp' &&
     !(mode === 'eth' && setup.wizardBackup.value === 'ppp');
+  previewWizard();
 }
 function wizardStep(second) {
   $('#wizardError').hidden = true;
@@ -2830,7 +2982,7 @@ $('#networkForm').oninput = event => {
   if(event.target === net.guest) {
     validateField(net.guestSsid);
     renderNetwork();
-  }
+  }else previewSettings();
 };
 $('#clearRestart').onclick = () => {
   net.rebootTime.value = '';
@@ -2838,8 +2990,7 @@ $('#clearRestart').onclick = () => {
 };
 $('#scan').onclick = () => action({action:'scan'});
 $('#undo').onclick = () => { fillSettings(); renderNetwork(); };
-$('#networkForm').onsubmit = event => {
-  event.preventDefault();
+function settingsDraft() {
   const data = {action:'save'};
   for(const key of settingsFields) {
     if(!(key in state.settings)) continue;
@@ -2860,10 +3011,77 @@ $('#networkForm').onsubmit = event => {
       data.telegramChat = net.telegramChat.value;
     }
   }
-  // Only guest settings can bypass confirmation. The dashboard is
-  // inaccessible during the guest session, so other changes must wait.
+  return data;
+}
+function guestConflict(data){
   const otherChanges = settingsFields.some(key => !key.startsWith('guest') && data[key] !== state.settings[key]);
-  if(data.guest && (otherChanges || data.wifiPassword || data.telegramToken || data.telegramChat)) {
+  return !!(data.guest && (otherChanges || data.wifiPassword || data.telegramToken || data.telegramChat));
+}
+function showEffects(target,effects){
+  $(target).replaceChildren(...effects.map(textContent=>Object.assign(document.createElement('li'),{textContent})));
+}
+function routeEffects(mode,backup,open,previous){
+  const from=previous&&previous!==mode?wanName(previous)+' → ':'';
+  const effects=[tr('Основной канал','Primary link')+' · '+from+wanName(mode)];
+  if(mode==='wifi')effects.push(open?tr('Внешнее соединение Wi-Fi без пароля.','Upstream Wi-Fi will be open.'):
+    tr('Канал точки доступа задаст внешняя сеть Wi-Fi.','Upstream Wi-Fi will determine the access point channel.'));
+  if(backup==='off')effects.push(tr('При обрыве связи автоматического резерва не будет.','No automatic backup if the link fails.'));
+  else effects.push(tr('Резерв','Backup')+' · '+wanName(backup));
+  if(!['eth','wifi'].includes(mode)||backup!=='off')effects.push(tr('На USB-модеме возможен расход мобильного трафика.','USB modem use may incur mobile charges.'));
+  return effects;
+}
+function previewWizard(){
+  const mode=setup.wizardMode.value;
+  const effects=routeEffects(mode,mode==='eth'?setup.wizardBackup.value:'off',setup.wizardOpen.checked);
+  effects.unshift(demo?tr('Это пробная настройка в симуляторе.','This is a simulator preview.'):
+    tr('Клиентам потребуется новый пароль Wi-Fi. Для входа в панель понадобится пароль администратора.','Clients will need the new Wi-Fi password. Sign in with the new admin password.'));
+  showEffects('#wizardImpact',effects);
+}
+// Use the same normalized draft as Save, without echoing any credentials or custom text.
+function previewSettings(data=settingsDraft()){
+  const cfg=state.settings;
+  const changed=(...keys)=>keys.some(k=>k in data && cfg[k]!==data[k]);
+  const effects=[];
+  if(changed('mode','backup','wifiSsid','wifiOpen')||data.wifiPassword){
+    effects.push(...routeEffects(data.mode,data.backup,data.wifiOpen,cfg.mode));
+    if(data.wifiPassword)effects.push(tr('Роутер подключится к внешней сети Wi-Fi с новым паролем.','The router will use a new upstream Wi-Fi password.'));
+  }
+  if(changed('smart'))effects.push(data.smart?
+    tr('При лучшей связи резерв может стать активным.','The backup may take over if it performs better.'):
+    tr('Роутер перестанет выбирать канал по качеству связи.','Link quality will no longer trigger switching.'));
+  if(changed('apn'))effects.push(tr('При следующем подключении PPP использует новый APN. Ошибка помешает подключению.','PPP will use the new APN. A wrong APN may prevent connection.'));
+  if(changed('watchdog'))effects.push(data.watchdog?tr('При сбое модем перезапустится автоматически.','The modem will restart automatically on failure.'):
+    tr('При сбое модема может потребоваться ручной перезапуск.','Modem failures may need a manual restart.'));
+  if(changed('mobileLimit')){
+    const used=state.traffic?.cycleMobile??state.traffic?.mobileBytes;
+    const limit=data.mobileLimit;
+    effects.push(limit?tr('Порог предупреждений о расходе','Usage alert allowance')+' · '+limit+tr(' МиБ',' MiB')+
+      (Number.isFinite(used)?tr(' · израсходовано ',' · used ')+num(100*used/(limit*1048576),1)+'%':''):
+      tr('Предупреждения о расходе трафика отключатся.','Mobile usage alerts will stop.'));
+  }
+  if(changed('tz'))effects.push(tr('Расписания и сброс квот перейдут на новый часовой пояс.','Schedules and quota resets will follow the new time zone.'));
+  if(changed('rebootTime'))effects.push(data.rebootTime?
+    tr('Ежедневно в '+data.rebootTime+' связь прервётся на время перезапуска.','Daily restart at '+data.rebootTime+' will interrupt connectivity.'):
+    tr('Ежедневный перезапуск отключится.','Daily restarts will stop.'));
+  if(data.guest)effects.push(tr('Домашний Wi-Fi и панель будут недоступны до перезапуска или истечения таймера. Один гость на ','Home Wi-Fi and this panel will be unavailable until reboot or timeout. One guest for ')+data.guestMinutes+tr(' мин.',' min.'));
+  else if(changed('guest','guestSsid','guestMinutes')||data.guestPassword)effects.push(tr('Настройки гостевой сети сохранятся. Работать будет домашняя сеть.','Guest settings will be saved. Home Wi-Fi will be active.'));
+  if(changed('adblock','domains'))effects.push(data.adblock?
+    tr('DNS роутера будет блокировать рекламу, указанные домены и поддомены.','Router DNS will block ads, listed domains and subdomains.'):
+    tr('Фильтр рекламы и доменов будет выключен.','Ad and domain filtering will be off.'));
+  if(changed('telegramEnabled')||data.telegramChat||data.telegramToken)effects.push(data.telegramEnabled?
+    tr('Уведомления будут отправляться в указанный чат Telegram.','Alerts will go to the configured Telegram chat.'):
+    tr('Уведомления в Telegram отключатся.','Telegram alerts will stop.'));
+  $('#impact').hidden=!effects.length;
+  $('#impactConflict').hidden=!guestConflict(data);
+  showEffects('#impactList',effects);
+  return effects;
+}
+$('#networkForm').onsubmit = event => {
+  event.preventDefault();
+  const data=settingsDraft();
+  const effects=previewSettings(data);
+  // Guest sessions cannot be used to confirm other settings after restart.
+  if(guestConflict(data)){
     text('settingsError',tr(
       'Сначала выключите гостевой режим и сохраните остальные изменения отдельно.',
       'Turn off guest mode first and save your other changes separately.'));
@@ -2876,7 +3094,7 @@ $('#networkForm').onsubmit = event => {
     'Start guest mode? The home network and admin panel will be unavailable until the timer expires or the router reboots.'
   ) : tr('Сохранить настройки? После перезагрузки их нужно подтвердить в течение 3 минут.',
     'Save settings? After restarting, confirm them within 3 minutes.');
-  if(demo || confirm(warning)) action(data);
+  if(demo || confirm([...effects,warning].join('\n'))) action(data);
 };
 $('#diagnose').onclick = () => action({action:'diagnose'});
 $('#confirm').onclick = () => action({action:'confirm'});
@@ -2939,7 +3157,7 @@ function controls() {
   const locked = !state || authRequired || rebooting || busy || state.updating;
   const trial = state?.trial;
   const changesLocked = locked || trial?.pending || state.ota === 'pending';
-  $('#find').disabled=!state || authRequired;
+  $('#find').disabled=$('#favourites').disabled=!state || authRequired;
   $('#setup').hidden = state?.adminSet !== false;
   $('#setup').disabled = changesLocked;
   all('#wizard button').forEach(button => button.disabled = busy);
@@ -2968,7 +3186,7 @@ function connectionError() {
 let wizardNetwork = '', toolRestart;
 function rebootNotice() {
   $('#connection').hidden = false;
-  if(toolRestart?.op==='restart') {
+  if(['restart','guard'].includes(toolRestart?.op)) {
     $('#connection span').textContent=tr('Перезагрузка. Дождитесь подключения к Wi-Fi.',
       'Restarting. Wait for Wi-Fi to reconnect.');
     return;
@@ -3024,6 +3242,7 @@ async function api(path,body) {
     const response = await fetch('/router/'+path,request);
     if(response.status === 401 || response.status === 403 || response.redirected) {
       authRequired = true;
+      board.clearFrames();
       all('dialog[open]').forEach(dialog=>dialog.close());
       clearTools();
       all('input[type=password]').forEach(input=>input.value='');
@@ -3517,6 +3736,7 @@ const board=(()=>{
       return {up:up.bps,down:down.bps,rssi:up.rssi};
     }finally{clearTimeout(timer)}
   }
+  RB.measureLan=measure;
   $('#measureLan').onclick=async()=>{
     if(measuring)return;
     const id=scope,originalBoot=boot,index=spot,panel=$('#measureResult');
@@ -3540,8 +3760,103 @@ const board=(()=>{
     if(!confirm(tr('Удалить замеры из браузера?','Delete measurements from this browser?')))return;
     points=[];if(!demo)store(scope,points);$('#measureResult').textContent='';plotMap();
   };
+  // Keep only fields shown in the map. No settings, credentials or snapshots go to storage.
+  const frames=[],cursor=$('#mapCursor'),moment=$('#mapTime');
+  let selected,playing,node='router';
+  function stopReplay(){
+    clearInterval(playing);
+    playing=null;
+  }
+  function clearFrames(){
+    stopReplay();
+    selected=null;
+    node='router';
+    frames.length=0;
+    moment.replaceChildren();
+    $('#flowList').replaceChildren();
+    $('#flowLinks').replaceChildren();
+    for(const id of ['mapDetail','mapName','mapClock','mapHealth','flowWan'])text(id,'');
+    $('#mapAction').onclick=null;
+  }
+  function capture(s){
+    const last=frames.at(-1);
+    if(last?.at===lastUpdate)return;
+    if(last && (last.boot!==s.noticeBoot || last.uptime>s.uptime))clearFrames();
+    const {uptime,noticeBoot:boot,mode,apIp,cpu,ram,internet,connected}=s;
+    const modes=[...new Set([s.settings.mode,s.settings.backup,mode])].filter(m=>m&&m!=='off');
+    const links=modes.map(key=>{
+      const q=s.quality?.find(v=>v.mode===key);
+      return {mode:key,backup:key===s.settings.backup,up:key===mode?connected:q?.up,
+        latency:q?.latency,loss:q?.loss,stability:q?.stability};
+    });
+    const clients=s.clients.map(c=>{
+      const {mac,ip,rx,tx,downBps,upBps}=c;
+      const name=deviceLabel(mac)?.name||c.name,glyph=deviceGlyph(c),policy=clientRule(mac);
+      const {days,down,up,daily,monthly,blocked}=policy||{};
+      return {mac,name,glyph,ip,rx,tx,downBps,upBps,policy:{days,down,up,daily,monthly,blocked}};
+    });
+    frames.push({at:lastUpdate,boot,uptime,mode,apIp,cpu,ram,internet,connected,links,clients});
+    if(frames.length>120){
+      const expired=frames.shift();
+      if(expired===selected){
+        stopReplay();
+        selected=null;
+        message(tr('Снимок устарел. Карта снова показывает текущую сеть.','Snapshot expired. The map is live again.'));
+      }
+    }
+  }
+  function seek(index){
+    stopReplay();
+    selected=frames[index]||null;
+    flow();
+  }
+  cursor.oninput=()=>seek(+cursor.value);
+  moment.onchange=()=>seek(+moment.value);
+  $('#mapLive').onclick=()=>seek(-1);
+  $('#mapPlay').onclick=()=>{
+    if(playing)stopReplay();
+    else{
+      if(!selected || selected===frames.at(-1))selected=frames[0];
+      playing=setInterval(()=>{
+        selected=frames[frames.indexOf(selected)+1];
+        if(selected===frames.at(-1))stopReplay();
+        flow();
+      },1000);
+    }
+    flow();
+  };
+  $('#mapClear').onclick=()=>{
+    if(!confirm(tr('Оставить только текущий снимок в этой вкладке?','Keep only the current snapshot on this tab?')))return;
+    clearFrames();
+    capture(state);
+    flow();
+  };
+  function playback(f){
+    const format=at=>at.toTimeString().slice(0,8);
+    const end=frames.length-1,index=selected?frames.indexOf(selected):end;
+    if(moment.lastChild?.at!==frames[end].at||moment.lang!==document.documentElement.lang){
+      moment.lang=document.documentElement.lang;
+      moment.replaceChildren(...frames.map(({at},i)=>{
+        const opt=new Option(at.toLocaleDateString(english?'en-GB':'ru-RU')+' · '+format(at),i);
+        opt.at=at;
+        return opt;
+      }));
+    }
+    moment.value=index;
+    cursor.max=end;
+    cursor.value=index;
+    cursor.setAttribute('aria-valuetext',moment.selectedOptions[0].textContent);
+    text('mapPeriod',format(frames[0].at)+' – '+format(frames[end].at)+' · '+(index+1)+' / '+frames.length);
+    text('mapPlay',playing?tr('Пауза','Pause'):tr('Воспроизвести','Play'));
+    $('#mapLive').setAttribute('aria-pressed',!selected);
+    $('#mapPlay').disabled=cursor.disabled=$('#mapClear').disabled=end<1;
+    text('mapClock',(selected?tr('Снимок','Snapshot'):tr('Сейчас','Live'))+' · '+format(f.at));
+    text('mapHealth',tr('Интернет','Internet')+' · '+health(f.connected?f.internet:false));
+    $('#mapHealth').className=f.connected&&f.internet?'rx':f.connected&&f.internet==null?'small':'danger';
+    $('#networkView').classList.toggle('replaying',!!selected);
+  }
   function drawPaths(){
-    const mobile=matchMedia('(max-width:700px)').matches;
+    const mobile=getComputedStyle($('.flowSource')).display==='flex';
     const box=$('.flowSource').getBoundingClientRect();
     const rows=all('.deviceFlow');
     rows.forEach((row,i)=>{
@@ -3555,20 +3870,78 @@ const board=(()=>{
     });
   }
   if(window.ResizeObserver)new ResizeObserver(drawPaths).observe($('#flowList'));
+  function selectNode(key){
+    node=key;
+    flow();
+    $('#mapInfo').scrollIntoView({block:'nearest'});
+  }
+  $('#mapRouter').onclick=()=>selectNode('router');
+  function inspect(f,client,link){
+    const button=$('#mapAction');
+    button.hidden=!!selected||busy||authRequired||rebooting||state.updating||!!state.trial?.pending||state.ota==='pending';
+    button.onclick=null;
+    if(client){
+      text('mapName',client.name||tr('Устройство','Device'));
+      text('mapDetail',[client.mac,'↓ '+bytes(client.rx),'↑ '+bytes(client.tx),policyLabel(client.policy)].join(' · '));
+      text('mapAction',tr('Настроить доступ','Manage access'));
+      if(!button.hidden)button.onclick=()=>edit(client.mac);
+    }else if(link){
+      const metric=(value,unit)=>value==null?'—':num(value,1)+unit;
+      text('mapName',wanName(link.mode)+' · '+(link.backup?tr('Резервный канал','Backup link'):tr('Основной канал','Primary link')));
+      text('mapDetail',[tr('Задержка ','Latency ')+metric(link.latency,tr(' мс',' ms')),
+        tr('Потери ','Loss ')+metric(link.loss,'%'),tr('Стабильность ','Stability ')+metric(link.stability,'%')].join(' · '));
+      text('mapAction',tr('Настроить канал','Configure link'));
+      if(!button.hidden)button.onclick=()=>openButton('wan').click();
+    }else{
+      text('mapName','RouterBox S3 · '+(f.apIp||'—'));
+      const percent=n=>Number.isFinite(n)?n+'%':'—';
+      text('mapDetail',[tr('Клиенты ','Clients ')+f.clients.length,'CPU '+percent(f.cpu),'RAM '+percent(f.ram),
+        tr('В работе ','Uptime ')+duration(f.uptime)].join(' · '));
+      text('mapAction',tr('Диагностика','Diagnostics'));
+      if(!button.hidden)button.onclick=()=>openButton('diagnostics').click();
+    }
+  }
   function flow(){
-    text('flowWan',wanName(state.mode));
+    const f=selected||frames.at(-1);
+    if(!f)return;
+    playback(f);
+    const client=f.clients.find(c=>c.mac===node),link=f.links.find(l=>l.mode===node);
+    if(!client&&!link)node='router';
+    $('#mapRouter').setAttribute('aria-pressed',node==='router');
+    text('flowWan',wanName(f.mode));
+    const links=$('#flowLinks');
+    while(links.children.length>f.links.length)links.lastChild.remove();
+    f.links.forEach((q,i)=>{
+      let item=links.children[i];
+      if(!item){
+        item=document.createElement('button');
+        item.innerHTML='<strong></strong><small></small>';
+        links.append(item);
+      }
+      item.dataset.link=q.mode;
+      item.onclick=()=>selectNode(q.mode);
+      item.setAttribute('aria-pressed',link===q);
+      const active=q.mode===f.mode && q.up;
+      item.classList.toggle('active',!!active);
+      item.firstChild.textContent=wanName(q.mode);
+      item.lastChild.textContent=active?tr('Активен','Active'):q.up?tr('Готов','Ready'):health(q.up);
+    });
     const list=$('#flowList');
-    while(list.children.length>state.clients.length)list.lastChild.remove();
-    state.clients.forEach((c,i)=>{
+    $('#mapEmpty').hidden=!!f.clients.length;
+    list.hidden=!f.clients.length;
+    while(list.children.length>f.clients.length)list.lastChild.remove();
+    f.clients.forEach((c,i)=>{
       let row=list.children[i];
       if(!row){
-        row=document.createElement('div');
+        row=document.createElement('button');
         row.className='deviceFlow';
         row.innerHTML='<svg aria-hidden="true" viewBox="0 0 100 20" preserveAspectRatio="none"><path d="M0 6H100"/><path d="M0 14H100"/></svg><span><strong></strong><small></small></span><span><small class="rx"></small><small class="tx"></small></span>';
         list.append(row);
       }
-      row.querySelector('span').dataset.glyph=deviceGlyph(c);
-      row.querySelector('strong').textContent=deviceLabel(c.mac)?.name||c.name||tr('Устройство','Device');
+      row.setAttribute('aria-pressed',client===c);
+      row.onclick=()=>selectNode(c.mac);
+      row.querySelector('span').dataset.glyph=c.glyph;
+      row.querySelector('strong').textContent=c.name||tr('Устройство','Device');
       row.querySelector('small').textContent=c.ip||'—';
       [c.downBps,c.upBps].forEach((bps,j)=>{
         row.querySelector(j?'.tx':'.rx').textContent=(j?'↑ ':'↓ ')+displayRate(bps);
@@ -3577,8 +3950,8 @@ const board=(()=>{
         line.style.animationDuration=bps>1000000?'.65s':'1.6s';
       });
     });
-    if(!state.clients.length)text('flowWan',tr('Нет клиентов','No clients'));
-    else drawPaths();
+    inspect(f,client,link);
+    if(f.clients.length)drawPaths();
   }
   function timeline(){
     const rows=[],now=lastUpdate.getTime()/1000;
@@ -3623,6 +3996,7 @@ const board=(()=>{
   };
   function select(key){
     lens=key;
+    stopReplay();
     for(const el of all('[data-lens]'))el.setAttribute('aria-pressed',String(el.dataset.lens===lens));
     for(const el of all('[data-lens-page]'))el.hidden=el.dataset.lensPage!==lens;
     if(state)update();
@@ -3633,6 +4007,7 @@ const board=(()=>{
     $('#leaveWall').hidden=!show;
     $('[data-page=overview]').inert=show;
     if(show){
+      selected=null;
       select('flow');
       window.scrollTo(0,0);
       $('#leaveWall').focus();
@@ -3651,6 +4026,13 @@ const board=(()=>{
   };
   function update(){
     const s=state;
+    capture(s);
+    if(page!=='overview')stopReplay();
+    if($('#simple').checked){
+      selected=null;
+      stopReplay();
+      if(lens!=='flow'){select('flow');return}
+    }
     $('#wall').hidden=page!=='overview';
     $('#ramAlert').hidden=!s.lightMode;
     $('#flashOps').hidden=!s.flashOps;
@@ -3677,7 +4059,7 @@ const board=(()=>{
     else if(lens==='coverage')plotMap();
     else timeline();
   }
-  return {arrange,scheduleTheme,update,railMode};
+  return {arrange,scheduleTheme,update,railMode,clearFrames};
 })();
 let lang = 'ru';
 let dark = false;

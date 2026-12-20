@@ -5,11 +5,15 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <esp_http_server.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** Verify the embedded control panel before serving or confirming a trial. */
+bool rb_web_assets_valid(void);
 
 httpd_handle_t start_webserver(uint16_t port);
 

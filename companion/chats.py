@@ -10,14 +10,14 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from incidents import ACCEPT, INBOX, private_id
-from router import chart, diagnosis, endpoint, flag, mac, report, request, require, secret, support_file, totals
+from router import chart, diagnosis, endpoint, flag, internet, mac, report, request, require, secret, support_file, totals
 
 
 MENU = {
     "Статистика": "status", "График": "chart", "Клиенты": "clients", "WAN": "wan",
     "Модем": "modem", "Баланс": "balance", "Настройки": "settings", "Журнал": "log",
     "Проверить связь": "check", "Перезапуск модема": "reset", "Перезагрузка": "reboot",
-    "Снять лимит": "allow", "Копия": "backup", "Роутеры": "routers",
+    "Снять лимит": "allow", "Копия": "backup", "Роутеры": "routers", "Все роутеры": "fleet",
     "Почему нет интернета?": "why", "За неделю": "weekly", "Для поддержки": "support",
     "Сеть": "network", "Отчёты": "reports", "Управление": "actions", INBOX: "incidents"
 }
@@ -201,8 +201,10 @@ def describe(command, router):
 class Bot:
     """Private administrator contexts and independent parent grants per router."""
 
-    def __init__(self, transport, config, routers, incidents=None):
+    def __init__(self, transport, config, routers, incidents=None, interval=60):
         self.transport, self.routers = transport, routers
+        self.max_age = 2*interval + 30
+        self.rollouts = None
         self.incidents = incidents
         self.staff = incidents.staff[transport.name] if incidents else set()
         self.hours = None
@@ -245,11 +247,27 @@ class Bot:
         rows = []
         if selected and user in self.users:
             rows.extend([["Статистика", "Сеть"], ["Отчёты", "Управление"],
-                         ["Почему нет интернета?"], ["Роутеры"]])
+                         ["Почему нет интернета?"], ["Роутеры", "Все роутеры"]])
         roles = [label for label, group in ((FAMILY, self.guardians), (INBOX, self.staff)) if user in group]
         if roles:
             rows.append(roles)
         return rows
+
+    def overview(self):
+        now = time.time()
+        lines, online = [], 0
+        for name, router in self.routers.items():
+            state = router.state
+            if not state["online"]:
+                status = "нет ответа"
+            elif not 0 <= now - state["at"] <= self.max_age:
+                status = "устарели данные"
+            else:
+                online += 1
+                status = (f"{state['mode']} · интернет {flag(internet(state))} · "
+                          f"питание от сети {flag(state['mains'])}")
+            lines.append(name + " · " + status)
+        return f"Доступны {online}/{len(lines)}\n" + "\n".join(lines)
 
     def announce(self, recipient=None):
         """Push once per parent, or redisplay their own active requests on /family."""
@@ -339,12 +357,17 @@ class Bot:
                 return self.announce(user)
         if user not in self.users:
             return self.transport.send(user, "Выберите раздел.", self.menu(user))
+        if cmd == "fleet":
+            return self.transport.send(user, self.overview(), self.menu(user))
+        if self.rollouts and cmd in ("approve", "reject"):
+            result = self.rollouts.decide(user, arg, cmd == "approve")
+            return self.transport.send(user, result, self.menu(user))
         if cmd == "use":
             selection = self.selected[user] = arg if arg in self.routers else None
             cmd = "status"
         if not selection or cmd == "routers":
             _, choices = pages(["/use " + name for name in self.routers], "routers", arg)
-            return self.transport.send(user, "Выберите роутер или отправьте /use имя.",
+            return self.transport.send(user, "Выберите роутер или отправьте /use имя. Общий статус · /fleet",
                                        choices if selection else choices[:-1] + self.menu(user, False))
         rows = self.menu(user)
         router = self.routers[selection]

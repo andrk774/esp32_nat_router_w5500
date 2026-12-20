@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 import time
 
-from router import require
+from router import MOBILE, require
 
 CRITICAL = {
     "online": "Нет ответа от роутера",
@@ -16,6 +16,68 @@ CRITICAL = {
 }
 INBOX = "Инциденты"
 ACCEPT = "Принять"
+
+DIAGNOSTICS = {
+    "watchdog": ("нет ответа на проверки", "Проверьте WAN, адреса проверок и журнал восстановления."),
+    "ram": ("нехватка внутренней памяти", "Проверьте динамику свободной памяти и нагрузку модулей."),
+    "stall": ("задержка задачи", "Проверьте зависшие задачи и нагрузку перед сбоем."),
+    "panic": ("сбой прошивки", "Проверьте журнал перезапусков и версию прошивки."),
+    "reset": ("аварийный сброс", "Проверьте код сброса, напряжение и журнал перезапусков."),
+    "ap": ("сбой точки доступа", "Проверьте нагрузку Wi-Fi и журнал ошибок точки доступа."),
+}
+
+
+def accident(title, cause, advice):
+    return f"{title}\nВероятная причина · {cause}.\n{advice}"
+
+
+def diagnosis_report(metric, state):
+    """Build a report from evidence at the start of the incident, before it can disappear."""
+    mode = state.get("mode")
+    mobile = mode in MOBILE or (mode == "off" and state.get("primary") in MOBILE)
+    if metric == "online":
+        cause, advice = ("потеря питания или связи с сервером",
+                         "Проверьте питание, маршрут до роутера, сертификат HTTPS и права Companion.")
+    elif metric == "lowBattery":
+        cause, advice = "разряд ИБП", "Проверьте зарядное устройство, аккумулятор и нагрузку."
+    elif metric == "mains" or state.get("mains") is False:
+        cause, advice = "пропало основное питание", "Проверьте ввод питания, ИБП и терминал провайдера."
+    elif mobile and state.get("roamingBlocked"):
+        cause, advice = "запрещён роуминг", "Проверьте регистрацию SIM в домашней сети."
+    elif mobile and state.get("blocked"):
+        cause, advice = "достигнут лимит SIM", "Проверьте расход и дату обновления пакета."
+    elif mode == "off" or any(q.get("mode") == mode and q.get("up") is False
+                              for q in state.get("quality", ())):
+        cause = "нет физического соединения WAN"
+        advice = ("Проверьте модем и SIM." if mobile else
+                  "Проверьте сеть провайдера." if "wifi" in (mode, state.get("primary")) else
+                  "Проверьте кабель и питание терминала провайдера.")
+    elif any(e.get("active") and e.get("reason") == "dns" for e in state.get("outages", ())):
+        cause, advice = "сбой DNS", "Проверьте доступность настроенных DNS-серверов."
+    else:
+        cause, advice = ("сбой внешнего канала или узла проверки",
+                         "Проверьте связь с несколькими узлами и статус услуг провайдера.")
+    return accident(CRITICAL[metric], cause, advice)
+
+
+def diagnostic_report(snapshot):
+    fields = {"schema", "uptime", "heap", "largest", "stalled", "txErrors", "lossPerHour",
+              "eta", "usbFailures", "cycles", "reset"}
+    require(type(snapshot) is dict and snapshot.keys() == fields | {"reason"}
+            and snapshot["schema"] == 1 and isinstance(snapshot["reason"], str)
+            and snapshot["reason"] in DIAGNOSTICS)
+    for field in fields:
+        value = snapshot[field]
+        require(type(value) is int and
+                (-1 <= value < 2**31 if field == "eta" else 0 <= value < 2**32))
+    title = (f"Диагностика · {snapshot['reason']} · в работе {snapshot['uptime']} с · "
+             f"свободно {snapshot['heap']} Б")
+    if snapshot["reason"] == "reset":
+        if snapshot["reset"] == 9:  # ESP_RST_BROWNOUT
+            return accident(title, "просадка напряжения", "Проверьте кабель и блок питания под нагрузкой.")
+        if snapshot["reset"] in (5, 6, 7):  # ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT
+            return accident(title, "сработал watchdog", "Проверьте зависшие задачи и журнал перезапусков.")
+    return accident(title, *DIAGNOSTICS[snapshot["reason"]])
 
 
 def private_id(channel, number):

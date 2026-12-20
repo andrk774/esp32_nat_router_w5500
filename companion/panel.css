@@ -151,6 +151,15 @@ details .row,.actions {border-top:1px solid var(--line);padding-top:14px;margin-
 .actions button:first-child {color:var(--blue);background:var(--tint);border-color:transparent}
 .actions button:first-child:hover {border-color:var(--blue)}
 footer {font-size:12px;text-wrap:balance}
+dialog {
+  width:min(620px,calc(100% - 24px));max-height:85vh;padding:20px;
+  background:var(--paper);color:var(--ink);border:1px solid var(--edge);border-radius:18px;
+}
+dialog::backdrop {background:#07143799}
+dialog > .row {position:sticky;top:-20px;padding:14px 0;background:var(--paper)}
+#caseList section {padding:14px 0;border-top:1px solid var(--line)}
+#caseList p {white-space:pre-line;margin-top:6px}
+#caseList pre {white-space:pre-wrap;font-size:13px;background:var(--bg);border-radius:12px;padding:12px}
 
 table {width:100%;border-collapse:collapse;font-size:14px}
 th,td {padding:10px 6px;text-align:right}

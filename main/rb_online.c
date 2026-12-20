@@ -18,6 +18,7 @@
 #include "rb_online.h"
 #include "rb27.h"
 #include "rb31_diag.h"
+#include "rb32_guard.h"
 #include "rb27_telegram.h"
 #include "rb_release.h"
 #include "web_password.h"
@@ -179,6 +180,11 @@ static void check_releases(void)
     portEXIT_CRITICAL(&status_lock);
 }
 
+void rb_online_wake(void)
+{
+    if (worker) xTaskNotifyGive(worker);
+}
+
 static void online_task(void *arg)
 {
     message_t pending = {0};
@@ -189,6 +195,10 @@ static void online_task(void *arg)
             close_poll();
             retry_at=poll_at=0;
             rb31_recovered(RB31_HTTPS);
+        }
+        if (rb32_report_due()) {
+            close_poll();
+            rb32_deliver();
         }
         rb31_checks();
         bool ready = rb27_outbound_allowed() && time(NULL)>=1704067200;

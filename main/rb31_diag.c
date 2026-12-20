@@ -16,6 +16,7 @@
 #include "rb_services.h"
 #include "rb31_diag.h"
 #include "rb31_watch.h"
+#include "rb32_guard.h"
 
 static RTC_NOINIT_ATTR rb31_ring_t recording;
 static rb31_ring_t previous;
@@ -45,8 +46,12 @@ static void capture(void *unused)
         atomic_fetch_or(&recover,first);
     }
     unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
-    rb31_append(&recording,(rb31_snap_t){time,heap_caps_get_free_size(caps),
-        heap_caps_get_largest_free_block(caps),mask,atomic_load(&tx_errors)});
+    rb31_snap_t s={time,heap_caps_get_free_size(caps),
+        heap_caps_get_largest_free_block(caps),mask,atomic_load(&tx_errors)};
+    rb31_append(&recording,s);
+#if CONFIG_ROUTER_UNIVERSAL
+    rb32_capture(s);
+#endif
 }
 
 void rb31_init(void)
@@ -62,6 +67,11 @@ void rb31_init(void)
         watching=esp_timer_start_periodic(timer,5000000)==ESP_OK;
         if (!watching) esp_timer_delete(timer);
     }
+}
+
+rb31_snap_t rb31_previous(void)
+{
+    return previous.count ? rb31_recent(&previous,0) : (rb31_snap_t){0};
 }
 
 bool rb31_heartbeat(unsigned task)

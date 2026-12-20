@@ -4252,6 +4252,12 @@ static httpd_uri_t vpnp = {
 
 #if CONFIG_ROUTER_UNIVERSAL
 #include "router_html.h"
+#include "asset_digest.h"
+
+bool rb_web_assets_valid(void)
+{
+    return RB_ASSET_VALID(router_html) && RB_ASSET_VALID(router_tools) && rb_pwa_valid();
+}
 
 static esp_err_t api_error(httpd_req_t *req, const char *status, const char *json)
 {
@@ -4684,6 +4690,10 @@ httpd_handle_t start_webserver(uint16_t port)
     httpd_handle_t server = NULL;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
 #if CONFIG_ROUTER_UNIVERSAL
+    if (!rb_web_assets_valid()) {
+        ESP_LOGE(TAG,"Embedded web asset digest mismatch. Restore the verified firmware over USB");
+        return NULL;
+    }
     if (router_guest_active() && rb29_portal_enabled()) return rb29_guest_server();
     if (rb_access_tls() && port==80) port=443;
 #endif

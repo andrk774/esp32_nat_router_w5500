@@ -1,5 +1,6 @@
 """Check the actual laboratory files after packaging. Never contact a device."""
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import sys
@@ -46,11 +47,17 @@ def verify(directory, tag=None):
                                            data.decode()):
                         if not tag and link == f"v{version}":
                             raise AssertionError(f"{path} links to an unpublished tag")
+            manifest = json.loads(archive.read("compatibility.json"))
+            assert manifest["sha256"] == sha256(image.read_bytes()).hexdigest() and manifest["version"] == version
             if name == "esp32-s3-router":
+                build = json.loads(archive.read("build.json"))
+                assert build["files"]["firmware.bin"] == manifest["sha256"] and build["version"] == version
                 assert archive.read("firmware.bin") == image.read_bytes()
                 assert f"/blob/{ref}/" in archive.read(f"ROUTER_{version.split('.')[0]}_{version.split('.')[1]}_RU.md").decode()
                 continue
-            for script in ("tools/distribution/sign.py", "tools/bench/bench.py", "tools/bench/test_bench.py"):
+            for script in ("tools/distribution/sign.py", "tools/bench/bench.py", "tools/bench/test_bench.py",
+                           "tools/bench/readiness.py", "tools/bench/test_readiness.py",
+                           "tools/bench/compatibility.py", "tools/distribution/reproducibility.py"):
                 assert archive.read(script) == Path(script).read_bytes()
             assert f'TARGET = "{version}"' in archive.read("tools/bench/bench.py").decode()
             with tempfile.TemporaryDirectory() as work:

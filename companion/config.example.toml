@@ -15,6 +15,7 @@ timezone = "Europe/Moscow"
 # daily_at = "08:00"
 # weekly_at = "08:00"  # Monday, router timezone
 # events = true
+# diagnostics_token_env = "RB_HOME_DIAG"  # dedicated, write-only POST /v1/diagnostics
 # sim_expires = "2027-04-30"
 # sim_days = 3
 
@@ -54,6 +55,7 @@ timezone = "Europe/Moscow"
 
 # [ops]
 # fleet = false
+# telegram_approver = 123456789  # requires fleet = true and this private ID in telegram.users
 # maintenance = true  # enable the local log of planned work on providers' links
 # monthly_pdf = true
 # alerts = false

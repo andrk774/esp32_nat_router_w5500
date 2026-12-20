@@ -231,6 +231,11 @@ class Router:
                 "Invalid router name or URL")
         self.token = secret(config["token_env"])
         require(re.fullmatch("[a-f0-9]{64}", self.token), "Expected a device token")
+        self.diagnostics_token = None
+        if "diagnostics_token_env" in config:
+            self.diagnostics_token = secret(config["diagnostics_token_env"], 24)
+            require(re.fullmatch(r"[a-zA-Z0-9_-]{24,96}", self.diagnostics_token),
+                    "Invalid diagnostics token")
         self.tls = ssl.create_default_context(cafile=config.get("ca_file"))
         self.password = secret(config["backup_pass_env"]) if "backup_pass_env" in config else None
         require(not self.password or (len(self.password) <= 127 and self.password != self.token),

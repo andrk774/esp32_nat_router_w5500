@@ -72,6 +72,7 @@ static uint8_t s_address;
 static bool s_quectel, s_ec25_id;
 static SemaphoreHandle_t s_serial;
 static modem27_radio_t s_radio;
+static unsigned s_received; // protected by s_serial
 typedef esp_err_t (*modem_power_fn)(bool on);
 static _Atomic(modem_power_fn) s_power;
 
@@ -96,6 +97,7 @@ static void modem27_rx(usbh_cdc_port_handle_t port, void *unused)
         usbh_cdc_read_bytes(port, buf, &n, 0) != ESP_OK) return;
     xSemaphoreTake(s_serial, portMAX_DELAY);
     at_reply_t *r = s_collect;
+    if (port == s_at_port) ++s_received;
     if (port == s_at_port && r) {
         if (n >= sizeof(r->data) - r->len || memchr(buf, 0, n)) r->overflow = true;
         else {
@@ -318,7 +320,11 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
     int rssi;
     info = (modem27_radio_t){.session=session, .registration=-1, .rssi=-999,
         .rsrp=-999, .rsrq_x2=-999, .sinr_x5=-999, .sample=info.sample+1};
-    if (modem27_query(session, "AT+CEREG?\r", &r, false)==ESP_OK)
+    xSemaphoreTake(s_serial,portMAX_DELAY);
+    unsigned received=s_received;
+    xSemaphoreGive(s_serial);
+    esp_err_t reg=modem27_query(session, "AT+CEREG?\r", &r, false);
+    if (reg==ESP_OK)
         info.registration = modem28_registration(r.data, &info);
     xSemaphoreTake(s_serial, portMAX_DELAY);
     if (session == s_session)
@@ -331,7 +337,8 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
         else if (at_line(r.data, "+CPIN: SIM PUK\r")) info.sim = SIM_PUK_NEEDED;
     } else if (pin==ESP_ERR_NOT_SUPPORTED && (at_line(r.data, "+CME ERROR: 10\r") ||
                at_line(r.data, "+CME ERROR: SIM not inserted\r"))) info.sim = SIM_MISSING;
-    if (modem27_query(session, "AT+CSQ\r", &r, false) == ESP_OK) {
+    esp_err_t signal=modem27_query(session, "AT+CSQ\r", &r, false);
+    if (signal==ESP_OK) {
         const char *p = strstr(r.data, "+CSQ:");
         if (p && sscanf(p, "+CSQ: %3d", &rssi) == 1) {
             info.rssi = modem_csq_dbm(rssi);
@@ -368,6 +375,8 @@ static void modem27_read(char *operator_name, size_t op_len, int *rssi_dbm, char
     }
     xSemaphoreTake(s_serial, portMAX_DELAY);
     if (session == s_session) {
+        info.silent=reg==ESP_ERR_TIMEOUT && pin==ESP_ERR_TIMEOUT &&
+                    signal==ESP_ERR_TIMEOUT && received==s_received;
         info.apn_state=s_radio.apn_state;
         info.apn_manual=s_radio.apn_manual;
         info.apn_fallback=s_radio.apn_fallback;

@@ -15,6 +15,7 @@
 #include "wifi_config.h"
 #if CONFIG_ROUTER_UNIVERSAL
 #include "rb27.h"
+#include "http_server.h"
 #endif
 
 #define TRIAL_TIMEOUT_S 90
@@ -172,6 +173,13 @@ void ota_trial_ready(bool healthy)
             vTaskDelay(pdMS_TO_TICKS(1000));
 #endif
         healthy = lan_healthy();
+#if CONFIG_ROUTER_UNIVERSAL
+        // A trial may boot with the web service disabled. Check its files too.
+        if (!rb_web_assets_valid()) {
+            ESP_LOGE(TAG, "Embedded UI verification failed");
+            healthy = false;
+        }
+#endif
     }
     // IDF marks the selected slot, which must still be this trial image.
     esp_ota_img_states_t image;

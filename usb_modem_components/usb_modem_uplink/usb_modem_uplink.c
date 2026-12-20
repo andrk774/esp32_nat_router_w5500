@@ -326,11 +326,27 @@ static esp_err_t restart_port(bool cycle_supply)
     return err;
 }
 
-esp_err_t usb_modem_restart(void)
+#if CONFIG_ROUTER_UNIVERSAL
+bool usb_modem_has_at(void) { return s_has_at_port; }
+
+esp_err_t usb_modem_recover(unsigned session,unsigned sample)
+{
+    if (!s_control || !atomic_load(&s_power) || xSemaphoreTake(s_control,0)!=pdTRUE)
+        return ESP_ERR_INVALID_STATE;
+    modem27_radio_t info;
+    esp_err_t result=ESP_ERR_INVALID_STATE;
+    if (usb_modem_radio(&info) && info.session==session && info.sample==sample &&
+        info.silent && !esp_netif_is_netif_up(s_netif)) result=restart_port(true);
+    xSemaphoreGive(s_control);
+    return result;
+}
+#endif
+
+esp_err_t usb_modem_restart(bool cycle_supply)
 {
     if (!s_control) return ESP_ERR_INVALID_STATE;
     if (xSemaphoreTake(s_control, pdMS_TO_TICKS(5000)) != pdTRUE) return ESP_ERR_TIMEOUT;
-    esp_err_t err=restart_port(true);
+    esp_err_t err=restart_port(cycle_supply);
     xSemaphoreGive(s_control);
     return err;
 }

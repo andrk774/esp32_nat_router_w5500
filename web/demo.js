@@ -65,7 +65,7 @@ window.ROUTERBOX_DEMO = true;
     Object.assign(state,{uptime:194213+elapsed,rx:3267548433+elapsed*382555,tx:375467345+elapsed*73992,
       ram:last.ram,cpu:last.cpu,free:Math.round(8000000*(1-last.ram/100)),mode:settings.mode});
     const modes = [settings.mode,settings.backup].filter(x=>x && x!=='off');
-    state.quality = modes.map(mode=>({mode,latency:mode==='eth'?17:74,loss:mode==='eth'?0:8,
+    state.quality = modes.map(mode=>({mode,latency:mode==='eth'?17:74,loss:mode==='eth'?0:8,failedChecks:0,
       stability:mode==='eth'?100:98,samples:12,up:true}));
     state.traffic.mobileWarning = settings.mobileLimit>0 && state.traffic.mobileBytes>=settings.mobileLimit*1048576*.8;
     return state;

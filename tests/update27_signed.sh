@@ -25,6 +25,9 @@ app[48:53] = b'2.7.1'
 app[80:96] = b'esp32_nat_router'
 (Path(sys.argv[1]) / 'test.bin').write_bytes(app)
 PY
+"${CC:-cc}" -std=c11 -Wall -Werror -Icomponents/http_server -I"$mbed/include" \
+    tests/assets32.c "$2" -o "$tmp/check-assets"
+"$tmp/check-assets"
 key="$mbed/framework/data_files/ec_256_prv.pem"
 python3 tools/distribution/sign.py "$key" "$tmp/test.bin" "$tmp/test.signed.bin" > "$tmp/report"
 openssl pkey -in "$key" -pubout -outform DER -out "$tmp/pub.der"

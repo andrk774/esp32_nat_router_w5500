@@ -1,5 +1,7 @@
 <resources>
     <color name="indigo">#365BF5</color>
+    <color name="download">#68EFC2</color>
+    <color name="upload">#FFD283</color>
     <color name="navy">#101C42</color>
     <color name="powder">#F3F6FC</color>
     <style name="RouterTheme" parent="android:style/Theme.Material.Light.NoActionBar">

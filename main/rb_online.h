@@ -17,6 +17,7 @@ void rb_online_status(cJSON *root);
 esp_err_t rb_check_updates(void);
 
 bool rb_online_alerts_enabled(void);
+void rb_online_wake(void);
 // HTTPS worker only. A successful poll transfers ownership of *json to
 // the caller (free). Oversize replies return a NULL body for resync.
 bool rb_online_telegram_poll(int64_t offset, char **json, size_t *length);

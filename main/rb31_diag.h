@@ -3,9 +3,11 @@
 #include <stdint.h>
 #include "cJSON.h"
 #include "esp_err.h"
+#include "rb31_watch.h"
 
 enum { RB31_WAN, RB31_IO, RB31_DNS, RB31_HTTPS, RB31_WORKERS };
 void rb31_init(void);
+rb31_snap_t rb31_previous(void);
 bool rb31_heartbeat(unsigned task);
 void rb31_recovered(unsigned task);
 void rb31_ethernet(void *driver);

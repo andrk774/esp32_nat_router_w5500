@@ -16,8 +16,10 @@ import time
 import tomllib
 
 from chats import Bot, Telegram, VK
-from incidents import CRITICAL, Incidents
+from incidents import CRITICAL, Incidents, diagnosis_report, diagnostic_report
 from router import CheckFailed, Router, endpoint, internet, mac, report, request, require, secret, sensors
+
+URGENT = set(CRITICAL) | {"diagnostic", "powerOn"}
 
 
 class Notices:
@@ -33,6 +35,7 @@ class Notices:
         self.quiet = {f"{bot.transport.name}/{user}": bot for bot in bots if bot.hours
                       for user in bot.notify}
         self.muted = set()
+        self.cleanup = 0
         self.db.create_function("muted", 1, self.muted.__contains__)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS previous (
@@ -47,6 +50,11 @@ class Notices:
                 recovery INTEGER, changes INTEGER, latest TEXT,
                 PRIMARY KEY (target,router,metric)
             );
+            CREATE TABLE IF NOT EXISTS reports (
+                id INTEGER PRIMARY KEY, router TEXT, metric TEXT, opened INTEGER,
+                closed INTEGER, text TEXT, snapshot TEXT
+            );
+            CREATE INDEX IF NOT EXISTS reports_router ON reports(router,id);
         """)
         # Migrate the existing 2.8/2.9 outbox in place, including unsent notices.
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(queue)")}
@@ -70,6 +78,50 @@ class Notices:
                     if name not in routers or not routers[name].events:
                         self.db.execute("DELETE FROM bursts WHERE router=?", (name,))
 
+    def archive(self, name, metric, stamp, text, snapshot=None):
+        self.db.execute("""INSERT INTO reports(router,metric,opened,text,snapshot)
+                           VALUES(?,?,?,?,?)""",
+                        (name, metric, stamp, text, json.dumps(snapshot) if snapshot else None))
+        self.db.execute("""DELETE FROM reports WHERE id IN (
+            SELECT id FROM reports WHERE router=? ORDER BY id DESC LIMIT -1 OFFSET 100)""", (name,))
+
+    def history(self, name):
+        with self.lock:
+            rows = self.db.execute("""SELECT metric,opened,closed,text,snapshot FROM reports
+                WHERE router=? ORDER BY id DESC""", (name,))
+            return [dict(metric=metric, opened=opened, closed=closed, text=text,
+                         snapshot=json.loads(snapshot) if snapshot else None)
+                    for metric, opened, closed, text, snapshot in rows]
+
+    def diagnostic(self, router, snapshot):
+        text = diagnostic_report(snapshot)
+        stamp = int(time.time())
+        now = dt.datetime.fromtimestamp(stamp, router.zone)
+        with self.lock, self.db:
+            self.archive(router.name, "diagnostic", stamp, text, snapshot)
+            if router.events:
+                self.close_bursts(stamp)
+                for target in self.targets:
+                    self.event(target, router.name, "diagnostic", stamp,
+                               f"{router.name} · {now:%d.%m %H:%M}\n{text}", False)
+
+    def power_on(self, router):
+        # Boot count is stored by the firmware in NVS. A first observation,
+        # reset counter or an ordinary loss of contact is not a power cycle.
+        health = router.extra.get("health")
+        if not isinstance(health, dict):
+            return False
+        boots, reasons = health.get("boots"), health.get("resets")
+        if not (type(boots) is int and 1 <= boots < 2**32 and isinstance(reasons, list)
+                and reasons and type(reasons[0]) is int):
+            return False
+        row = self.db.execute("SELECT value FROM previous WHERE router=? AND metric='boots'",
+                              (router.name,)).fetchone()
+        if row and int(row[0]) == boots:
+            return False
+        self.db.execute("INSERT OR REPLACE INTO previous VALUES (?,'boots',?)", (router.name, str(boots)))
+        return row is not None and boots > int(row[0]) and reasons[0] == 1  # ESP_RST_POWERON
+
     def enqueue(self, target, name, kind, stamp, text, critical=False):
         self.db.execute("""INSERT INTO queue(target,due,expires,message,router,kind,critical)
                            VALUES (?,?,?,?,?,?,?)""",
@@ -80,7 +132,7 @@ class Notices:
                                   WHERE until<=? AND changes>0 ORDER BY until""", (stamp,)).fetchall()
         for target, name, due, count, text, metric in rows:
             self.enqueue(target, name, "events", due, text + f"\nЗа 10 мин ещё изменений · {count}",
-                         metric in CRITICAL)
+                         metric in URGENT)
         self.db.execute("DELETE FROM bursts WHERE until<=?", (stamp,))
 
     def event(self, target, name, metric, stamp, text, recovered):
@@ -103,7 +155,7 @@ class Notices:
             # the messenger may be different, so normal retries are independent.
             self.db.execute("UPDATE queue SET due=? WHERE target=? AND attempts>0 AND due>?",
                             (stamp, target, stamp))
-        self.enqueue(target, name, "events", stamp, text, metric in CRITICAL)
+        self.enqueue(target, name, "events", stamp, text, metric in URGENT)
 
     def observe(self, router, state, now):
         day = now.date()
@@ -125,6 +177,17 @@ class Notices:
                 return first or prev is not None
 
             def enqueue(message, kind, recovered=False):
+                if kind in CRITICAL:
+                    if recovered:
+                        row = self.db.execute("""SELECT id,opened FROM reports
+                            WHERE router=? AND metric=? AND closed IS NULL""", (router.name, kind)).fetchone()
+                        if row:
+                            self.db.execute("UPDATE reports SET closed=? WHERE id=?", (stamp, row[0]))
+                            if stamp >= row[1]:
+                                message += f"\nОт обнаружения до восстановления · {stamp-row[1]} с"
+                    else:
+                        message = diagnosis_report(kind, state)
+                        self.archive(router.name, kind, stamp, message)
                 text = f"{router.name} · {now:%d.%m %H:%M}\n{message}"
                 for target in self.targets:
                     if kind in ("daily", "weekly", "expiry"):
@@ -136,9 +199,13 @@ class Notices:
                 if changed("online", state["online"], not state["online"]):
                     enqueue("Роутер снова доступен" if state["online"] else CRITICAL["online"],
                             "online", state["online"])
+                boot = state["online"] and self.power_on(router)
                 if changed("mains", state.get("mains"), state.get("mains") is False):
                     enqueue("Питание от сети восстановлено" if state["mains"] else CRITICAL["mains"],
                             "mains", state["mains"])
+                elif boot and state.get("mains") is not False:
+                    enqueue("Питание роутера восстановлено · новый запуск POWERON. "
+                            "Проверьте стабильность питания.", "powerOn")
                 available = internet(state)
                 if changed("internet", available, available is False):
                     enqueue("Интернет доступен" if available else CRITICAL["internet"], "internet", available)
@@ -171,6 +238,9 @@ class Notices:
         with self.lock, self.db:
             self.close_bursts(now)
             self.db.execute("DELETE FROM queue WHERE expires<=?", (now,))
+            if now >= self.cleanup:
+                self.db.execute("DELETE FROM reports WHERE opened<=?", (now - 30*86400,))
+                self.cleanup = now + 3600
         # A failed destination must not receive 'restored' ahead of 'down'.
         # During quiet hours bypass ordinary rows but keep critical events ordered.
         started = time.monotonic()
@@ -239,7 +309,7 @@ def integrations(options, routers):
         if transport.name not in options:
             continue
         cfg = options[transport.name]
-        bot = Bot(transport(cfg), cfg, routers, incidents)
+        bot = Bot(transport(cfg), cfg, routers, incidents, options.get("panel", {}).get("interval", 60))
         bots.append(bot)
         for user in bot.notify:
             ident = f"{transport.name}/{user}"
@@ -358,10 +428,46 @@ class Panel(http.server.BaseHTTPRequestHandler):
         elif self.path == "/routers":
             if not self.authorized(self.server.admin):
                 return self.reply(401, {})
-            return self.reply(200, {name: r.state for name, r in self.server.routers.items()})
+            return self.reply(200, {name: dict(r.state, reports=r.events or bool(r.diagnostics_token))
+                                    for name, r in self.server.routers.items()})
+        elif self.path.startswith("/reports/"):
+            if not self.authorized(self.server.admin):
+                return self.reply(401, {})
+            name = self.path[len("/reports/"):]
+            notices = getattr(self.server, "notices", None)
+            if name in self.server.routers and notices:
+                return self.reply(200, notices.history(name))
         return self.reply(404, {})
 
+    def diagnostic(self):
+        # The uploader has a separate, write-only key. The device cannot select a router in JSON.
+        notices = getattr(self.server, "notices", None)
+        router = next((r for r in self.server.routers.values() if self.authorized(r.diagnostics_token)), None)
+        if not notices or not router:
+            return self.reply(401, {})
+
+        def unique(pairs):
+            result = dict(pairs)
+            require(len(pairs) == len(result))
+            return result
+
+        try:
+            n = int(self.headers["Content-Length"])
+            require(1 <= n <= 1024 and self.headers.get_content_type() == "application/json"
+                    and not self.headers.get("Transfer-Encoding")
+                    and len(self.headers.get_all("Content-Length")) == 1)
+            body = self.rfile.read(n)
+            require(len(body) == n)
+            notices.diagnostic(router, json.loads(body.decode("utf-8"), object_pairs_hook=unique))
+        except (ValueError, TypeError, RecursionError):
+            return self.reply(400, {})
+        except sqlite3.Error:
+            return self.reply(503, {})
+        self.reply(200, {"ok": True})
+
     def do_POST(self):
+        if self.path == "/v1/diagnostics":
+            return self.diagnostic()
         if self.extension(True):
             return
         if self.path != "/action" or not self.authorized(self.server.admin):
@@ -394,6 +500,7 @@ def start(config_path, check=False):
     admin = secret(panel["token_env"])
     ha = secret(panel["ha_token_env"]) if "ha_token_env" in panel else None
     keys = [admin, *([ha] if ha else []), *(r.token for r in routers.values()),
+            *(r.diagnostics_token for r in routers.values() if r.diagnostics_token),
             *(r.password for r in routers.values() if r.password)]
     keys.extend(secret(cfg[k]["token_env"], 12) for k in ("ntfy", "telegram", "vk")
                 if "token_env" in cfg.get(k, {}))
@@ -410,11 +517,14 @@ def start(config_path, check=False):
     for name in EXTENSIONS:
         if name in cfg:
             options=dict(cfg[name])
+            kwargs = {}
             if name=="ops":
                 options["interval"]=interval
+                kwargs["telegram"] = next((b for b in bots if b.transport.name == "telegram"), None)
             elif name=="iot":
                 options.setdefault("max_age",max(180,3*interval,3*options.get("interval",60)))
-            extensions[name]=__import__(name).Extension(options,routers,config_path.with_suffix(f".{name}.sqlite3"),targets)
+            extensions[name]=__import__(name).Extension(options,routers,config_path.with_suffix(f".{name}.sqlite3"),
+                                                        targets, **kwargs)
     for ext in extensions.values():
         keys.extend(getattr(ext,"secrets",()))
     require(len(set(keys)) == len(keys), "Use unique tokens and passwords")
@@ -426,8 +536,10 @@ def start(config_path, check=False):
         server.extensions, server.metrics, server.monitor = extensions, metrics, monitor
         for ext in extensions.values():
             ext.start()
+        monitor_events = any(r.events or r.diagnostics_token for r in routers.values())
         notices = (Notices(config_path.with_suffix(".sqlite3"), targets, routers, bots)
-                   if targets or "incidents" in cfg else None)
+                   if targets or monitor_events or "incidents" in cfg else None)
+        server.notices = notices
         for router in routers.values():
             threading.Thread(target=poll, args=(router, notices, interval, tuple(extensions.values())), daemon=True).start()
         workers = [*bots]

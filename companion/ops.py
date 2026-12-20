@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -16,6 +17,8 @@ from router import MOBILE, excluded_seconds, internet, require, numeric
 DAY=86400
 SUCCESS=("valid","confirmed")
 RUNNING=("ready","waiting")
+ACTIVE=("approval", *RUNNING)
+APPROVAL_SECONDS = 120
 
 
 def version(tag):
@@ -83,7 +86,7 @@ def availability(row):
 
 
 class Extension:
-    def __init__(self,cfg,routers,db,targets):
+    def __init__(self,cfg,routers,db,targets,telegram=None):
         self.routers,self.db,self.targets=routers,db,targets
         self.interval=cfg["interval"]
         self.max_gap=self.interval*2+10
@@ -101,6 +104,14 @@ class Extension:
         self.lock=threading.RLock()
         self.last={}
         self.job={"phase":"idle"}
+        self.code = None
+        self.approver = cfg.get("telegram_approver")
+        if "telegram_approver" in cfg:
+            require(self.fleet and telegram and telegram.transport.name == "telegram"
+                    and type(self.approver) is int and self.approver in telegram.users,
+                    "telegram_approver requires fleet and a private Telegram administrator")
+            self.telegram = telegram
+            telegram.rollouts = self
         self.initialized=False
         self.month={}
         self.next_cleanup=0
@@ -351,7 +362,55 @@ class Extension:
 
     def status(self):
         with self.lock:
-            return dict(self.job)
+            self.expire_approval()
+            job = self.job.copy()
+            if "routers" in job:
+                job["routers"] = job["routers"].copy()
+            return job
+
+    def expire_approval(self):
+        # Suspend can pause the monotonic clock. A backwards wall-clock jump also cancels consent.
+        if self.job["phase"] == "approval" and (time.monotonic() >= self.expires
+                or not 0 <= time.time() - self.requested < APPROVAL_SECONDS):
+            self.job["phase"] = "expired"
+            self.code = None
+
+    def request_approval(self):
+        # Called under the rollout lock. Keep the one-use code out of the panel and SQLite.
+        self.job["phase"] = "approval"
+        self.requested = time.time()
+        self.expires = time.monotonic() + APPROVAL_SECONDS
+        self.code = secrets.token_hex(16)
+        text = (f"Установить подписанное обновление {self.job['tag']} по очереди?\n"
+                + " → ".join(self.job["routers"])
+                + f"\nСвязь прервётся. Подтвердите кнопкой /approve или отклоните /reject за {APPROVAL_SECONDS} с.")
+        try:
+            self.telegram.transport.send(self.approver, text,
+                                         [["/approve " + self.code], ["/reject " + self.code]])
+        except Exception:
+            self.code = None
+            self.job["phase"] = "stopped"
+            raise
+
+    def decide(self, user, code, approve):
+        with self.lock:
+            self.expire_approval()
+            if (self.job["phase"] != "approval" or user != self.approver or user not in self.telegram.users
+                    or not code.isascii() or not secrets.compare_digest(code, self.code)):
+                return "Подтверждение недействительно."
+            self.code = None
+            if not approve:
+                self.job["phase"] = "rejected"
+                return "Обновление отклонено."
+            # A new poll can invalidate even a later target during the approval window.
+            self.job["phase"] = "stopped"
+            try:
+                for name in self.job["routers"]:
+                    self.ready(name, self.job["tag"], time.time())
+            except (ValueError, TypeError):
+                return "Условия обновления изменились. Проверьте все роутеры в панели."
+            self.job["phase"] = "ready"
+            return "Обновление подтверждено. Следите за ходом в панели."
 
     def ready(self,name,tag,now):
         require(name in self.last and name in self.routers)
@@ -382,6 +441,7 @@ class Extension:
     def step(self,now=None):
         clock=time.time if now is None else lambda: now
         with self.lock:
+            self.expire_approval()
             job=self.job
             if job["phase"] not in RUNNING:
                 return
@@ -417,7 +477,8 @@ class Extension:
             if path=="metrics":
                 return self.metrics().encode(),"text/plain; version=0.0.4"
             if path=="status":
-                return dict(names=list(self.routers),fleet=self.fleet,maintenance=self.maintenance,job=self.status())
+                return dict(names=list(self.routers),fleet=self.fleet,maintenance=self.maintenance,
+                            approval=self.approver is not None,job=self.status())
             if len(fields)==3 and fields[0] in ("pdf","report"):
                 kind,name,month=fields
                 zone=self.routers[name].zone
@@ -431,16 +492,20 @@ class Extension:
             raise ValueError()
         with self.lock:
             require(self.fleet and data.get("confirm") is True)
+            self.expire_approval()
             if path=="stop":
-                if self.job["phase"] in RUNNING:
+                if self.job["phase"] in ACTIVE:
                     self.job["phase"]="stopped"
+                    self.code = None
                 return self.status()
-            require(path=="deploy" and self.job["phase"] not in RUNNING)
+            require(path=="deploy" and self.job["phase"] not in ACTIVE)
             tag,names=data["tag"],data["routers"]
-            require(isinstance(tag,str) and tag.startswith("v") and isinstance(names,list)
+            require(isinstance(tag,str) and tag.isascii() and tag.startswith("v") and isinstance(names,list)
                     and 1<=len(names)<=32 and all(isinstance(n,str) for n in names)
                     and len(set(names))==len(names))
             for name in names:
                 self.ready(name,tag,time.time())
             self.job=dict(phase="ready",tag=tag,routers=names.copy(),index=0)
+            if self.approver is not None:
+                self.request_approval()
             return self.status()

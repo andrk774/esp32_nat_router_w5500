@@ -1,5 +1,12 @@
 #include "rb_pwa.h"
 #include "rb_assets.h"
+#include "asset_digest.h"
+
+bool rb_pwa_valid(void)
+{
+    return RB_ASSET_VALID(manifest) && RB_ASSET_VALID(service_worker) &&
+           RB_ASSET_VALID(icon192) && RB_ASSET_VALID(icon512);
+}
 
 typedef struct {
     const char *uri, *type;

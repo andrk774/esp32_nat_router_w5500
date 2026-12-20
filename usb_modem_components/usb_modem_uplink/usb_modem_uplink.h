@@ -57,7 +57,7 @@ void usb_modem_info(char *operator_name, size_t op_len, int *rssi_dbm, char *net
 /** Cycle the USB host root port, disconnecting all devices on that bus.
  * Call from a worker task. ESP_OK means re-enumeration has been requested.
  * An external supply can keep the modem powered during this operation. */
-esp_err_t usb_modem_restart(void);
+esp_err_t usb_modem_restart(bool cycle_supply);
 
 #ifdef __cplusplus
 }
@@ -71,6 +71,9 @@ extern "C" {
 void usb_modem_power_hook(esp_err_t (*power)(bool on));
 bool usb_modem_radio(modem27_radio_t *radio);
 bool usb_modem_home(void);
+bool usb_modem_has_at(void);
+// Only the failed poll's original session may trigger automatic power cycling.
+esp_err_t usb_modem_recover(unsigned session,unsigned sample);
 // Called before USB initialization. Profiles are immutable until reboot.
 // A NULL salt disables card detection and its extra AT queries.
 void usb_modem_watch(const uint32_t *salt);

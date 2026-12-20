@@ -14,6 +14,7 @@
 #include "recovery.h"
 #include "rb29_health.h"
 #include "rb31_diag.h"
+#include "rb32_guard.h"
 
 typedef struct { char ip[2][16]; } probes_t;
 typedef struct { unsigned boots,crashes,reset[8],run,duration,elapsed,low,peak,offline; } log_t;
@@ -128,6 +129,7 @@ void rb29_health_tick(void)
     }
     int request=atomic_exchange(&requested,0);
     bool log=request!=0,online=rb_internet_ready(),leak=false;
+    bool sample=now>=sampled;
     unsigned restarts=rb29_dns_restarts();
     if (restarts!=previous_restarts) {
         previous_restarts=restarts;
@@ -135,7 +137,7 @@ void rb29_health_tick(void)
     }
     portENTER_CRITICAL(&lock);
     heap_free=free_bytes;heap_min=minimum;nat_count=used;
-    if (now>=sampled) {
+    if (sample) {
         sampled=now+60;
         rb29_observe(&window,free_bytes);
         trend=window.values[window.n-1]-window.values[0];
@@ -158,6 +160,9 @@ void rb29_health_tick(void)
     }
     log_t copy=history;
     portEXIT_CRITICAL(&lock);
+#if CONFIG_ROUTER_UNIVERSAL
+    if (sample) rb32_guard_sample(now,free_bytes);
+#endif
     if (log) persist(&copy);
     if (leak) rb27_record_notice("Sustained internal RAM decline");
 }
@@ -212,6 +217,9 @@ void rb31_health_status(cJSON *out, bool service)
     cJSON_AddStringToObject(out,"secondary",probes.ip[1]);
     cJSON_AddNumberToObject(out,"failbackMinutes",rb30_failback_minutes());
     rb31_diagnostics(out);
+#if CONFIG_ROUTER_UNIVERSAL
+    rb32_guard_status(out);
+#endif
 }
 
 void rb27_health_status(cJSON *out) { rb31_health_status(out,false); }
@@ -219,6 +227,9 @@ void rb27_health_status(cJSON *out) { rb31_health_status(out,false); }
 esp_err_t rb27_health_action(const char *op,const cJSON *in,cJSON *out)
 {
     if (!ready || rb27_safe_mode()) return ESP_ERR_INVALID_STATE;
+#if CONFIG_ROUTER_UNIVERSAL
+    if (!strcmp(op,"guard")) return rb27_mini() ? ESP_ERR_INVALID_STATE : rb32_guard_save(in);
+#endif
     if (!strcmp(op,"monitor")) return rb27_mini() ? ESP_ERR_INVALID_STATE : rb31_configure(in);
     if (!strcmp(op,"reopen")) return rb31_reopen(in);
     if (!strcmp(op,"dns")) return rb29_reopen_dns() ? ESP_OK : ESP_ERR_INVALID_STATE;

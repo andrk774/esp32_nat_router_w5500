@@ -23,6 +23,7 @@ compile_and_run tests/wan_test.c
 compile_and_run tests/maintenance28_test.c
 compile_and_run tests/resources30.c
 compile_and_run tests/watch31.c
+compile_and_run tests/health32.c
 compile_and_run -DOLED_WIDTH=128 -DOLED_HEIGHT=64 tests/oled31.c
 compile_and_run -DOLED_WIDTH=72 -DOLED_HEIGHT=40 tests/oled31.c
 compile_and_run -Wno-unused-parameter tests/local30.c
@@ -48,6 +49,7 @@ compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs
 # The full profile round trip also exercises JSON parsing and serialization.
 # Point CJSON_DIR at the ESP-IDF cJSON sources to enable this optional test.
 if [ -n "${CJSON_DIR:-}" ]; then
+    sh tests/guard32_mock.sh "$CJSON_DIR"
     compile_and_run tests/ota_test.c main/ota_trial.c -Itests/ota_stubs -DCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=1 -DCONFIG_ROUTER_UNIVERSAL=1 -I"$CJSON_DIR"
     compile_and_run -I"$CJSON_DIR" tests/integrity30.c "$CJSON_DIR/cJSON.c" -lm
     wg=components/esp_wireguard/src

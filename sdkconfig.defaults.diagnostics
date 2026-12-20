@@ -1,0 +1,2 @@
+# Opt-in instrumentation only. Retaining metadata for every allocation costs RAM.
+CONFIG_HEAP_TASK_TRACKING=y

@@ -302,7 +302,10 @@ public final class Dashboard extends Page {
     private void select(String target, String forget) {
         manual = true;
         Net.select(this,target,forget);
-        if (forget != null) StatusWidget.forget(this,forget);
+        if (forget != null) {
+            StatusWidget.forget(this,forget);
+            SpeedWidget.forget(this,forget);
+        }
         origin = target;
         choose.setText(target);
         if (visible) load();

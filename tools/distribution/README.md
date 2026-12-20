@@ -1,15 +1,17 @@
 # Выпуск RouterBox S3
 
 [Workflow](../../.github/workflows/routerbox.yml) собирает только профиль
-`esp32-s3-router`. Запросы на слияние, отправка изменений в `master` и ручной
+`esp32-s3-router`. Запросы на слияние, отправка изменений в `master` или `routerbox-3.2` и ручной
 запуск на ветке дают артефакт `routerbox-s3`. Сборка сверяет разметку и адреса,
 проверяет образы через esptool и сравнивает панель и файлы PWA с прошивкой.
+
+Ветка `routerbox-3.2` предназначена для [отдельной проверки 3.2](../../docs/32/acceptance.md). [Сравнение локальной сборки и артефакта CI](../../docs/32/build.md) охватывает четыре образа.
 
 До окончания испытаний 3.1 используйте артефакт ветки `master` и [протокол проверки](../../docs/31/acceptance.md). Публикация тега и обновление публичного установщика выполняются отдельно. Ссылки в архиве кандидата ведут на коммит сборки, если каталог содержит метаданные Git.
 
 В **Settings → Pages → Source** выберите **GitHub Actions**. Оставьте
 развёртывание в окружении `github-pages` за веткой `master`. Отправьте тег,
-соответствующий `PROJECT_VER`, например `v3.1.0-rc2`. Сборка создаст релиз.
+соответствующий `PROJECT_VER`, например `v3.2.0-rc1`. Сборка создаст релиз.
 Метка `-rcN` означает предварительный релиз.
 
 После успешной сборки тега [RouterBox Pages](../../.github/workflows/pages.yml)
@@ -30,7 +32,7 @@ Pages → Run workflow**, выберите ветку `master` и введите
 6.2.0, Espressif 32 6.13.0 и ESP-IDF 5.5.3. Для сайта нужны Node.js 24
 и npm. Chromium используется только для теста, его путь можно задать
 через `CHROMIUM_PATH`. Для тестов Companion и QR-кодов установите
-`python3 -m pip install -r companion/requirements.txt cairosvg zxing-cpp`.
+`python3 -m pip install -r companion/requirements.txt cairosvg zxing-cpp PyNaCl==1.6.2`.
 
 ```sh
 out=$(mktemp -d)
@@ -45,6 +47,10 @@ export QR_PYTHON=python3
 node tests/dashboard.cjs
 node tests/overview30.cjs
 node tests/studio31.cjs
+node tests/panel32.cjs
+node tests/quality32.cjs
+node tests/radio32.cjs
+python3 -B tests/reproducibility32.py
 python3 -B -m unittest discover -s tools/bench
 python3 -B tools/bench/bench.py all
 node tests/wan30.cjs

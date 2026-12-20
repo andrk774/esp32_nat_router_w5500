@@ -15,6 +15,25 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     <h3>${tr('Свободная память','Available memory')}</h3>
     <div data-memory class="stack"></div>
     <strong data-warnings role="status"></strong>
+    <div class="stack" data-guard hidden>
+      <h3>${tr('Прогноз запаса RAM','RAM reserve forecast')}</h3>
+      <div data-reserve></div>
+      <div data-growth></div>
+      <small>${tr('Прогноз до 12 КиБ свободной внутренней памяти по минутным замерам минимум за 10 минут. Учёт по задачам включает PSRAM. Рост выделений сам по себе не доказывает утечку.','Time to 12 KiB free internal RAM, estimated from at least 10 minutes of one-minute samples. Task totals include PSRAM. Growth alone does not prove a leak.')}</small>
+      <h3>${tr('Восстановление USB','USB recovery')}</h3>
+      <div data-usb-state></div>
+      <label class="row"><span>${tr('Перезапускать питание зависшего модема','Power cycle an unresponsive modem')}</span><input type="checkbox" data-auto-power></label>
+      <small>${tr('Заменяет обычный автоперезапуск модема. После успешного подключения PPP в домашней сети оператора нужны потеря связи и полное молчание AT не менее 90 с. До двух попыток за запуск роутера, интервал от 10 минут.','Replaces the standard modem watchdog. Requires a working PPP connection on the home carrier followed by link loss and complete AT silence for at least 90 seconds. Up to two attempts per boot, at least 10 minutes apart.')}</small>
+      <small data-no-power>${tr('Нужны настроенный MODEM_EN и отдельный порт AT в режиме PPP.','Requires MODEM_EN and a dedicated AT port in PPP mode.')}</small>
+      <h3>${tr('Отчёты о сбоях','Fault reports')}</h3>
+      <div data-delivery></div>
+      <small>${tr('Только для доверенной сети. Указанный сервер получит причину сбоя и показатели памяти, времени работы, служб, Ethernet, USB и сброса. Очистите имя сервера, чтобы выключить отправку и удалить токен.','Configure on a trusted LAN. The server receives the fault reason and counters for memory, uptime, tasks, Ethernet, USB and reset. Clear the host to disable reports and erase the token.')}</small>
+      <label>${tr('Сервер HTTPS без пути и порта','HTTPS host without path or port')}<input data-report-host maxlength="96" placeholder="logs.example.org" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label class="private">${tr('Токен сервера','Server token')}<input data-report-token type="password" autocomplete="new-password" maxlength="96" pattern="[A-Za-z0-9_\\-]{24,96}">
+        <small>${tr('24–96 символов A–Z, a–z, 0–9, _ или -. Для того же сервера оставьте пустым, чтобы сохранить токен.','24–96 characters, A–Z, a–z, 0–9, _ or -. Leave blank to keep the token for the same host.')}</small>
+      </label>
+      <button class="btn soft" data-save-guard>${tr('Сохранить и перезапустить','Save and restart')}</button>
+    </div>
     <h3>${tr('Работа системы','System health')}</h3>
     <div data-history class="stack"></div>
     <button type="button" class="btn" data-dns>${tr('Перезапустить DNS','Restart DNS relay')}</button>
@@ -82,6 +101,45 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     send('test',{hours:started?0:Number(get('[data-duration]').value),confirmed:true});
   };
   const num=n=>Number(n).toLocaleString();
+  const auto=get('[data-auto-power]'),host=get('[data-report-host]'),token=get('[data-report-token]');
+  let guard;
+  get('[data-save-guard]').onclick=async()=>{
+    if(!guard||demo)return;
+    const target=host.value.trim();
+    const valid=!target||(/^[a-z0-9.-]{1,96}$/i.test(target)&&/\.[a-z]{2,}$/i.test(target)&&
+      target.split('.').every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(x)));
+    host.setCustomValidity(!valid||(!target&&token.value)?tr('Проверьте имя сервера. Для отключения очистите оба поля.','Check host. Clear both fields to disable.'): '');
+    token.required=!!target&&target!==guard.reportHost;
+    if(!host.reportValidity()||!token.reportValidity())return;
+    const data={confirmed:true,autoPower:auto.checked,reportHost:target};
+    if(token.value)data.reportToken=token.value;
+    const warning=[auto.checked?tr('Перезапуск питания прервёт мобильную связь.','Power cycling interrupts mobile data.'):'',
+      target?tr('Получатель отчётов — ','Reports go to ')+target:tr('Отчёты отключены.','Reports off.'),
+      tr('Сохранить и перезагрузить роутер?','Save and restart the router?')];
+    if(confirm(warning.filter(Boolean).join('\n'))&&await send('guard',data))token.value='';
+  };
+  function updateGuard(g){
+    get('[data-guard]').hidden=!g;
+    if(!g){guard=null;token.value='';return}
+    if(!guard){auto.checked=g.autoPower;host.value=g.reportHost||''}
+    guard=g;
+    get('[data-no-power]').hidden=g.powerAvailable;
+    auto.disabled=!g.powerAvailable&&!g.autoPower;
+    const usb={idle:tr('Ожидание','Idle'),ok:tr('Отвечает','Responding'),suspect:tr('Нет ответа','Unresponsive'),
+      hung:tr('Зависание','Stalled'),blocked:tr('Перезапуск запрещён','Blocked'),cooldown:tr('Ожидание повтора','Cooling down'),
+      exhausted:tr('Лимит попыток','Retry limit reached'),recovering:tr('Идёт восстановление','Recovering')};
+    const delivery={disabled:tr('Выключено','Off'),idle:tr('Ожидание','Idle'),pending:tr('В очереди','Queued'),
+      sent:tr('Отправлено','Sent'),failed:tr('Ошибка отправки','Delivery failed')};
+    get('[data-usb-state]').textContent=[usb[g.usbState]||'—',tr('Сбоев ','Failures ')+g.usbFailures,
+      tr('Циклов ','Cycles ')+g.cycles,g.usbWait>0?g.usbWait+tr(' с',' s'):'',
+      g.powerError?tr('Сбой управления питанием','Power control failed'):''].filter(Boolean).join(' · ');
+    get('[data-delivery]').textContent=[delivery[g.delivery]||'—',g.reason].filter(Boolean).join(' · ');
+    const eta=g.eta<0?'—':g.eta<60?g.eta+tr(' с',' s'):time(g.eta);
+    get('[data-reserve]').textContent=tr('Замеров ','Samples ')+g.samples+' · '+tr('Убыль ','Loss ')+
+      (g.lossPerHour>0?num(g.lossPerHour)+tr(' Б/ч',' B/h'):'—')+' · '+tr('До порога ','To reserve ')+eta;
+    const suspects=(g.suspects||[]).map(x=>x.task+' · +'+num(x.growth)+tr(' Б за ',' B in ')+x.seconds+tr(' с',' s'));
+    rows(get('[data-growth]'),g.tracking?suspects:[tr('Для учёта по задачам нужна сборка esp32-s3-router-diag.','Task tracking requires the esp32-s3-router-diag build.')]);
+  }
   const toggles=Array.from(box.querySelectorAll('[data-probe]'));
   get('[data-reopen]').onclick=()=>{
     if(confirm(tr('Запросить восстановление выбранной службы?','Request recovery of the selected service?')))
@@ -136,6 +194,7 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     rows(get('[data-services]'),service);
   }
   return d=>{
+    updateGuard(d.guard);
     monitor(d.monitor);
     if(!loaded) {
       for(const id of ['primary','secondary']) get('[data-ip='+id+']').value=d[id]||'';
@@ -216,7 +275,10 @@ RB.add('health','Память и связь','Memory and connection',(box,{tr,se
     });
     while(links.childElementCount>d.links.length) links.lastChild.remove();
   };
-},{monitor:{watching:true,eth:100,frames:34858,failed:1,workers:[0,0,0,0,1,1,0,0],stalled:0,
+},{guard:{autoPower:false,powerAvailable:true,usbState:'ok',usbFailures:0,cycles:0,usbWait:0,
+   samples:12,lossPerHour:2304,eta:198400,tracking:true,suspects:[{task:'httpd',growth:320,seconds:600}],
+   reportHost:'',delivery:'disabled',reason:''},
+   monitor:{watching:true,eth:100,frames:34858,failed:1,workers:[0,0,0,0,1,1,0,0],stalled:0,
    flags:19,samples:[23,40,31,35,22,32,200,31,0,-1,0,-1],
    channels:[[0,220,140,62],[1,178,133,70],[2,134,94,56],[3,212,118,49],[4,106,118,82],[5,63,167,37]],
    previous:[[4310,106012,32768,0,0],[4305,108012,32920,0,0]]},heapFree:139264,heapMin:88200,largest:65536,heapTrend:-211,psramFree:6210000,psramSize:8388608,appBytes:2457600,appSlot:4194304,diskFree:7813120,diskSize:8003584,nvsFree:822,nvsSize:1890,integrity:true,

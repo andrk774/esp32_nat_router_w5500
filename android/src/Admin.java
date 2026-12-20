@@ -1,6 +1,7 @@
 package dev.routerbox.s3;
 
 import android.app.AlertDialog;
+import android.appwidget.AppWidgetManager;
 import android.os.*;
 import android.text.InputType;
 import android.view.View;
@@ -15,7 +16,7 @@ import org.json.*;
 /** Explicit HTTPS admin login. Credentials and sessions never travel in intents. */
 public final class Admin extends Page {
     static final String DIAGNOSE = "diagnose";
-    private boolean diagnose;
+    private boolean diagnose, chartOnly;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private String origin;
     private RouterApi api;
@@ -29,7 +30,13 @@ public final class Admin extends Page {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        origin = Net.selected(this);
+        chartOnly = getIntent().hasExtra(AppWidgetManager.EXTRA_APPWIDGET_ID);
+        if (chartOnly) {
+            int id = getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID);
+            if (!SpeedWidget.owns(this,id)) { finish(); return; }
+            origin = SpeedWidget.target(this,id);
+            if (origin == null) { finish(); return; }
+        } else origin = Net.selected(this);
         diagnose = getIntent().getBooleanExtra(DIAGNOSE,false);
         if (!origin.startsWith("https://")) { finish(); return; }
         signIn();
@@ -120,12 +127,15 @@ public final class Admin extends Page {
 
     private void signIn() {
         heading(tr("Вход администратора","Administrator sign-in"));
+        if (chartOnly || SpeedWidget.active(this,origin))
+            hint(tr("При входе на главном экране обновится график скорости WAN для этого адреса.",
+                "Signing in updates the WAN speed chart on your home screen for this address."));
         hint(tr("Если включена двухфакторная защита, укажите также одноразовый код или код восстановления.",
                 "With two-factor authentication enabled, enter a one-time code or a recovery code too."));
         EditText password = input(tr("Пароль","Password"),true);
         EditText otp = input(tr("Код при необходимости","Code if required"),true);
         boolean saved = Vault.saved(this,origin);
-        CheckBox keep = Build.VERSION.SDK_INT >= 28 && !saved && !diagnose ?
+        CheckBox keep = Build.VERSION.SDK_INT >= 28 && !saved && !diagnose && !chartOnly ?
             option(tr("Сохранить пароль для входа по биометрии","Save password for biometric sign-in")) : null;
         button(tr("Войти","Sign in"),true,v -> {
             String value = password.getText().toString(), code = otp.getText().toString().trim();
@@ -156,9 +166,20 @@ public final class Admin extends Page {
             status.getJSONObject("settings");
             return status;
         }, status -> {
+            boolean captured = SpeedWidget.capture(this,origin,status);
+            if (chartOnly) {
+                chartResult(captured);
+                finish();
+                return;
+            }
             settings(status);
             if (enroll) prompt = Vault.prompt(this,origin,password,api.peer(),null);
         });
+    }
+
+    private void chartResult(boolean captured) {
+        toast(captured ? tr("График скорости WAN обновлён","WAN speed chart updated") :
+            tr("Нет замеров WAN. Повторите позже.","No WAN samples. Try again later."));
     }
 
     private void confirm(String title, String text, Runnable action) {
@@ -181,6 +202,9 @@ public final class Admin extends Page {
         hint(status.optString("ssid","") + "  ·  " + status.optString("version",""));
         hint("HTTPS · " + RouterApi.keyId(api.peer()));
         button(tr("Выйти","Sign out"),false,v -> finish());
+        if (SpeedWidget.active(this,origin))
+            button(tr("Обновить график в виджете","Refresh widget chart"),false,v ->
+                submit(() -> new JSONObject(api.status()),data -> chartResult(SpeedWidget.capture(this,origin,data))));
         if (trial.optBoolean("pending")) {
             section(tr("Пробный запуск","Trial settings"),R.drawable.clock);
             hint(tr("При входе оставалось ","Remaining at sign-in ") + trial.optInt("remaining") +

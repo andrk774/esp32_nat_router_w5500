@@ -23,6 +23,8 @@ static bool watchdog, corrupt_fallback;
 static unsigned confirms, rollbacks, waits;
 #if CONFIG_ROUTER_UNIVERSAL
 static unsigned power_waits, ready_after;
+static bool assets_valid;
+bool rb_web_assets_valid(void) { return assets_valid; }
 bool rb30_ota_power_ok(void) { return power_waits >= ready_after; }
 #endif
 static jmp_buf reboot;
@@ -124,6 +126,7 @@ static void reset(esp_ota_img_states_t current)
     confirms = rollbacks = waits = 0;
 #if CONFIG_ROUTER_UNIVERSAL
     power_waits = ready_after = 0;
+    assets_valid = true;
 #endif
     watchdog = ap_disabled = corrupt_fallback = false;
     lan.up = true;
@@ -207,6 +210,13 @@ static void expect_restart(bool healthy)
 
 static void test_failure(void)
 {
+#if CONFIG_ROUTER_UNIVERSAL
+    reset(ESP_OTA_IMG_PENDING_VERIFY);
+    assets_valid = false;
+    ap_disabled = true;
+    expect_restart(true);
+    assert(rollbacks == 1 && waits == 1 && confirms == 0);
+#endif
     reset(ESP_OTA_IMG_PENDING_VERIFY);
     expect_restart(false);
     assert(rollbacks == 1 && !waits);

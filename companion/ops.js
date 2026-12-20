@@ -93,9 +93,11 @@ $('#workForm').onsubmit=e=>{
     workLog({start,end,mode,note,confirm:true});
 };
 function progress(job){
-  const names={idle:'Нет заданий',ready:'Готово к запуску',waiting:'Проверка',stopped:'Остановлено',done:'Завершено'};
-  $('#progress').textContent=[names[job.phase],job.tag,job.routers?.[job.index]].filter(Boolean).join(' · ');
-  $('#deploy').disabled=['ready','waiting'].includes(job.phase);
+  const names={idle:'Нет заданий',approval:'Ждём подтверждения в Telegram',expired:'Время подтверждения истекло',
+    rejected:'Обновление отклонено',ready:'Готово к запуску',waiting:'Проверка',stopped:'Остановлено',done:'Завершено'};
+  const devices=job.phase==='approval'?job.routers?.join(' → '):job.routers?.[job.index];
+  $('#progress').textContent=[names[job.phase],job.tag,devices].filter(Boolean).join(' · ');
+  $('#deploy').disabled=['approval','ready','waiting'].includes(job.phase);
   $('#stop').disabled=!$('#deploy').disabled;
 }
 function logout(){
@@ -116,7 +118,8 @@ $('#login').onsubmit=async e=>{
       const item=el($('#targets'),'label'),c=el(item,'input');c.type='checkbox';c.value=n;
       item.append(n);
     }
-    $('#fleet').hidden=!s.fleet;progress(s.job);
+    $('#fleet').hidden=!s.fleet;$('#approval').hidden=!s.approval;progress(s.job);
+    $('#deploy').textContent=s.approval?'Запросить подтверждение':'Запустить';
     $('#workForm').hidden=!s.maintenance;
     $('#workZone').textContent='Время браузера · '+Intl.DateTimeFormat().resolvedOptions().timeZone;
     workLog();
@@ -144,7 +147,8 @@ $('#pdf').onclick=async()=>{
 $('#deploy').onclick=async()=>{
   const routers=Array.from(document.querySelectorAll('#targets input:checked'),c=>c.value),tag=$('#tag').value.trim();
   if(!routers.length || !tag)return failure();
-  if(confirm('Установить '+tag+' по очереди? '+routers.join(' → '))){
+  const prompt=$('#approval').hidden?'Установить '+tag+' по очереди?':'Запросить подтверждение установки '+tag+' в Telegram?';
+  if(confirm(prompt+' '+routers.join(' → '))){
     try{progress(await api('deploy',{routers,tag,confirm:true}))}catch{failure()}
   }
 };

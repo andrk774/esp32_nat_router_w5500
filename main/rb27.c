@@ -1,6 +1,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "esp_attr.h"
+#include "esp_wifi.h"
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "nvs.h"
@@ -10,6 +11,7 @@
 #include "ota_trial.h"
 #include "rb27.h"
 #include "rb31_diag.h"
+#include "rb32_guard.h"
 #include "rb30_resources.h"
 #include "rb30_integrity.h"
 #include "rb27_rules.h"
@@ -27,7 +29,10 @@ void rb27_request_reboot(void) { restart_after_write=true; }
 bool rb27_restart_pending(void) { return reboot_timer && esp_timer_is_active(reboot_timer); }
 void rb27_reboot(void)
 {
-    if (reboot_timer && !rb_trial_pending()) esp_timer_start_once(reboot_timer,2000000);
+    if (reboot_timer && !rb_trial_pending()) {
+        if (rb32_ap_failed()) rb32_emergency(true);
+        esp_timer_start_once(reboot_timer,2000000);
+    }
 }
 void rb27_reboot_after_update(void)
 {
@@ -48,6 +53,7 @@ void rb27_boot(void)
         esp_timer_start_once(healthy_timer,90000000);
     rb27_system_init();
     rb31_init();
+    rb32_guard_init();
     rb27_modem_policy_init();
     rb27_radio_init();
     rb30_power_init();
@@ -148,6 +154,11 @@ cJSON *rb27_status(bool service)
         if (!obj) continue;
         if (service && m->status==rb27_health_status) rb31_health_status(obj,true);
         else m->status(obj);
+        if (!service && m->status==rb27_health_status) {
+            int8_t power;
+            if (esp_wifi_get_max_tx_power(&power)==ESP_OK)
+                cJSON_AddNumberToObject(obj,"wifiTxQdbm",power);
+        }
     }
     rb30_integrity(root);
     return root;

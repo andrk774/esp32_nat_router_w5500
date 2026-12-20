@@ -43,6 +43,7 @@
 #include "rb_services.h"
 #include "rb27.h"
 #include "rb31_diag.h"
+#include "rb32_guard.h"
 #include "rb27_family.h"
 #include "rb27_routes.h"
 #include "rb27_hardware_pins.h"
@@ -453,6 +454,9 @@ void * led_status_thread(void * p)
             if (ap_connect) {
                 wd_disconnected_s = 0;
             } else if (++wd_disconnected_s >= reconnect_watchdog_s) {
+#if CONFIG_ROUTER_UNIVERSAL
+                rb32_emergency(false);
+#endif
                 ESP_LOGW(TAG, "Watchdog: no uplink for %"PRIu32" s, restarting", wd_disconnected_s);
                 esp_restart();
             }

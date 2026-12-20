@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = "esp32-s3-router"
 BUILD = ROOT / ".pio/build" / PROFILE
 INSTALLER = ROOT / "web/installer"
-FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update", "access", "rules", "maintenance", "health", "radio", "family", "sensors")
+FEATURES = ("system", "modem", "network", "routes", "telegram", "hardware", "update", "access", "rules", "maintenance", "health", "radio", "family", "sensors", "quality32", "radio32")
 SCRIPTS = [ROOT / "web/features" / f"{name}.js" for name in FEATURES]
 PARTS = {
     "bootloader.bin": ("bootloader", 0),
@@ -43,7 +43,7 @@ def checked_images(version):
     for flag in ("ROUTER_UNIVERSAL", "IDF_TARGET_ESP32S3", "ESPTOOLPY_FLASHSIZE_16MB",
                  "SPIRAM", "SPIRAM_MODE_OCT", "ETH_PHY_SPI_W5500", "USB_MODEM_UPLINK",
                  "BOOTLOADER_APP_ROLLBACK_ENABLE", "SPI_FLASH_ENABLE_COUNTERS", "LWIP_STATS",
-                 "BT_NIMBLE_ENABLED",
+                 "BT_NIMBLE_ENABLED", "APP_REPRODUCIBLE_BUILD",
                  "BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL"):
         require(f"#define CONFIG_{flag} 1" in config, f"Missing CONFIG_{flag}")
     args = read_json(BUILD / "flasher_args.json")
@@ -95,6 +95,10 @@ def checked_images(version):
     assets.extend(web / "pwa" / name for name in ("router.webmanifest", "router-sw.js", "icon-192.png", "icon-512.png"))
     for asset in assets:
         require(asset.stat().st_size and asset.read_bytes() in images["firmware.bin"], f"Embedded {asset.name} is stale")
+    # Generated digests are also checked by the ESP32 during the OTA trial.
+    for payload in (assets[0].read_bytes(), *(p.read_bytes() for p in assets[-4:]),
+                    b"".join(p.read_bytes()+b"\n" for p in SCRIPTS)):
+        require(hashlib.sha256(payload).digest() in images["firmware.bin"], "Stale web digest")
     return images
 
 
@@ -182,6 +186,11 @@ def package(output, site, tag, android=False):
     bundle = Path(f"{basename}.zip")
     qr = (ROOT / "components/http_server/qr/qrcodegen.c").read_bytes()
     files = {**images, "QR-LICENSE.txt": qr.split(b"*/", 1)[0] + b"*/\n"}
+    import reproducibility
+    sys.path.insert(0, str(ROOT / "tools/bench"))
+    from compatibility import descriptor
+    files["compatibility.json"] = (json.dumps(descriptor(version, images["firmware.bin"]), indent=2) + "\n").encode()
+    files["build.json"] = (json.dumps(reproducibility.record(ROOT, version, images), indent=2) + "\n").encode()
     major, minor, _ = version.split(".")
     source = "https://github.com/andrk774/esp32_nat_router_w5500"
     # Branch artifacts precede a release tag. Use the immutable source
@@ -209,14 +218,15 @@ def package(output, site, tag, android=False):
                 text = (ROOT / name).read_text(encoding="utf-8")
                 contents[name] = re.sub(r"\]\(([a-zA-Z0-9_./-]+)(#[^)]+)?\)", guide_link, text).encode()
 
-    for folder, names in (("27",("network","routes","telegram","update","hardware")),
+    for folder, names in (("27",("network","routes","telegram","update","hardware","modem")),
                           ("28",("maintenance","hardware","access","insight","rules","modem","android","companion")),
                           ("29",("android","auth","family","health","interface","iot","linux","ops",
                                  "radio","sensors","settings","variants")),
                           ("30",("android","companion","family","hardware","interface",
                                  "linux","radio","update","wan")),
                           ("31",("acceptance","android","bench","companion","family","hardware","health",
-                                 "interface","linux","radio"))):
+                                 "interface","linux","radio")),
+                          ("32",("acceptance","android","companion","health","panel","radio","quality","build"))):
         for name in names:
             rel = f"docs/{folder}/{name}.md"
             files[rel] = b""
@@ -231,9 +241,13 @@ def package(output, site, tag, android=False):
                  "desktop-monitor","desktop-layouts","mobile-coverage","mobile-dark"):
         screenshot = f"docs/screenshots/{view}-31.png"
         files[screenshot] = (ROOT / screenshot).read_bytes()
+    for view in ("desktop-map", "mobile-preview", "mobile-favourites", "mobile-map"):
+        screenshot = f"docs/screenshots/{view}-32.png"
+        files[screenshot] = (ROOT / screenshot).read_bytes()
     for language in ("RU", "EN"):
         files[f"ROUTER_2_9_{language}.md"] = b""
         files[f"ROUTER_3_0_{language}.md"] = b""
+        files[f"ROUTER_3_1_{language}.md"] = b""
         files[f"ROUTER_{major}_{minor}_{language}.md"] = b""
     files["docs/wiring.svg"] = (ROOT / "docs/wiring.svg").read_bytes()
     link_guides(files)
@@ -253,7 +267,9 @@ def package(output, site, tag, android=False):
     service.update({k:v for k,v in files.items() if k.startswith("docs/") and k.endswith(".md")})
     service["docs/wiring.svg"] = files["docs/wiring.svg"]
     service["tools/distribution/sign.py"] = (ROOT / "tools/distribution/sign.py").read_bytes()
-    for p in ("bench.py", "test_bench.py", "kea_pair.py"):
+    service["compatibility.json"] = files["compatibility.json"]
+    service["tools/distribution/reproducibility.py"] = (ROOT / "tools/distribution/reproducibility.py").read_bytes()
+    for p in ("bench.py", "test_bench.py", "kea_pair.py", "compatibility.py", "readiness.py", "test_readiness.py"):
         service["tools/bench/" + p] = (ROOT / "tools/bench" / p).read_bytes()
     for p in ("routerbox_monitor.py","routerbox_dashboard.py","branches.example.toml","monitor.example.toml",
               "routerbox_os.py","routerbox_features.py","advanced.example.toml","routerbox-os.service","router.example.toml","install.sh",

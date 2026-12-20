@@ -409,6 +409,30 @@ static void test_decode(void)
     assert(!modem27_band_mask("+QCFG: \"band\",0,0xFFFFFFFFFFFFFFFF1,0"));
 }
 
+// Isolate a dedicated AT port from PPP link health. Even an error or
+// partial unsolicited response proves the modem is still transmitting.
+static void test_silence(void)
+{
+    device_t dev={0x2cb7,0x0d01};
+    usbh_cdc_device_event_data_t data={{1,&dev}};
+    static const transfer_t commands[]={
+        {"AT+CEREG?\r",NULL},{"AT+CPIN?\r",NULL},{"AT+CSQ\r",NULL},
+        {"AT+CEREG?\r",NULL},{"AT+CPIN?\r","ERROR\r\n"},{"AT+CSQ\r",NULL},
+        {"AT+CEREG?\r",NULL},{"AT+CPIN?\r",NULL},{"AT+CSQ\r","RING\r\n"},
+        {"AT+CEREG?\r","unplug"},{NULL,NULL}
+    };
+    modem27_detach(1);
+    modem27_attach(&data,&(usb_modem_id_t){3,2});
+    script=commands;
+    modem27_radio_t radio;
+    for (unsigned poll=1;poll<=3;poll++) {
+        modem27_read(NULL,0,NULL,NULL,0);
+        assert(usb_modem_radio(&radio) && radio.sample==poll && radio.silent==(poll==1));
+    }
+    modem27_read(NULL,0,NULL,NULL,0);
+    assert(!usb_modem_radio(&radio) && !script->cmd);
+}
+
 static void test_recovery(void)
 {
     modem27_recovery_t r = {0};
@@ -440,5 +464,6 @@ int main(void)
     test_card();
     test_decode();
     test_recovery();
+    test_silence();
     puts("Modem 2.7 mocked CDC, parser and recovery tests passed");
 }

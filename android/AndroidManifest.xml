@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.routerbox.s3" android:versionName="3.1.0-rc2" android:versionCode="30102">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.routerbox.s3" android:versionName="3.2.0-rc1" android:versionCode="30201">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
@@ -50,6 +50,12 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/status_widget"/>
+        </receiver>
+        <receiver android:name=".SpeedWidget" android:exported="false" android:label="@string/speed_widget">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/speed_widget"/>
         </receiver>
     </application>
 </manifest>

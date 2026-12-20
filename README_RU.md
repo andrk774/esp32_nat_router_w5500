@@ -1,4 +1,15 @@
 # RouterBox S3 для Waveshare ESP32-S3 с W5500
+## 3.2.0-rc1 · Ветка для испытаний
+
+**[Руководство 3.2](ROUTER_3_2_RU.md)** · [English guide](ROUTER_3_2_EN.md) · [Пункты 201–230](ROUTER_3_2_RU.md#tools) · [Проверка готовности](docs/32/acceptance.md)
+
+Ветка `routerbox-3.2` содержит новый кандидат. В `master` сохранена версия 3.1 RC2. Физические испытания и семь суток непрерывной работы ожидают отдельного стенда. Ссылки на Pages и Releases могут открывать более ранние версии.
+
+[![Интерактивная карта 3.2 с тестовыми данными](docs/screenshots/desktop-map-32.png)](docs/32/panel.md)
+
+[Качество сети](docs/32/quality.md) · [Режимы панели](docs/32/panel.md) · [Аналитика SIM](docs/32/radio.md) · [Память и модем](docs/32/health.md) · [Android](docs/32/android.md) · [Companion](docs/32/companion.md)
+
+## Базовая версия 3.1
 
 [Инструкция 3.1](ROUTER_3_1_RU.md) · [English guide](ROUTER_3_1_EN.md) ·
 [Релизы](https://github.com/andrk774/esp32_nat_router_w5500/releases) ·
@@ -12,7 +23,7 @@
 Плата: **Waveshare ESP32-S3-ETH / ESP32-S3-POE-ETH(-M)** (ESP32-S3R8, 8 МБ PSRAM, 16 МБ flash,
 WIZnet W5500).
 
-**3.1.0-rc2 — кандидат для испытаний.** [Комплект из GitHub Actions](https://github.com/andrk774/esp32_nat_router_w5500/actions/workflows/routerbox.yml) доступен в артефакте `routerbox-s3` успешной сборки ветки `master`. В Releases и онлайн-установщике может оставаться предыдущая версия. [Изменения и протокол](docs/31/acceptance.md) · [Подготовка стенда](docs/31/bench.md).
+**Линия 3.1.0-rc2 для испытаний на оборудовании.** [Комплект из GitHub Actions](https://github.com/andrk774/esp32_nat_router_w5500/actions/workflows/routerbox.yml) доступен в артефакте `routerbox-s3` успешной сборки ветки `master`. В Releases и онлайн-установщике может оставаться предыдущая версия. [Изменения и протокол](docs/31/acceptance.md) · [Подготовка стенда](docs/31/bench.md).
 
 ## Универсальная сборка 3.1.0-rc2
 

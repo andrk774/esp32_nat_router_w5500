@@ -32,7 +32,7 @@ case "$mode" in
     *) echo "Usage: sh android/build.sh [test|release]" >&2; exit 2 ;;
 esac
 
-out="out/routerbox-3.1.0-rc2-$mode.apk"
+out="out/routerbox-3.2.0-rc1-$mode.apk"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p out "$work/classes" "$work/dex"
@@ -66,13 +66,17 @@ if [ "$mode" = release ] && ! grep -Fxq "Signer #1 certificate SHA-256 digest: $
 fi
 grep -E '^Verified|^Number of signers:' "$work/check"
 "$tools/aapt" dump badging "$work/signed.apk" > "$work/info"
-grep -Fq "package: name='$package' versionCode='30102' versionName='3.1.0-rc2'" "$work/info"
+grep -Fq "package: name='$package' versionCode='30201' versionName='3.2.0-rc1'" "$work/info"
 grep -Fq "launchable-activity: name='dev.routerbox.s3.Dashboard'" "$work/info"
 grep -Fxq "application-label:'$label'" "$work/info"
 "$tools/aapt" dump xmltree "$work/signed.apk" AndroidManifest.xml > "$work/manifest"
 jar tf "$work/signed.apk" | grep -Fxq assets/zxing.txt
 "$tools/aapt" dump xmltree "$work/signed.apk" res/xml/status_widget.xml > "$work/widget"
 grep -Fq 'dev.routerbox.s3.WidgetConfigure' "$work/widget"
+"$tools/aapt" dump xmltree "$work/signed.apk" res/xml/speed_widget.xml > "$work/speed-widget"
+grep -Fq 'dev.routerbox.s3.WidgetConfigure' "$work/speed-widget"
+"$tools/aapt" dump xmltree "$work/signed.apk" res/layout/speed.xml | grep -q 'E: ImageView'
+grep -Fq 'dev.routerbox.s3.SpeedWidget' "$work/manifest"
 for feature in camera camera.autofocus location nfc wifi; do
     grep -Fq "uses-feature-not-required: name='android.hardware.$feature'" "$work/info"
 done

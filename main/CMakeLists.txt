@@ -18,7 +18,7 @@ endif()
 
 set(router_sources "ota_trial.c")
 if(CONFIG_ROUTER_UNIVERSAL)
-    list(APPEND router_sources "rb27.c" "rb30_resources.c" "rb31_diag.c" "rb27_system.c" "rb27_modem.c" "rb27_telegram.c"
+    list(APPEND router_sources "rb27.c" "rb30_resources.c" "rb31_diag.c" "rb32_guard.c" "rb27_system.c" "rb27_modem.c" "rb27_telegram.c"
         "rb27_routes.c" "rb27_network.c" "rb27_hardware.c" "rb27_update.c"
         "rb27_family.c" "rb27_health.c" "rb27_sensors.c" "rb27_radio.c"
         "rb27_rules.c" "rb27_maintenance.c" "rb27_access.c")

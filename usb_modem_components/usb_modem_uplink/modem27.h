@@ -10,7 +10,7 @@ enum { APN30_IDLE, APN30_TESTING, APN30_VERIFIED, APN30_RETRY, APN30_FAILED, APN
 typedef struct { uint8_t mode; char apn[64]; } modem30_profile_t;
 typedef struct modem27_radio {
     int rsrp, rsrq_x2, sinr_x5; // -999 for missing values
-    bool ec25;
+    bool ec25, silent; // three timed out AT queries, no received bytes
     uint64_t bands;
     unsigned used, total;
     bool sms;

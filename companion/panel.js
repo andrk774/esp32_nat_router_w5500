@@ -17,6 +17,47 @@ function add(parent, tag, text = '', className = '') {
   return el;
 }
 
+const reports = $('#reports');
+$('#closeReports').onclick = () => reports.close();
+reports.onclose = () => {
+  $('#reportsName').textContent = '';
+  $('#caseList').replaceChildren();
+};
+
+async function historyFor(name) {
+  const title = t('Отчёты об авариях', 'Incident reports');
+  $('#reportsName').textContent = name + ' · ' + title;
+  const holder = $('#caseList');
+  holder.replaceChildren();
+  const list = add(holder, 'div', t('Загрузка…', 'Loading…'));
+  reports.showModal();
+  try {
+    const response = await fetch('/reports/' + name, {
+      headers: {Authorization: 'Bearer ' + token}, cache: 'no-store'
+    });
+    if (!response.ok) throw Error();
+    const rows = await response.json();
+    if (!list.isConnected || !reports.open) return;
+    list.textContent = rows.length ? '' : t('Пока нет отчётов.', 'No reports yet.');
+    for (const row of rows) {
+      const item = add(list, 'section');
+      const date = new Date(row.opened * 1000).toLocaleString(english ? 'en' : 'ru');
+      const status = row.snapshot ? t('Диагностика', 'Diagnostics') :
+        row.closed == null ? t('Не закрыто', 'Open') :
+        t('До восстановления ', 'Recovery in ') + Math.max(0, row.closed-row.opened) + t(' с', ' s');
+      add(item, 'small', date + ' · ' + status);
+      add(item, 'p', row.text);
+      if (row.snapshot) {
+        const detail = add(item, 'details');
+        add(detail, 'summary', t('Показатели в JSON', 'Measurements in JSON'));
+        add(detail, 'pre', JSON.stringify(row.snapshot, null, 2));
+      }
+    }
+  } catch {
+    list.textContent = t('Не удалось получить отчёты.', 'Could not load reports.');
+  }
+}
+
 function control(parent, router, command, text, address) {
   const button = add(parent, 'button', text);
   button.onclick = async () => {
@@ -49,9 +90,15 @@ function render() {
     const card = add(root, 'article');
     const head = add(card, 'div', '', 'row');
     add(head, 'h2', name);
+    function showReports() {
+      if (s.reports) {
+        add(card, 'button', t('Отчёты об авариях', 'Incident reports')).onclick = () => historyFor(name);
+      }
+    }
     if (!s.online) {
       add(head, 'b', t('Нет ответа','Offline'), 'down');
       add(card, 'small', t('Проверьте связь, сертификат и токен устройства.', 'Check connectivity, certificate and device token.'));
+      showReports();
       continue;
     }
     add(head, 'b', s.internet == null ? t('Проверка WAN','Checking WAN') :
@@ -83,11 +130,13 @@ function render() {
     control(actions, name, 'check', t('Проверить связь','Diagnose'));
     control(actions, name, 'reset', t('Перезапуск модема','Restart modem'));
     control(actions, name, 'reboot', t('Перезагрузка','Reboot'));
+    showReports();
     add(card, 'footer', s.version + ' · ' + Math.floor(s.uptime / 60) + t(' мин в работе · обновлено ',' min uptime · updated ') + time(s.at));
   }
 }
 
 function lock() {
+  reports.close();
   token = '';
   data = {};
   $('#routers').replaceChildren();

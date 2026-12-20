@@ -8,7 +8,7 @@ const fixture = {
   home: {online:true, uptime:121, at:1798718400, version:'2.8.0-rc1', internet:true, mode:'eth',
     day:{rx:123456, tx:250000}, mains:true, mobile:349051, count:1, rssi:null,
     clients:{[mac]: {connected:true, rx:12124, tx:65536, blocked:false}}},
-  office: {online:false}
+  office: {online:false, reports:true}
 };
 
 async function test() {
@@ -31,6 +31,10 @@ async function test() {
         return route.fulfill({status:401, json:{}});
       }
       if (pathname === '/routers') return route.fulfill({json:fixture});
+      if (pathname === '/reports/office') return route.fulfill({json:[
+        {opened:1798718050,closed:null,text:'RAM <i>low</i>',snapshot:{heap:1200,largest:317}},
+        {opened:1798718400,closed:1798718490,text:'Проверьте DNS',snapshot:null}
+      ]});
       if (pathname === '/action') {
         requests.push(req.postDataJSON());
         return route.fulfill({json:{ok:true}});
@@ -55,6 +59,15 @@ async function test() {
     await page.getByText('Блокировать', {exact:true}).click();
     await page.waitForFunction(() => document.querySelector('#note').textContent.includes('принята'));
     assert.deepEqual(requests, [{router:'home', command:'block', address:mac, confirmed:true}]);
+    await page.getByRole('button',{name:'Отчёты об авариях'}).click();
+    await page.getByText('RAM <i>low</i>').waitFor();
+    await page.getByText('90 с',{exact:false}).waitFor();
+    await page.locator('dialog summary').click();
+    assert.match(await page.locator('dialog pre').textContent(), /"largest": 317/);
+    assert(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= innerWidth));
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({state:'hidden'});
+    await page.waitForFunction(() => !document.querySelector('dialog').textContent.includes('RAM'));
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await page.click('#lang');
     await page.getByText('Reboot').waitFor();

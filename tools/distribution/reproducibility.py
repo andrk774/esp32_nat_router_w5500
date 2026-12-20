@@ -23,7 +23,7 @@ def record(root, version, images):
     commit = git("rev-parse", "HEAD") if (root / ".git").exists() else None
     clean = bool(commit) and not git("status", "--porcelain", "--untracked-files=normal",
                                      "--", "main", "include", "components", "usb_modem_components",
-                                     "web/features", "CMakeLists.txt", "platformio.ini",
+                                     "web/features", "CMakeLists.txt", "platformio.ini", "routerbox-s3.lock",
                                      "sdkconfig.defaults*", "partitions_16mb.csv", "tools/distribution")
     return {
         "schema": 1, "profile": "esp32-s3-router", "version": version, "commit": commit,

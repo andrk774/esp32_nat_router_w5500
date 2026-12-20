@@ -36,6 +36,8 @@ def read_json(path):
 def checked_images(version):
     project = read_json(BUILD / "project_description.json")
     require(project["project_version"] == version, "Rebuild after changing PROJECT_VER")
+    require((ROOT / "routerbox-s3.lock").read_bytes() == (BUILD / "routerbox-s3.lock").read_bytes(),
+            "Rebuild with the committed ESP-IDF component lock")
     idf = Path(project["idf_path"])
     esptool = idf.parent / "tool-esptoolpy/esptool.py"
     genpart = idf / "components/partition_table/gen_esp32part.py"
@@ -190,6 +192,7 @@ def package(output, site, tag, android=False):
     sys.path.insert(0, str(ROOT / "tools/bench"))
     from compatibility import descriptor
     files["compatibility.json"] = (json.dumps(descriptor(version, images["firmware.bin"]), indent=2) + "\n").encode()
+    files["routerbox-s3.lock"] = (ROOT / "routerbox-s3.lock").read_bytes()
     files["build.json"] = (json.dumps(reproducibility.record(ROOT, version, images), indent=2) + "\n").encode()
     major, minor, _ = version.split(".")
     source = "https://github.com/andrk774/esp32_nat_router_w5500"
@@ -268,6 +271,7 @@ def package(output, site, tag, android=False):
     service["docs/wiring.svg"] = files["docs/wiring.svg"]
     service["tools/distribution/sign.py"] = (ROOT / "tools/distribution/sign.py").read_bytes()
     service["compatibility.json"] = files["compatibility.json"]
+    service["routerbox-s3.lock"] = files["routerbox-s3.lock"]
     service["tools/distribution/reproducibility.py"] = (ROOT / "tools/distribution/reproducibility.py").read_bytes()
     for p in ("bench.py", "test_bench.py", "kea_pair.py", "compatibility.py", "readiness.py", "test_readiness.py"):
         service["tools/bench/" + p] = (ROOT / "tools/bench" / p).read_bytes()

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 testroot=$(mktemp -d)
 trap 'rm -rf "$testroot"' EXIT
 mkdir -p "$testroot/repo/android"
-cp -R AndroidManifest.xml build.sh test.sh zxing.sh assets src res test "$testroot/repo/android"
+cp -R AndroidManifest.xml build.sh test.sh zxing.sh usbserial.sh vendor assets src res test "$testroot/repo/android"
 cd "$testroot/repo/android"
 unset ROUTERBOX_KEYSTORE ROUTERBOX_KEY_ALIAS ROUTERBOX_CERT_SHA256
 if sh build.sh release > "$testroot/release.log" 2>&1; then

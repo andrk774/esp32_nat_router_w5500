@@ -696,3 +696,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Author: Daniel Hope <daniel.hope@smartalock.com>
 ```
+
+
+Локальные изменения и границы проверки: [APK insights](docs/APK-INSIGHTS.md).

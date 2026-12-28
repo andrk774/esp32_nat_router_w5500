@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.routerbox.s3" android:versionName="3.2.0-rc1" android:versionCode="30201">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-feature android:name="android.hardware.wifi" android:required="false"/>
@@ -26,6 +27,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".Scanner" android:exported="false"/>
+        <activity android:name=".UsbMonitor" android:exported="false"/>
         <activity android:name=".WifiSettings" android:exported="false"/>
         <activity android:name=".AlertHistory" android:exported="false"/>
         <activity android:name=".WidgetOpen" android:exported="false" android:noHistory="true"/>

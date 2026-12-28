@@ -39,14 +39,15 @@ mkdir -p out "$work/classes" "$work/dex"
 sh zxing.sh "$work/core.jar"
 export ZXING_JAR="$work/core.jar"
 sh test.sh
+sh usbserial.sh "$work/usbserial.jar" "$api"
 label="RouterBox S3"
 if [ "$mode" = test ]; then label="$label Test"; fi
 sed "s/android:label=\"RouterBox S3\"/android:label=\"$label\"/g" AndroidManifest.xml > "$work/AndroidManifest.xml"
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$api" -A assets --manifest "$work/AndroidManifest.xml" --rename-manifest-package "$package" \
     --java "$work/generated" -o "$work/layout.apk" "$work/res.zip"
-javac --release 8 -encoding UTF-8 -classpath "$api:$ZXING_JAR" -d "$work/classes" src/*.java "$work/generated/dev/routerbox/s3/R.java"
-"$tools/d8" --min-api 26 --lib "$api" --output "$work/dex" "$work"/classes/dev/routerbox/s3/*.class "$ZXING_JAR"
+javac --release 8 -encoding UTF-8 -classpath "$api:$ZXING_JAR:$work/usbserial.jar" -d "$work/classes" src/*.java "$work/generated/dev/routerbox/s3/R.java"
+"$tools/d8" --min-api 26 --lib "$api" --output "$work/dex" "$work"/classes/dev/routerbox/s3/*.class "$ZXING_JAR" "$work/usbserial.jar"
 (cd "$work/dex" && jar uMf ../layout.apk classes.dex)
 "$tools/zipalign" -f 4 "$work/layout.apk" "$work/aligned.apk"
 
@@ -71,6 +72,7 @@ grep -Fq "launchable-activity: name='dev.routerbox.s3.Dashboard'" "$work/info"
 grep -Fxq "application-label:'$label'" "$work/info"
 "$tools/aapt" dump xmltree "$work/signed.apk" AndroidManifest.xml > "$work/manifest"
 jar tf "$work/signed.apk" | grep -Fxq assets/zxing.txt
+jar tf "$work/signed.apk" | grep -Fxq assets/usb-serial-license.txt
 "$tools/aapt" dump xmltree "$work/signed.apk" res/xml/status_widget.xml > "$work/widget"
 grep -Fq 'dev.routerbox.s3.WidgetConfigure' "$work/widget"
 "$tools/aapt" dump xmltree "$work/signed.apk" res/xml/speed_widget.xml > "$work/speed-widget"

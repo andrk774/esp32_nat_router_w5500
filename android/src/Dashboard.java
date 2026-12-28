@@ -93,6 +93,7 @@ public final class Dashboard extends Page {
         action(R.drawable.wifi,tr("Выбор по сети Wi-Fi","Select by Wi-Fi network"),
             v -> startActivity(new Intent(this,WifiSettings.class)));
         action(R.drawable.map,tr("Карта роутеров","Router map"),v -> map());
+        action(R.drawable.pulse,tr("Журнал USB · только чтение","USB log · receive only"),v -> startActivity(new Intent(this,UsbMonitor.class)));
         action(R.drawable.mic,tr("Голосовая команда","Voice command"),v -> listen());
         action(R.drawable.tile_add,tr("Плитка быстрых настроек","Quick Settings tile"),v -> StatusTile.add(this));
         action(R.drawable.wifi,tr("Поиск в сети · mDNS","Discover on Wi-Fi · mDNS"),v->{

@@ -37,6 +37,7 @@ public final class SpeedChartTest {
         assert "792 bit/s".equals(saved.latest(true,false));
         assert !saved.stale(NOW + 29 * 60000);
         assert saved.stale(NOW + 30 * 60000);
+        assert saved.stale(NOW - 1);
         assert SpeedChart.restore(encoded,NOW - 1) == null;
         assert SpeedChart.restore(encoded,NOW + 86400000) == null;
         for (String corrupt : new String[]{null,"","x","0|1|2",NOW+"|1",NOW+"|1|2|x",

@@ -40,7 +40,8 @@ final class SpeedChart {
     int size() { return rx.length; }
     float x(int i) { return size() == 1 ? 1f : (float)i / (size()-1); }
     float y(int i, boolean down) { return 1f - (float)(down ? rx : tx)[i] / peak; }
-    boolean stale(long now) { return now - at >= 30 * 60000L; }
+    // A clock correction must not make a future-dated sample look live.
+    boolean stale(long now) { return now < at || now - at >= 30 * 60000L; }
 
     String latest(boolean down, boolean ru) {
         long bits = 8 * (down ? rx : tx)[size()-1];

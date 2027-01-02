@@ -9,7 +9,11 @@ final class SerialLog {
             char c=chunk.charAt(i);
             if(c=='\n'||c=='\t'||c>=32&&c!=127)text.append(c);
         }
-        if(text.length()>LIMIT)text.delete(0,text.length()-LIMIT);
+        if(text.length()>LIMIT) {
+            int cut=text.length()-LIMIT;
+            if(Character.isSurrogatePair(text.charAt(cut-1),text.charAt(cut)))cut++;
+            text.delete(0,cut);
+        }
         return text.toString();
     }
     synchronized void clear(){text.setLength(0);}
